@@ -1,0 +1,815 @@
+diff --git a/bsp/board/qcc74xdk/board.c b/bsp/board/qcc74xdk/board.c
+index 9dfa4fc0..481c9b8c 100644
+--- a/bsp/board/qcc74xdk/board.c
++++ b/bsp/board/qcc74xdk/board.c
+@@ -390,6 +390,7 @@ void board_init(void)
+     qcc74x_irq_enable(WIFI_IRQn);
+ #endif
+ 
++#ifndef CONFIG_DISABLE_CONSOLE
+     console_init();
+ 
+     heap_len = ((size_t)&__HeapLimit - (size_t)&__HeapBase);
+@@ -397,6 +398,11 @@ void board_init(void)
+ 
+     qcc74x_show_log();
+     qcc74x_show_component_version();
++#else
++    /* Console disabled - skip UART init and logging */
++    heap_len = ((size_t)&__HeapLimit - (size_t)&__HeapBase);
++    kmem_init((void *)&__HeapBase, heap_len);
++#endif
+ 
+ #if defined(CONFIG_ANTI_ROLLBACK) && !defined(CONFIG_BOOT2)
+     qcc74x_check_anti_rollback();
+diff --git a/bsp/board/qcc74xdk/board_gpio.c b/bsp/board/qcc74xdk/board_gpio.c
+index 930f2c5f..030b107a 100644
+--- a/bsp/board/qcc74xdk/board_gpio.c
++++ b/bsp/board/qcc74xdk/board_gpio.c
+@@ -173,14 +173,14 @@ void board_dvp_gpio_init(void)
+     qcc74x_gpio_init(gpio, GPIO_PIN_1, GPIO_FUNC_I2C0 | GPIO_ALTERNATE | GPIO_PULLUP | GPIO_SMT_EN | GPIO_DRV_1);
+ 
+     /* Power down GPIO */
+-    qcc74x_gpio_init(gpio, GPIO_PIN_2, GPIO_OUTPUT | GPIO_PULLUP | GPIO_SMT_EN | GPIO_DRV_1);
+-    qcc74x_gpio_reset(gpio, GPIO_PIN_2);
++    qcc74x_gpio_init(gpio, GPIO_PIN_18, GPIO_OUTPUT | GPIO_PULLUP | GPIO_SMT_EN | GPIO_DRV_1);
++    qcc74x_gpio_reset(gpio, GPIO_PIN_18);
+ 
+     /* Reset GPIO */
+-    qcc74x_gpio_init(gpio, GPIO_PIN_3, GPIO_OUTPUT | GPIO_PULLUP | GPIO_SMT_EN | GPIO_DRV_1);
+-    qcc74x_gpio_reset(gpio, GPIO_PIN_3);
++    qcc74x_gpio_init(gpio, GPIO_PIN_19, GPIO_OUTPUT | GPIO_PULLUP | GPIO_SMT_EN | GPIO_DRV_1);
++    qcc74x_gpio_reset(gpio, GPIO_PIN_19);
+     qcc74x_mtimer_delay_ms(10);
+-    qcc74x_gpio_set(gpio, GPIO_PIN_3);
++    qcc74x_gpio_set(gpio, GPIO_PIN_19);
+     qcc74x_mtimer_delay_ms(10);
+ 
+     /* MCLK GPIO */
+diff --git a/bsp/common/image_sensor/gc2145.h b/bsp/common/image_sensor/gc2145.h
+index 59c7c94a..e39a7dc9 100644
+--- a/bsp/common/image_sensor/gc2145.h
++++ b/bsp/common/image_sensor/gc2145.h
+@@ -6,7 +6,8 @@
+ #define GC2145_SIZE_1280X720  0
+ #define GC2145_SIZE_1600X1200 1
+ #define GC2145_SIZE_800X600   2
+-#define GC2145_SIZE_USE       GC2145_SIZE_1280X720
++#define GC2145_SIZE_320X240   3
++#define GC2145_SIZE_USE       GC2145_SIZE_800X600
+ 
+ static struct image_sensor_command_s gc2145_init_list[] = {
+     {0xfe , 0xf0}, //reset
+@@ -15,8 +16,8 @@ static struct image_sensor_command_s gc2145_init_list[] = {
+     {0xfc , 0x06}, // analog
+     {0xf6 , 0x00}, // up pwd down
+     {0xf7 , 0x1d}, // pll mode
+-#if(GC2145_SIZE_USE == GC2145_SIZE_800X600)
+-    {0xf8 , 0x81}, // pll
++#if(GC2145_SIZE_USE == GC2145_SIZE_800X600 || GC2145_SIZE_USE == GC2145_SIZE_320X240)
++    {0xf8 , 0x81}, // pll 3x multiplier (~72MHz)
+ #else
+     {0xf8 , 0x83}, // pll
+ #endif
+@@ -942,7 +943,7 @@ static struct image_sensor_config_s gc2145_config = {
+     .slave_addr = 0x3c,
+     .id_size = 2,
+     .reg_size = 1,
+-#if(GC2145_SIZE_USE == GC2145_SIZE_800X600)
++#if(GC2145_SIZE_USE == GC2145_SIZE_800X600 || GC2145_SIZE_USE == GC2145_SIZE_320X240)
+     .h_blank = 0x14f,
+ #else
+     .h_blank = 0x156,
+@@ -956,14 +957,13 @@ static struct image_sensor_config_s gc2145_config = {
+ #elif(GC2145_SIZE_USE == GC2145_SIZE_800X600)
+     .resolution_x = 800,
+     .resolution_y = 600,
++#elif(GC2145_SIZE_USE == GC2145_SIZE_320X240)
++    .resolution_x = 320,
++    .resolution_y = 240,
+ #endif
+     .id_addr = 0xf0f1,
+     .id_value = 0x2145,
+-#if(GC2145_SIZE_USE == GC2145_SIZE_800X600)
+     .pixel_clock = 48000000,
+-#else
+-    .pixel_clock = 96000000,
+-#endif
+     .init_list_len = sizeof(gc2145_init_list)/sizeof(gc2145_init_list[0]),
+     .init_list = gc2145_init_list,
+ };
+diff --git a/bsp/common/image_sensor/image_sensor.c b/bsp/common/image_sensor/image_sensor.c
+index 9fedbdac..2128708e 100644
+--- a/bsp/common/image_sensor/image_sensor.c
++++ b/bsp/common/image_sensor/image_sensor.c
+@@ -7,10 +7,12 @@
+ #include "ov2685.h"
+ #include "sc101iot.h"
+ #include "ov2640.h"
++#include "ov3660.h"
++#include "ov5640.h"
+ #include "qcc74x_i2c.h"
+ 
+ static struct image_sensor_config_s *sensor_list[] = {
+-    NULL, &bf2013_config, &gc0308_config, &gc0328_config, &gc2053_config, &gc2145_config, &ov2685_config, &sc101iot_config, &ov2640_config,
++    NULL, &bf2013_config, &gc0308_config, &gc0328_config, &gc2053_config, &gc2145_config, &ov2685_config, &sc101iot_config, &ov2640_config, &ov3660_config, &ov5640_config,
+ };
+ 
+ void image_sensor_read(struct qcc74x_device_s *i2c, uint32_t sensor_index, struct image_sensor_command_s *read_list, uint32_t list_len)
+@@ -78,10 +80,15 @@ uint32_t image_sensor_scan(struct qcc74x_device_s *i2c, struct image_sensor_conf
+     uint32_t i, j;
+     uint32_t sensor_match_flag = 0;
+     struct image_sensor_command_s read_id = {0, 0};
+-    
++
+     qcc74x_i2c_init(i2c, 100000);
+-    
++
++    printf("[SENSOR] Scanning for camera sensors...\r\n");
++
+     for(i=1;i<sizeof(sensor_list)/sizeof(sensor_list[0]);i++){
++        printf("[SENSOR] Trying %s at I2C addr 0x%02X...\r\n",
++               sensor_list[i]->name, sensor_list[i]->slave_addr);
++
+         for(j=0;j<sensor_list[i]->id_size;j++){
+             if(sensor_list[i]->reg_size == 1){
+                 read_id.address = sensor_list[i]->id_addr>>(8*j)&0xff;
+@@ -89,20 +96,27 @@ uint32_t image_sensor_scan(struct qcc74x_device_s *i2c, struct image_sensor_conf
+                 read_id.address = sensor_list[i]->id_addr>>(16*j)&0xffff;
+             }
+             image_sensor_read(i2c, i, &read_id, 1);
+-            if(read_id.paramete != (sensor_list[i]->id_value>>(8*j)&0xff)){
++
++            uint8_t expected = (sensor_list[i]->id_value>>(8*j)&0xff);
++            printf("[SENSOR]   Reg 0x%04X: read=0x%02X, expected=0x%02X\r\n",
++                   read_id.address, read_id.paramete, expected);
++
++            if(read_id.paramete != expected){
+                 sensor_match_flag = 0;
+                 break;
+             }
+             sensor_match_flag = 1;
+         }
+-        
++
+         if(sensor_match_flag == 1){
++            printf("[SENSOR] *** Found %s! ***\r\n", sensor_list[i]->name);
+             *config = sensor_list[i];
+             image_sensor_write(i2c, i, sensor_list[i]->init_list, sensor_list[i]->init_list_len);
+             return(i);
+         }
+     }
+-    
++
++    printf("[SENSOR] No sensor detected!\r\n");
+     return 0;
+ }
+ 
+diff --git a/bsp/common/image_sensor/ov3660.h b/bsp/common/image_sensor/ov3660.h
+new file mode 100644
+index 00000000..22394648
+--- /dev/null
++++ b/bsp/common/image_sensor/ov3660.h
+@@ -0,0 +1,345 @@
++#ifndef __OV3660_H__
++#define __OV3660_H__
++
++#include "image_sensor.h"
++
++/* OV3660 Initialization for VGA 640x480 @ ~61fps YUV422 with subsampling
++ *
++ * Based on ESP32-Camera driver initialization sequence:
++ * 1. reset() - software reset + sensor_default_regs
++ * 2. set_pixformat(YUV422) - sensor_fmt_yuv422
++ * 3. set_framesize(VGA) - timing + image_options + PLL
++ *
++ * Uses subsampling from 1280x960 (cropped window centered on sensor).
++ * 2x skip in both H and V gives exactly 640x480 output, no ISP scaling needed.
++ * PLL registers are 0x303a-0x303d (NOT 0x3034-0x3037!)
++ * For 24MHz XCLK -> 48MHz PCLK: mult=8, sys_div=1, pre_div=0, seld5=2, pclk_div=1
++ * Frame rate: 48MHz / (HTS=1500 * VTS=525) = 61 fps
++ */
++static struct image_sensor_command_s ov3660_init_list[] = {
++    /* ========== STEP 1: Software Reset ========== */
++    {0x3008, 0x82},  // SYSTEM_CTROL0: Software reset
++    /* Delay simulation (ESP32 uses 100ms delay here) */
++    {0x3008, 0x82},
++    {0x3008, 0x82},
++    {0x3008, 0x82},
++    {0x3008, 0x82},
++    {0x3008, 0x82},
++    {0x3008, 0x82},
++    {0x3008, 0x82},
++    {0x3008, 0x82},
++    {0x3008, 0x82},
++
++    /* ========== STEP 2: sensor_default_regs from ESP32 ========== */
++    {0x3103, 0x13},
++    {0x3008, 0x42},  // SYSTEM_CTROL0: Power down
++    {0x3017, 0xff},  // Output enable
++    {0x3018, 0xff},  // Output enable
++    {0x302c, 0xc3},  // DRIVE_CAPABILITY: 4x
++    {0x4740, 0x21},  // CLOCK_POL_CONTROL
++
++    {0x3611, 0x01},
++    {0x3612, 0x2d},
++    {0x3032, 0x00},
++    {0x3614, 0x80},
++    {0x3618, 0x00},
++    {0x3619, 0x75},
++    {0x3622, 0x80},
++    {0x3623, 0x00},
++    {0x3624, 0x03},
++    {0x3630, 0x52},
++    {0x3632, 0x07},
++    {0x3633, 0xd2},
++    {0x3704, 0x80},
++    {0x3708, 0x66},
++    {0x3709, 0x12},
++    {0x370b, 0x12},
++    {0x3717, 0x00},
++    {0x371b, 0x60},
++    {0x371c, 0x00},
++    {0x3901, 0x13},
++
++    {0x3600, 0x08},
++    {0x3620, 0x43},
++    {0x3702, 0x20},
++    {0x3739, 0x48},
++    {0x3730, 0x20},
++    {0x370c, 0x0c},
++
++    {0x3a18, 0x00},
++    {0x3a19, 0xf8},
++
++    {0x3000, 0x10},
++    {0x3004, 0xef},
++
++    {0x6700, 0x05},
++    {0x6701, 0x19},
++    {0x6702, 0xfd},
++    {0x6703, 0xd1},
++    {0x6704, 0xff},
++    {0x6705, 0xff},
++
++    {0x3c01, 0x80},
++    {0x3c00, 0x04},
++    {0x3a08, 0x00},
++    {0x3a09, 0x62},
++    {0x3a0e, 0x08},
++    {0x3a0a, 0x00},
++    {0x3a0b, 0x52},
++    {0x3a0d, 0x09},
++
++    {0x3a00, 0x3a},
++    {0x3a14, 0x09},
++    {0x3a15, 0x30},
++    {0x3a02, 0x09},
++    {0x3a03, 0x30},
++
++    {0x460e, 0x08},
++    {0x4520, 0x0b},
++    {0x460b, 0x37},
++    {0x4713, 0x02},
++    {0x471c, 0xd0},
++    {0x5086, 0x00},
++
++    {0x5002, 0x00},
++    {0x501f, 0x00},
++
++    {0x3008, 0x02},  // SYSTEM_CTROL0: Normal mode
++
++    /* AWB Control */
++    {0x5180, 0xff},
++    {0x5181, 0xf2},
++    {0x5182, 0x00},
++    {0x5183, 0x14},
++    {0x5184, 0x25},
++    {0x5185, 0x24},
++    {0x5186, 0x16},
++    {0x5187, 0x16},
++    {0x5188, 0x16},
++    {0x5189, 0x68},
++    {0x518a, 0x60},
++    {0x518b, 0xe0},
++    {0x518c, 0xb2},
++    {0x518d, 0x42},
++    {0x518e, 0x35},
++    {0x518f, 0x56},
++    {0x5190, 0x56},
++    {0x5191, 0xf8},
++    {0x5192, 0x04},
++    {0x5193, 0x70},
++    {0x5194, 0xf0},
++    {0x5195, 0xf0},
++    {0x5196, 0x03},
++    {0x5197, 0x01},
++    {0x5198, 0x04},
++    {0x5199, 0x12},
++    {0x519a, 0x04},
++    {0x519b, 0x00},
++    {0x519c, 0x06},
++    {0x519d, 0x82},
++    {0x519e, 0x38},
++
++    /* Color Matrix */
++    {0x5381, 0x1d},
++    {0x5382, 0x60},
++    {0x5383, 0x03},
++    {0x5384, 0x0c},
++    {0x5385, 0x78},
++    {0x5386, 0x84},
++    {0x5387, 0x7d},
++    {0x5388, 0x6b},
++    {0x5389, 0x12},
++    {0x538a, 0x01},
++    {0x538b, 0x98},
++
++    /* Gamma */
++    {0x5480, 0x01},
++
++    /* ISP Control */
++    {0x5000, 0xa7},
++
++    /* Lens Shading Correction */
++    {0x5800, 0x0C},
++    {0x5801, 0x09},
++    {0x5802, 0x0C},
++    {0x5803, 0x0C},
++    {0x5804, 0x0D},
++    {0x5805, 0x17},
++    {0x5806, 0x06},
++    {0x5807, 0x05},
++    {0x5808, 0x04},
++    {0x5809, 0x06},
++    {0x580a, 0x09},
++    {0x580b, 0x0E},
++    {0x580c, 0x05},
++    {0x580d, 0x01},
++    {0x580e, 0x01},
++    {0x580f, 0x01},
++    {0x5810, 0x05},
++    {0x5811, 0x0D},
++    {0x5812, 0x05},
++    {0x5813, 0x01},
++    {0x5814, 0x01},
++    {0x5815, 0x01},
++    {0x5816, 0x05},
++    {0x5817, 0x0D},
++    {0x5818, 0x08},
++    {0x5819, 0x06},
++    {0x581a, 0x05},
++    {0x581b, 0x07},
++    {0x581c, 0x0B},
++    {0x581d, 0x0D},
++    {0x581e, 0x12},
++    {0x581f, 0x0D},
++    {0x5820, 0x0E},
++    {0x5821, 0x10},
++    {0x5822, 0x10},
++    {0x5823, 0x1E},
++    {0x5824, 0x53},
++    {0x5825, 0x15},
++    {0x5826, 0x05},
++    {0x5827, 0x14},
++    {0x5828, 0x54},
++    {0x5829, 0x25},
++    {0x582a, 0x33},
++    {0x582b, 0x33},
++    {0x582c, 0x34},
++    {0x582d, 0x16},
++    {0x582e, 0x24},
++    {0x582f, 0x41},
++    {0x5830, 0x50},
++    {0x5831, 0x42},
++    {0x5832, 0x15},
++    {0x5833, 0x25},
++    {0x5834, 0x34},
++    {0x5835, 0x33},
++    {0x5836, 0x24},
++    {0x5837, 0x26},
++    {0x5838, 0x54},
++    {0x5839, 0x25},
++    {0x583a, 0x15},
++    {0x583b, 0x25},
++    {0x583c, 0x53},
++    {0x583d, 0xCF},
++
++    /* AEC/AGC */
++    {0x3a0f, 0x30},
++    {0x3a10, 0x28},
++    {0x3a1b, 0x30},
++    {0x3a1e, 0x28},
++    {0x3a11, 0x60},
++    {0x3a1f, 0x14},
++
++    /* Denoise */
++    {0x5302, 0x28},
++    {0x5303, 0x20},
++    {0x5306, 0x1c},
++    {0x5307, 0x28},
++
++    /* BLC */
++    {0x4002, 0xc5},
++    {0x4003, 0x81},
++    {0x4005, 0x12},
++
++    {0x5688, 0x11},
++    {0x5689, 0x11},
++    {0x568a, 0x11},
++    {0x568b, 0x11},
++    {0x568c, 0x11},
++    {0x568d, 0x11},
++    {0x568e, 0x11},
++    {0x568f, 0x11},
++
++    /* SDE */
++    {0x5580, 0x06},
++    {0x5588, 0x00},
++    {0x5583, 0x40},
++    {0x5584, 0x2c},
++
++    {0x5001, 0x83},  // ISP_CONTROL_01: turn color matrix, awb and SDE
++
++    /* ========== STEP 3: sensor_fmt_yuv422 ========== */
++    {0x501f, 0x00},  // FORMAT_CTRL: YUV422
++    {0x4300, 0x30},  // FORMAT_CTRL00: YUYV
++
++    /* ========== STEP 4: set_framesize for VGA 640x480 ========== */
++
++    /* Sensor window: 1280x960 centered on the 2080x1548 array
++     * X: start=400, end=1679  Y: start=294, end=1253 */
++    {0x3800, 0x01},  // X_ADDR_ST_H
++    {0x3801, 0x90},  // X_ADDR_ST_L (400)
++    {0x3802, 0x01},  // Y_ADDR_ST_H
++    {0x3803, 0x26},  // Y_ADDR_ST_L (294)
++    {0x3804, 0x06},  // X_ADDR_END_H
++    {0x3805, 0x8f},  // X_ADDR_END_L (1679)
++    {0x3806, 0x04},  // Y_ADDR_END_H
++    {0x3807, 0xe5},  // Y_ADDR_END_L (1253)
++
++    /* Output size: 640x480 (VGA) */
++    {0x3808, 0x02},  // X_OUTPUT_SIZE_H
++    {0x3809, 0x80},  // X_OUTPUT_SIZE_L (640)
++    {0x380a, 0x01},  // Y_OUTPUT_SIZE_H
++    {0x380b, 0xe0},  // Y_OUTPUT_SIZE_L (480)
++
++    /* Total size for ~61fps with subsampling
++     * Frame rate = PCLK / (HTS * VTS) = 48M / (1500 * 525) = 61 fps */
++    {0x380c, 0x05},  // X_TOTAL_SIZE_H
++    {0x380d, 0xdc},  // X_TOTAL_SIZE_L (1500)
++    {0x380e, 0x02},  // Y_TOTAL_SIZE_H
++    {0x380f, 0x0d},  // Y_TOTAL_SIZE_L (525)
++
++    /* No offset needed (1280/2 = 640 matches output exactly) */
++    {0x3810, 0x00},  // X_OFFSET_H
++    {0x3811, 0x00},  // X_OFFSET_L (0)
++    {0x3812, 0x00},  // Y_OFFSET_H
++    {0x3813, 0x00},  // Y_OFFSET_L (0)
++
++    /* No ISP scaling needed (subsample gives exact 640x480) */
++    {0x5001, 0x83},  // ISP_CONTROL_01: no scale
++
++    /* ========== STEP 5: set_image_options for subsampling ========== */
++    /* Binning with averaging — keeps correct chroma phase for YUV422 output.
++     * Frame rate gain comes from the smaller 1280x960 window, not skip mode. */
++    {0x3820, 0x01},  // TIMING_TC_REG20: binning enable
++    {0x3821, 0x01},  // TIMING_TC_REG21: binning enable
++    {0x4514, 0xaa},  // Binning average mode (0xbb skip causes chroma phase shift)
++    {0x4520, 0x0b},  // Subsample control
++    {0x3814, 0x31},  // X_INCREMENT: odd=3, even=1 (2x subsample)
++    {0x3815, 0x31},  // Y_INCREMENT: odd=3, even=1 (2x subsample)
++
++    /* ========== STEP 6: set_pll for 24MHz XCLK -> 48MHz PCLK ========== */
++    /*
++     * For 24MHz XCLK -> 48MHz PCLK: mult=8, sys_div=1, pre_div=0, seld5=2, pclk_div=1
++     *
++     * Calculation:
++     * VCO = 24 * 8 * 1 * 2 / 2 = 192 MHz
++     * PLLCLK = 192 * 2 / 1 / 4 = 96 MHz
++     * PCLK = 96 / 2 / 1 = 48 MHz
++     *
++     * Frame rate = 48MHz / (1500 * 525) = 61 fps
++     */
++    {0x303a, 0x00},  // SC_PLLS_CTRL0: no bypass
++    {0x303b, 0x08},  // SC_PLLS_CTRL1: multiplier = 8
++    {0x303c, 0x11},  // SC_PLLS_CTRL2: sys_div = 1 (0x10 | 0x01)
++    {0x303d, 0x02},  // SC_PLLS_CTRL3: pre_div=0, seld5=2, no root_2x
++    {0x3824, 0x01},  // PCLK_RATIO: pclk_div = 1
++    {0x460c, 0x22},  // VFIFO_CTRL0C: PCLK manual mode
++};
++
++static struct image_sensor_config_s ov3660_config = {
++    .name = "OV3660",
++    .output_format = IMAGE_SENSOR_FORMAT_YUV422_YUYV,
++    .slave_addr = 0x3C,
++    .id_size = 2,
++    .reg_size = 2,
++    .h_blank = 0x80,
++    .resolution_x = 640,
++    .resolution_y = 480,
++    .pixel_clock = 48000000,
++    .id_addr = 0x300B300A,
++    .id_value = 0x6036,
++    .init_list_len = sizeof(ov3660_init_list) / sizeof(ov3660_init_list[0]),
++    .init_list = ov3660_init_list,
++};
++
++#endif /* __OV3660_H__ */
+diff --git a/bsp/common/image_sensor/ov5640.h b/bsp/common/image_sensor/ov5640.h
+new file mode 100644
+index 00000000..6804bd62
+--- /dev/null
++++ b/bsp/common/image_sensor/ov5640.h
+@@ -0,0 +1,291 @@
++#ifndef __OV5640_H__
++#define __OV5640_H__
++
++#include "image_sensor.h"
++
++#define OV5640_SIZE_640X480  0
++#define OV5640_SIZE_320X240  1
++#define OV5640_SIZE_USE      OV5640_SIZE_640X480
++
++/* OV5640 VGA/QVGA YUV422 DVP 8-bit
++ *
++ * Based on ESP-IDF esp32-camera ov5640 driver (sensor_default_regs + set_framesize VGA)
++ *
++ * XCLK = 24 MHz
++ * PLL: VCO = 24/3*90 = 720 MHz, SYSCLK = 720/2/3/2.5 = 48 MHz, PCLK = 48 MHz
++ * VGA: HTS=1896, VTS=1080, ~23.4 fps
++ */
++static struct image_sensor_command_s ov5640_init_list[] = {
++    /* ===== Reset ===== */
++    {0x3103, 0x11},  // System clock from pad
++    {0x3008, 0x82},  // Software reset
++    {0x3008, 0x82},  // delay
++    {0x3008, 0x82},
++    {0x3008, 0x82},
++    {0x3008, 0x82},
++    {0x3008, 0x82},
++    {0x3008, 0x82},
++    {0x3008, 0x82},
++    {0x3008, 0x82},
++    {0x3008, 0x82},
++
++    /* ===== System ===== */
++    {0x3008, 0x42},  // Power down
++    {0x3103, 0x03},  // System clock from PLL
++    {0x3017, 0xff},  // DVP pad output enable
++    {0x3018, 0xff},  // DVP pad output enable
++    {0x302c, 0xc2},  // Drive capability 3x
++    {0x4740, 0x21},  // PCLK inverted, VSYNC inverted
++    {0x4713, 0x03},  // JPEG mode: DVP non-JPEG
++    {0x3000, 0x00},  // Block enable
++    {0x3002, 0x1c},  // Module clock enable
++    {0x3004, 0xff},  // Clock enable
++    {0x3006, 0xc3},  // Clock enable
++
++    /* ===== PLL: 24 MHz XCLK -> 48 MHz PCLK ===== */
++    /* VCO = 24/3*90 = 720 MHz, SYSCLK = 720/2/3/2.5 = 48 MHz */
++    {0x3034, 0x1a},  // 10-bit mode, bit_div=2.5
++    {0x3035, 0x31},  // sys_div=3
++    {0x3036, 0x5a},  // PLL mult=90
++    {0x3037, 0x13},  // root_div=/2, pre_div=3
++    {0x3108, 0x00},  // pclk_root_div=/1
++    {0x3824, 0x01},  // PCLK period = 1
++    {0x460c, 0x22},  // PCLK DVP manual
++
++    /* ===== ISP ===== */
++    {0x5000, 0xa7},  // Lens corr, gamma, AWB, BLC, BC, WC
++    {0x5001, 0xa3},  // SDE, scale, UV_avg, CMX, AWB
++    {0x5025, 0x00},
++    {0x501f, 0x00},  // Format mux: ISP YUV422
++
++    /* ===== Format: YUV422 YUYV ===== */
++    {0x4300, 0x30},  // YUYV
++
++    /* ===== Analog (from Linux kernel - required for valid pixel output) ===== */
++    {0x3630, 0x36},
++    {0x3631, 0x0e},
++    {0x3632, 0xe2},
++    {0x3633, 0x12},
++    {0x3621, 0xe0},
++    {0x3704, 0xa0},
++    {0x3703, 0x5a},
++    {0x3715, 0x78},
++    {0x3717, 0x01},
++    {0x370b, 0x60},
++    {0x3705, 0x1a},
++    {0x3905, 0x02},
++    {0x3906, 0x10},
++    {0x3901, 0x0a},
++    {0x3731, 0x12},
++    {0x3600, 0x08},
++    {0x3601, 0x33},
++    {0x302d, 0x60},
++    {0x302e, 0x08},
++    {0x3620, 0x52},
++    {0x371b, 0x20},
++    {0x471c, 0x50},
++    {0x3635, 0x13},
++    {0x3636, 0x03},
++    {0x3634, 0x40},
++    {0x3622, 0x01},
++
++    /* Low-res analog tuning (for 2x2 subsample mode) */
++    {0x3618, 0x00},
++    {0x3612, 0x29},
++    {0x3708, 0x64},
++    {0x3709, 0x52},
++    {0x370c, 0x03},
++
++    {0x3c01, 0xa4},  // Band filter
++
++    {0x3c04, 0x28},
++    {0x3c05, 0x98},
++    {0x3c06, 0x00},
++    {0x3c07, 0x08},
++    {0x3c08, 0x00},
++    {0x3c09, 0x1c},
++    {0x3c0a, 0x9c},
++    {0x3c0b, 0x40},
++
++    /* ===== Timing: VGA 640x480 (2x2 subsample) ===== */
++    {0x3800, 0x00},  // X start = 0
++    {0x3801, 0x00},
++    {0x3802, 0x00},  // Y start = 4
++    {0x3803, 0x04},
++    {0x3804, 0x0a},  // X end = 2623
++    {0x3805, 0x3f},
++    {0x3806, 0x07},  // Y end = 1947
++    {0x3807, 0x9b},
++
++#if (OV5640_SIZE_USE == OV5640_SIZE_640X480)
++    {0x3808, 0x02},  // X output = 640
++    {0x3809, 0x80},
++    {0x380a, 0x01},  // Y output = 480
++    {0x380b, 0xe0},
++#elif (OV5640_SIZE_USE == OV5640_SIZE_320X240)
++    {0x3808, 0x01},  // X output = 320
++    {0x3809, 0x40},
++    {0x380a, 0x00},  // Y output = 240
++    {0x380b, 0xf0},
++#endif
++
++    {0x380c, 0x07},  // HTS = 1896
++    {0x380d, 0x68},
++    {0x380e, 0x04},  // VTS = 1080
++    {0x380f, 0x38},
++
++    {0x3810, 0x00},  // X offset = 16
++    {0x3811, 0x10},
++    {0x3812, 0x00},  // Y offset = 6
++    {0x3813, 0x06},
++
++    {0x3814, 0x31},  // X inc: odd=3, even=1
++    {0x3815, 0x31},  // Y inc: odd=3, even=1
++
++    {0x3820, 0x41},  // ISP vflip + row binning
++    {0x3821, 0x07},  // ISP mirror + col binning
++
++    /* ===== AEC (from ESP-IDF) ===== */
++    {0x3a02, 0x04},
++    {0x3a03, 0x38},
++    {0x3a08, 0x01},
++    {0x3a09, 0x27},
++    {0x3a0a, 0x00},
++    {0x3a0b, 0xf6},
++    {0x3a0d, 0x04},
++    {0x3a0e, 0x03},
++    {0x3a0f, 0x30},
++    {0x3a10, 0x28},
++    {0x3a11, 0x60},
++    {0x3a13, 0x43},
++    {0x3a14, 0x04},
++    {0x3a15, 0x38},
++    {0x3a18, 0x00},
++    {0x3a19, 0xf8},
++    {0x3a1b, 0x30},
++    {0x3a1e, 0x26},
++    {0x3a1f, 0x14},
++
++    /* ===== AWB (from ESP-IDF/Linux) ===== */
++    {0x5180, 0xff},
++    {0x5181, 0xf2},
++    {0x5182, 0x00},
++    {0x5183, 0x14},
++    {0x5184, 0x25},
++    {0x5185, 0x24},
++    {0x5186, 0x09},
++    {0x5187, 0x09},
++    {0x5188, 0x09},
++    {0x5189, 0x88},
++    {0x518a, 0x54},
++    {0x518b, 0xee},
++    {0x518c, 0xb2},
++    {0x518d, 0x50},
++    {0x518e, 0x34},
++    {0x518f, 0x6b},
++    {0x5190, 0x46},
++    {0x5191, 0xf8},
++    {0x5192, 0x04},
++    {0x5193, 0x70},
++    {0x5194, 0xf0},
++    {0x5195, 0xf0},
++    {0x5196, 0x03},
++    {0x5197, 0x01},
++    {0x5198, 0x04},
++    {0x5199, 0x6c},
++    {0x519a, 0x04},
++    {0x519b, 0x00},
++    {0x519c, 0x09},
++    {0x519d, 0x2b},
++    {0x519e, 0x38},
++
++    /* ===== Color Matrix ===== */
++    {0x5381, 0x1e},
++    {0x5382, 0x5b},
++    {0x5383, 0x08},
++    {0x5384, 0x0a},
++    {0x5385, 0x7e},
++    {0x5386, 0x88},
++    {0x5387, 0x7c},
++    {0x5388, 0x6c},
++    {0x5389, 0x10},
++    {0x538a, 0x01},
++    {0x538b, 0x98},
++
++    /* ===== Sharpness/Denoise ===== */
++    {0x5300, 0x08},
++    {0x5301, 0x30},
++    {0x5302, 0x10},
++    {0x5303, 0x00},
++    {0x5304, 0x08},
++    {0x5305, 0x30},
++    {0x5306, 0x08},
++    {0x5307, 0x16},
++    {0x5309, 0x08},
++    {0x530a, 0x30},
++    {0x530b, 0x04},
++    {0x530c, 0x06},
++
++    /* ===== Gamma ===== */
++    {0x5480, 0x01},
++    {0x5481, 0x08},
++    {0x5482, 0x14},
++    {0x5483, 0x28},
++    {0x5484, 0x51},
++    {0x5485, 0x65},
++    {0x5486, 0x71},
++    {0x5487, 0x7d},
++    {0x5488, 0x87},
++    {0x5489, 0x91},
++    {0x548a, 0x9a},
++    {0x548b, 0xaa},
++    {0x548c, 0xb8},
++    {0x548d, 0xcd},
++    {0x548e, 0xdd},
++    {0x548f, 0xea},
++    {0x5490, 0x1d},
++
++    /* ===== SDE ===== */
++    {0x5580, 0x02},
++    {0x5583, 0x40},
++    {0x5584, 0x10},
++    {0x5589, 0x10},
++    {0x558a, 0x00},
++    {0x558b, 0xf8},
++    /* ===== BLC ===== */
++    {0x4001, 0x02},
++    {0x4004, 0x02},
++    {0x4005, 0x1a},
++    {0x440e, 0x00},
++
++    /* ===== Power on, then band filter ===== */
++    {0x3008, 0x02},  // Normal mode
++    {0x3c00, 0x04},  // Band filter
++    {0x3c00, 0x04},  // delay
++    {0x3c00, 0x04},
++    {0x3c00, 0x04},
++    {0x3c00, 0x04},
++};
++
++static struct image_sensor_config_s ov5640_config = {
++    .name = "OV5640",
++    .output_format = IMAGE_SENSOR_FORMAT_YUV422_YUYV,
++    .slave_addr = 0x3C,
++    .id_size = 2,
++    .reg_size = 2,
++    .h_blank = 0x80,
++#if (OV5640_SIZE_USE == OV5640_SIZE_640X480)
++    .resolution_x = 640,
++    .resolution_y = 480,
++#elif (OV5640_SIZE_USE == OV5640_SIZE_320X240)
++    .resolution_x = 320,
++    .resolution_y = 240,
++#endif
++    .pixel_clock = 48000000,
++    .id_addr = 0x300B300A,
++    .id_value = 0x4056,
++    .init_list_len = sizeof(ov5640_init_list) / sizeof(ov5640_init_list[0]),
++    .init_list = ov5640_init_list,
++};
++
++#endif /* __OV5640_H__ */

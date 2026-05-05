@@ -24,5 +24,8 @@ else
     git -C "$SDK_DIR" checkout --detach "$SDK_REF"
 fi
 
+git -C "$SDK_DIR" reset --hard "$SDK_REF" >/dev/null
+git -C "$SDK_DIR" clean -fd >/dev/null
+
 actual_ref="$(git -C "$SDK_DIR" describe --tags --always --dirty)"
 echo "QCCSDK ready: $actual_ref"

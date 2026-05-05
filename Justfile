@@ -26,12 +26,7 @@ sdk-version:
 
 # Apply Owl SDK patches, if any are present
 patch-sdk:
-    @if ls patches/qccsdk/*.patch >/dev/null 2>&1; then \
-        echo "Applying SDK patches from patches/qccsdk"; \
-        git -C "{{sdk_dir}}" am ../../patches/qccsdk/*.patch; \
-    else \
-        echo "No SDK patches to apply."; \
-    fi
+    @scripts/apply-sdk-patches.sh
 
 # Build firmware
 build: fetch-sdk patch-sdk
