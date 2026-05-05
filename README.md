@@ -115,5 +115,4 @@ just build
 just flash /dev/ttyUSB0
 just monitor /dev/ttyUSB0
 just clean
-just check
 ```

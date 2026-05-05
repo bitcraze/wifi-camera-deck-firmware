@@ -2,6 +2,9 @@
 /deps/
 deps/
 
+# Local worktrees
+.worktrees/
+
 # Build outputs
 /build/
 **/build/

@@ -56,10 +56,6 @@ monitor port: python-sync
     @echo "Opening serial monitor on {{port}} at 2000000 baud."
     @uv run python -m serial.tools.miniterm "{{port}}" 2000000
 
-# Run lightweight repository checks
-check:
-    @scripts/check-project.sh
-
 # CI entry point
-ci: check
+ci: build
     @echo "CI checks completed."
