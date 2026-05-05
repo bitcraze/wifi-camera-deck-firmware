@@ -10,7 +10,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install just
         uses: taiki-e/install-action@just
@@ -19,7 +19,7 @@ jobs:
         run: just build
 
       - name: Upload firmware binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: camera-deck-firmware-qcc743-bin
           path: build/build_out/camera_deck_firmware_qcc743.bin
