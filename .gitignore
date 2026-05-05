@@ -1,0 +1,28 @@
+# Fetched external dependencies
+/deps/
+deps/
+
+# Build outputs
+/build/
+**/build/
+*.elf
+*.bin
+*.map
+*.lst
+*.dis
+*.asm
+*.d
+*.o
+*.su
+
+# Local configuration / secrets
+.env
+*.local
+config/wifi_credentials.h
+
+# Editor / OS noise
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
