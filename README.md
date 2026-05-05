@@ -1,8 +1,8 @@
 # Camera Deck Firmware
 
-Independent firmware project for the Bitcraze WiFi Camera Deck.
+Firmware project for the Bitcraze WiFi Camera Deck.
 
-This repository contains camera deck application code and project tooling only. The Qualcomm/CodeLinaro QCC74x SDK is fetched into `deps/QCCSDK-QCC74x` and is ignored by git.
+This repository contains camera deck application code and project tooling. It uses the Qualcomm/CodeLinaro QCC74x SDK, which is fetched into `deps/QCCSDK-QCC74x` and is ignored by git.
 
 ## Prerequisites
 
@@ -34,7 +34,7 @@ The default `just` target prints the available development commands.
 Create an ignored local credentials file before building an image you want to run on hardware:
 
 ```bash
-cp /dev/null config/wifi_credentials.h
+touch config/wifi_credentials.h
 $EDITOR config/wifi_credentials.h
 ```
 
@@ -47,6 +47,8 @@ Use this content:
 ```
 
 `config/wifi_credentials.h` is ignored by git. If it is missing, the firmware builds with dummy development defaults from `config/wifi_config.h`.
+
+After changing the credentials, run `just clean build` to make sure the new credentials are used in the build.
 
 ## Build, flash, and monitor
 
@@ -99,8 +101,6 @@ Use the existing camera deck UDP client to register and receive frames.
 
 - Use upstream CodeLinaro QCCSDK: <https://git.codelinaro.org/clo/qcc7xx/QCCSDK-QCC74x>
 - Initial pinned SDK ref: `2.0.97`
-- Do not depend on Bitcraze's historical QCCSDK fork.
-- Treat the fork only as a read-only oracle while extracting the PoC functionality.
 - Keep SDK changes as explicit patches in `patches/qccsdk/` when application-side code cannot avoid them.
 
 ## Useful commands
