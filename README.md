@@ -29,9 +29,12 @@ Run `just --list` to see commands. The intended common flow is:
 just init-project
 just build
 just flash /dev/ttyUSB0
+just monitor /dev/ttyUSB0
 ```
 
 `build` compiles the extracted UDP PoC firmware against the fetched upstream SDK.
+
+Python-based project tools are managed with `uv`. `just init-project` runs `uv sync`, and `just monitor` uses the project virtual environment so `pyserial` does not need to be installed globally.
 
 For local WiFi credentials, create ignored `config/wifi_credentials.h`:
 

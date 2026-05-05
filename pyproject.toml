@@ -1,0 +1,11 @@
+[project]
+name = "owl-firmware-tools"
+version = "0.1.0"
+description = "Python development tools for the Owl firmware project"
+requires-python = ">=3.11"
+dependencies = [
+    "pyserial>=3.5",
+]
+
+[tool.uv]
+package = false

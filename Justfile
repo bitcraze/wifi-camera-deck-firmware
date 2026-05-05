@@ -12,7 +12,7 @@ default:
     @just --list
 
 # Prepare this checkout for local development
-init-project: fetch-sdk patch-sdk
+init-project: fetch-sdk patch-sdk python-sync
     @echo "Owl firmware project initialized."
 
 # Fetch the pinned upstream CodeLinaro QCCSDK into deps/
@@ -47,10 +47,14 @@ flash port:
     @test -f build/build_out/owl_firmware_{{chip}}.bin || (echo "Missing build/build_out/owl_firmware_{{chip}}.bin; run 'just build' first" >&2; exit 1)
     @PATH="$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin:$PATH" QCC74x_SDK_BASE="$PWD/{{sdk_dir}}" make flash CHIP={{chip}} BOARD={{board}} COMX={{port}}
 
+# Install/update Python tooling with uv
+python-sync:
+    @uv sync
+
 # Open a serial monitor: just monitor /dev/ttyUSB0
-monitor port:
+monitor port: python-sync
     @echo "Opening serial monitor on {{port}} at 2000000 baud."
-    @python3 -m serial.tools.miniterm "{{port}}" 2000000
+    @uv run python -m serial.tools.miniterm "{{port}}" 2000000
 
 # Run lightweight repository checks
 check:
