@@ -31,4 +31,12 @@ just build
 just flash /dev/ttyUSB0
 ```
 
-`build` and `flash` are currently reserved until the Owl application is extracted from the UDP PoC branch.
+`build` compiles the extracted UDP PoC firmware against the fetched upstream SDK.
+
+For local WiFi credentials, create ignored `config/wifi_credentials.h`:
+
+```c
+#pragma once
+#define OWL_WIFI_SSID "your-ssid"
+#define OWL_WIFI_PASSWORD "your-password"
+```

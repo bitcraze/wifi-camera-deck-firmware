@@ -1,8 +1,8 @@
 # Source
 
-Owl firmware application source will live here.
+Owl firmware application source lives here.
 
-The UDP PoC in `../QCCSDK-QCC74x/examples/peripherals/mjpeg/mjpeg_cam_stream` is the read-only reference for the first extraction pass. The intended module split is:
+The initial source was extracted from the UDP PoC in `../QCCSDK-QCC74x/examples/peripherals/mjpeg/mjpeg_cam_stream`, which remains the read-only reference while we clean up the project. The current module split is:
 
 - `camera`: DVP camera and MJPEG encoder setup
 - `transport_udp`: Owl UDP frame transport

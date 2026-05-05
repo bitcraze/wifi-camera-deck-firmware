@@ -1,0 +1,224 @@
+#include "camera.h"
+#include "qcc74x_mtimer.h"
+#include "qcc74x_i2c.h"
+#include "qcc74x_cam.h"
+#include "qcc74x_mjpeg.h"
+#include "image_sensor.h"
+#include "jpeg_head.h"
+#include "qcc74x_irq.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include "queue.h"
+#include "led.h"
+#include <string.h>
+#include <stdbool.h>
+
+#ifdef CONFIG_DISABLE_CONSOLE
+#define printf(...) ((void)0)
+#endif
+
+#define BLOCK_NUM           2
+#define ROW_NUM             (8 * BLOCK_NUM)
+#define CAM_FRAME_COUNT_USE 5
+
+static struct qcc74x_device_s *i2c0;
+static struct qcc74x_device_s *cam0;
+static struct qcc74x_device_s *mjpeg;
+
+static volatile uint32_t total_frame_count = 0;
+static volatile bool     client_connected  = false;
+
+static QueueHandle_t frame_queue = NULL;
+
+static uint8_t  MJPEG_QUALITY     = 60;   // 60;
+static uint8_t  jpg_head_buf[800] = { 0 };
+static uint32_t jpg_head_len;
+static struct qcc74x_mjpeg_config_s mjpeg_config;
+
+static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t dvp_buffer[1600 * 2 * ROW_NUM];
+static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t mjpeg_buffer[MAX_JPEG_FRAME_SIZE * CAM_FRAME_COUNT_USE];
+
+
+QueueHandle_t camera_get_queue(void)
+{
+    return frame_queue;
+}
+
+uint32_t camera_get_total_frames(void)
+{
+    return total_frame_count;
+}
+
+void camera_pop_frame(void)
+{
+    qcc74x_mjpeg_pop_one_frame(mjpeg);
+}
+
+void camera_set_client_connected(bool connected)
+{
+    client_connected = connected;
+}
+
+static void mjpeg_isr(int irq, void *arg)
+{
+    uint8_t *pic;
+    uint32_t jpeg_len;
+    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+
+    uint32_t intstatus = qcc74x_mjpeg_get_intstatus(mjpeg);
+    if (intstatus & MJPEG_INTSTS_ONE_FRAME) {
+        qcc74x_mjpeg_int_clear(mjpeg, MJPEG_INTCLR_ONE_FRAME);
+
+        jpeg_len = qcc74x_mjpeg_get_frame_info(mjpeg, &pic);
+        total_frame_count++;
+
+        if (client_connected && jpeg_len > 0 && jpeg_len <= MAX_JPEG_FRAME_SIZE && total_frame_count % 1 == 0) {
+            Frame_info_t info = { .data = pic, .len = jpeg_len, .frame_number = total_frame_count };
+            if (xQueueSendFromISR(frame_queue, &info, &xHigherPriorityTaskWoken) == pdTRUE) {
+                /* Consumer task will pop after copying the data */
+                portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+                return;
+            }
+        }
+
+        /* No client, queue full, or invalid frame - pop immediately */
+        qcc74x_mjpeg_pop_one_frame(mjpeg);
+        portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+    }
+}
+
+static void camera_task(void *pvParameters)
+{
+    led_set_sys(false);
+    struct qcc74x_cam_config_s    cam_config;
+    struct image_sensor_config_s *sensor_config;
+
+
+    printf("\r\nCamera task starting...\r\n");
+
+    i2c0 = qcc74x_device_get_by_name("i2c0");
+    cam0 = qcc74x_device_get_by_name("cam0");
+
+    if (image_sensor_scan(i2c0, &sensor_config)) {
+        printf("\r\nSensor name: %s\r\n", sensor_config->name);
+        printf("[DEBUG] Resolution: %dx%d\r\n", sensor_config->resolution_x, sensor_config->resolution_y);
+        printf("[DEBUG] Pixel clock: %d Hz\r\n", sensor_config->pixel_clock);
+        printf("[DEBUG] Output format: %d\r\n", sensor_config->output_format);
+    } else {
+        printf("\r\nError! Can't identify sensor!\r\n");
+        while (1) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+    }
+
+    memcpy(&cam_config, sensor_config, IMAGE_SENSOR_INFO_COPY_SIZE);
+    cam_config.with_mjpeg     = true;
+    cam_config.input_source   = CAM_INPUT_SOURCE_DVP;
+    cam_config.output_format  = CAM_OUTPUT_FORMAT_AUTO;
+    cam_config.output_bufaddr = (uint32_t)dvp_buffer;
+    cam_config.output_bufsize = cam_config.resolution_x * 2 * ROW_NUM;
+
+    printf("[DEBUG] DVP buffer size: %d bytes (for %dx%d, ROW_NUM=%d)\r\n",
+           cam_config.output_bufsize, cam_config.resolution_x, cam_config.resolution_y, ROW_NUM);
+
+    qcc74x_cam_init(cam0, &cam_config);
+    printf("[DEBUG] Camera initialized\r\n");
+    qcc74x_cam_start(cam0);
+    printf("[DEBUG] Camera started\r\n");
+
+    mjpeg = qcc74x_device_get_by_name("mjpeg");
+
+    mjpeg_config.format         = MJPEG_FORMAT_YUV422_YUYV;
+    mjpeg_config.quality        = MJPEG_QUALITY;
+    mjpeg_config.rows           = ROW_NUM;
+    mjpeg_config.resolution_x   = cam_config.resolution_x;
+    mjpeg_config.resolution_y   = cam_config.resolution_y;
+    mjpeg_config.input_bufaddr0 = (uint32_t)dvp_buffer;
+    mjpeg_config.input_bufaddr1 = 0;
+    mjpeg_config.output_bufaddr = (uint32_t)mjpeg_buffer;
+    mjpeg_config.output_bufsize = sizeof(mjpeg_buffer);
+    mjpeg_config.input_yy_table = NULL; /* use default table */
+    mjpeg_config.input_uv_table = NULL; /* use default table */
+
+    printf("[DEBUG] MJPEG config: %dx%d, quality=%d, format=%d\r\n",
+           mjpeg_config.resolution_x, mjpeg_config.resolution_y, mjpeg_config.quality, mjpeg_config.format);
+
+    qcc74x_mjpeg_init(mjpeg, &mjpeg_config);
+    printf("[DEBUG] MJPEG initialized\r\n");
+
+    jpg_head_len = JpegHeadCreate(YUV_MODE_422, MJPEG_QUALITY, cam_config.resolution_x, cam_config.resolution_y, jpg_head_buf);
+    printf("[DEBUG] JPEG header created, length=%d\r\n", jpg_head_len);
+    qcc74x_mjpeg_fill_jpeg_header_tail(mjpeg, jpg_head_buf, jpg_head_len);
+
+    qcc74x_mjpeg_tcint_mask(mjpeg, false);
+    qcc74x_irq_attach(mjpeg->irq_num, mjpeg_isr, NULL);
+    qcc74x_irq_enable(mjpeg->irq_num);
+    printf("[DEBUG] MJPEG interrupts enabled\r\n");
+
+    qcc74x_mjpeg_start(mjpeg);
+    printf("[DEBUG] MJPEG started - waiting for frames...\r\n");
+
+    while (total_frame_count < CAM_FRAME_COUNT_USE) {
+        printf("total frames captured: %d\r\n", total_frame_count);
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+
+    printf("Camera started, now capturing continuously...\r\n");
+    led_set_sys(true);
+
+    while (1) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
+
+void camera_set_mjpeg_quality(uint8_t quality)
+{
+    if (quality < 1) {
+        quality = 1;
+    } else if (quality > 100) {
+        quality = 100;
+    }
+
+    MJPEG_QUALITY      = quality;
+    mjpeg_config.quality = quality;
+
+    qcc74x_irq_disable(mjpeg->irq_num);
+    qcc74x_mjpeg_stop(mjpeg);
+    qcc74x_mjpeg_init(mjpeg, &mjpeg_config);
+
+    jpg_head_len = JpegHeadCreate(YUV_MODE_422, quality,
+                                  mjpeg_config.resolution_x, mjpeg_config.resolution_y,
+                                  jpg_head_buf);
+    qcc74x_mjpeg_fill_jpeg_header_tail(mjpeg, jpg_head_buf, jpg_head_len);
+
+    qcc74x_mjpeg_tcint_mask(mjpeg, false);
+    qcc74x_irq_attach(mjpeg->irq_num, mjpeg_isr, NULL);
+    qcc74x_irq_enable(mjpeg->irq_num);
+
+    qcc74x_mjpeg_start(mjpeg);
+    printf("[CAM] MJPEG quality set to %d\r\n", quality);
+}
+
+void camera_init(void)
+{
+    static StaticQueue_t frame_queue_storage;
+    static uint8_t       frame_queue_buffer[FRAME_QUEUE_SIZE * sizeof(Frame_info_t)];
+
+    frame_queue = xQueueCreateStatic(FRAME_QUEUE_SIZE, sizeof(Frame_info_t),
+                                     frame_queue_buffer, &frame_queue_storage);
+    if (frame_queue == NULL) {
+        printf("Failed to create frame queue!\r\n");
+        while (1) {
+        }
+    }
+    printf("[INIT] Frame queue created (size: %d frames)\r\n", FRAME_QUEUE_SIZE);
+}
+
+void camera_start_task(void)
+{
+    if (xTaskCreate(camera_task, "camera", 2048, NULL, 15, NULL) != pdPASS) {
+        printf("Failed to create camera task!\r\n");
+        while (1) {
+        }
+    }
+}

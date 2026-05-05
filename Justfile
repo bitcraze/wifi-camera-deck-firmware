@@ -33,10 +33,9 @@ patch-sdk:
         echo "No SDK patches to apply."; \
     fi
 
-# Build firmware (firmware migration not implemented yet)
-build:
-    @echo "Firmware build target is reserved; Owl application extraction is the next implementation step."
-    @exit 2
+# Build firmware
+build: fetch-sdk patch-sdk
+    @PATH="$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin:$PATH" QCC74x_SDK_BASE="$PWD/{{sdk_dir}}" make CHIP={{chip}} BOARD={{board}}
 
 # Remove local build outputs
 clean:
@@ -49,9 +48,8 @@ distclean: clean
     @echo "Removed fetched dependencies."
 
 # Flash firmware to a board: just flash /dev/ttyUSB0
-flash port:
-    @echo "Flash target is reserved until the build target exists. Requested port: {{port}}"
-    @exit 2
+flash port: build
+    @PATH="$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin:$PATH" QCC74x_SDK_BASE="$PWD/{{sdk_dir}}" make flash CHIP={{chip}} BOARD={{board}} COMX={{port}}
 
 # Open a serial monitor: just monitor /dev/ttyUSB0
 monitor port:
