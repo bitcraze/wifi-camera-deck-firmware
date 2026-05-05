@@ -24,8 +24,8 @@
 #endif
 
 /* WiFi Configuration */
-#define WIFI_SSID     OWL_WIFI_SSID
-#define WIFI_PASSWORD OWL_WIFI_PASSWORD
+#define WIFI_SSID     CAMERA_DECK_WIFI_SSID
+#define WIFI_PASSWORD CAMERA_DECK_WIFI_PASSWORD
 #define UDP_SERVER_PORT 5005
 
 #define WIFI_STACK_SIZE         (1536)
@@ -34,14 +34,14 @@
 #define MJPEG_SERVER_PRIORITY   (15)
 
 /* IRIS UDP packet format */
-#define OWL_PACKET_PAYLOAD_SIZE 1400U
+#define CAMERA_DECK_PACKET_PAYLOAD_SIZE 1400U
 
 typedef struct __attribute__((packed)) {
     uint32_t frame_nmbr;
     uint32_t packet_idx;
     uint32_t packet_nmbr;
-    uint8_t  payload[OWL_PACKET_PAYLOAD_SIZE];
-} owl_packet_t;
+    uint8_t  payload[CAMERA_DECK_PACKET_PAYLOAD_SIZE];
+} camera_deck_packet_t;
 
 static TaskHandle_t wifi_fw_task;
 static TaskHandle_t mjpeg_server_task_handle;
@@ -242,17 +242,17 @@ static void mjpeg_udp_server_task(void *arg)
             continue;
         }
 
-        /* Split frame into owl_packet_t UDP datagrams */
-        uint32_t total_pkts = (frame_len + OWL_PACKET_PAYLOAD_SIZE - 1U) / OWL_PACKET_PAYLOAD_SIZE;
+        /* Split frame into camera_deck_packet_t UDP datagrams */
+        uint32_t total_pkts = (frame_len + CAMERA_DECK_PACKET_PAYLOAD_SIZE - 1U) / CAMERA_DECK_PACKET_PAYLOAD_SIZE;
         bool     send_ok    = true;
         uint16_t time_per_pkt_ms = 20 / (total_pkts); /* Aim for ~30 FPS total, adjust per packet */ 
         uint16_t deadline = 20;
         uint64_t start_time = qcc74x_mtimer_get_time_ms();
         for (uint32_t i = 0; i < total_pkts && send_ok; i++) {
-            uint32_t offset   = i * OWL_PACKET_PAYLOAD_SIZE;
+            uint32_t offset   = i * CAMERA_DECK_PACKET_PAYLOAD_SIZE;
             uint32_t copy_len = frame_len - offset;
-            if (copy_len > OWL_PACKET_PAYLOAD_SIZE) {
-                copy_len = OWL_PACKET_PAYLOAD_SIZE;
+            if (copy_len > CAMERA_DECK_PACKET_PAYLOAD_SIZE) {
+                copy_len = CAMERA_DECK_PACKET_PAYLOAD_SIZE;
             }
 
             struct netbuf *outbuf = netbuf_new();
@@ -262,10 +262,10 @@ static void mjpeg_udp_server_task(void *arg)
                 break;
             }
 
-            owl_packet_t *pkt;
+            camera_deck_packet_t *pkt;
             bool successful_alloc = false;
             while(1) {
-                pkt = (owl_packet_t *)netbuf_alloc(outbuf, sizeof(owl_packet_t));
+                pkt = (camera_deck_packet_t *)netbuf_alloc(outbuf, sizeof(camera_deck_packet_t));
                 max_mem_used = (lwip_stats.mem.used > max_mem_used) ? lwip_stats.mem.used : max_mem_used;
                 if (pkt != NULL) {
                     successful_alloc = true;
@@ -284,7 +284,7 @@ static void mjpeg_udp_server_task(void *arg)
                 send_ok = false;
                 break;
             }
-            // owl_packet_t *pkt = (owl_packet_t *)netbuf_alloc(outbuf, sizeof(owl_packet_t));
+            // camera_deck_packet_t *pkt = (camera_deck_packet_t *)netbuf_alloc(outbuf, sizeof(camera_deck_packet_t));
             // if (pkt == NULL) {
             //     printf("[UDP] netbuf data alloc failed at packet %u\r\n", i);
             //     netbuf_delete(outbuf);
@@ -295,7 +295,7 @@ static void mjpeg_udp_server_task(void *arg)
             pkt->frame_nmbr  = frame_info.frame_number;
             pkt->packet_idx  = i;
             pkt->packet_nmbr = total_pkts;
-            memset(pkt->payload, 0, OWL_PACKET_PAYLOAD_SIZE);
+            memset(pkt->payload, 0, CAMERA_DECK_PACKET_PAYLOAD_SIZE);
             memcpy(pkt->payload, http_frame_buf + offset, copy_len);
 
             led_set_srv(false);

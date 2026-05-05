@@ -1,8 +1,8 @@
-# Owl Firmware
+# Camera Deck Firmware
 
-Independent firmware project for the Bitcraze Owl WiFi Camera Deck.
+Independent firmware project for the Bitcraze WiFi Camera Deck.
 
-This repository contains Owl application code and project tooling only. The Qualcomm/CodeLinaro QCC74x SDK is fetched into `deps/QCCSDK-QCC74x` and is ignored by git.
+This repository contains camera deck application code and project tooling only. The Qualcomm/CodeLinaro QCC74x SDK is fetched into `deps/QCCSDK-QCC74x` and is ignored by git.
 
 ## Prerequisites
 
@@ -26,7 +26,7 @@ The default `just` target prints the available development commands.
 `just init-project`:
 
 1. fetches upstream CodeLinaro QCCSDK `2.0.97` into ignored `deps/QCCSDK-QCC74x`,
-2. applies Owl SDK patches from `patches/qccsdk/`,
+2. applies camera deck SDK patches from `patches/qccsdk/`,
 3. installs Python tooling with `uv sync`.
 
 ## WiFi credentials
@@ -42,8 +42,8 @@ Use this content:
 
 ```c
 #pragma once
-#define OWL_WIFI_SSID "your-ssid"
-#define OWL_WIFI_PASSWORD "your-password"
+#define CAMERA_DECK_WIFI_SSID "your-ssid"
+#define CAMERA_DECK_WIFI_PASSWORD "your-password"
 ```
 
 `config/wifi_credentials.h` is ignored by git. If it is missing, the firmware builds with dummy development defaults from `config/wifi_config.h`.
@@ -59,7 +59,7 @@ just build
 The main output is:
 
 ```text
-build/build_out/owl_firmware_qcc743.bin
+build/build_out/camera_deck_firmware_qcc743.bin
 ```
 
 Put the board in bootloader mode, then flash the existing built image:
@@ -90,10 +90,10 @@ typedef struct __attribute__((packed)) {
     uint32_t packet_idx;
     uint32_t packet_nmbr;
     uint8_t  payload[1400];
-} owl_packet_t;
+} camera_deck_packet_t;
 ```
 
-Use the existing Owl UDP client to register and receive frames.
+Use the existing camera deck UDP client to register and receive frames.
 
 ## SDK policy
 

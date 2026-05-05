@@ -1,6 +1,6 @@
 # QCCSDK patches
 
-Keep patches against upstream CodeLinaro QCCSDK here when Owl cannot avoid SDK-side changes.
+Keep patches against upstream CodeLinaro QCCSDK here when camera deck cannot avoid SDK-side changes.
 
 The goal is to minimize these patches and upstream, replace, or eliminate them over time. They are intentionally split by topic so each one can be reviewed independently.
 
@@ -8,16 +8,16 @@ Patches are applied by `scripts/apply-sdk-patches.sh` after `scripts/fetch-sdk.s
 
 ## Current patches
 
-### `0001-owl-dvp-gpio-pins.patch`
+### `0001-camera-deck-dvp-gpio-pins.patch`
 
-Changes `bsp/board/qcc74xdk/board_gpio.c` so the SDK DVP helper uses the Owl hardware power/reset pins:
+Changes `bsp/board/qcc74xdk/board_gpio.c` so the SDK DVP helper uses the camera deck hardware power/reset pins:
 
 - camera power-down GPIO: `GPIO_PIN_18`
 - camera reset GPIO: `GPIO_PIN_19`
 
-This is hardware-specific and likely required for the Owl board.
+This is hardware-specific and likely required for the camera deck board.
 
-### `0002-owl-camera-sensors.patch`
+### `0002-camera-deck-camera-sensors.patch`
 
 Updates the SDK camera sensor support used by the PoC:
 

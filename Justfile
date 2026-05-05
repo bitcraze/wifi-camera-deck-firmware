@@ -5,15 +5,15 @@ sdk_ref := env_var_or_default("QCCSDK_REF", "2.0.97")
 chip := env_var_or_default("CHIP", "qcc743")
 board := env_var_or_default("BOARD", "qcc744dk")
 
-# Show Owl firmware development commands
+# Show Camera deck firmware development commands
 default:
-    @echo "Owl firmware development commands"
+    @echo "Camera deck firmware development commands"
     @echo
     @just --list
 
 # Prepare this checkout for local development
 init-project: fetch-sdk patch-sdk python-sync
-    @echo "Owl firmware project initialized."
+    @echo "Camera deck firmware project initialized."
 
 # Fetch the pinned upstream CodeLinaro QCCSDK into deps/
 fetch-sdk:
@@ -24,7 +24,7 @@ sdk-version:
     @echo "Configured SDK ref: {{sdk_ref}}"
     @if [ -d "{{sdk_dir}}/.git" ]; then git -C "{{sdk_dir}}" describe --tags --always --dirty; else echo "SDK not fetched: {{sdk_dir}}"; fi
 
-# Apply Owl SDK patches, if any are present
+# Apply camera deck SDK patches, if any are present
 patch-sdk:
     @scripts/apply-sdk-patches.sh
 
@@ -44,7 +44,7 @@ distclean: clean
 
 # Flash existing firmware image to a board: just flash /dev/ttyUSB0
 flash port:
-    @test -f build/build_out/owl_firmware_{{chip}}.bin || (echo "Missing build/build_out/owl_firmware_{{chip}}.bin; run 'just build' first" >&2; exit 1)
+    @test -f build/build_out/camera_deck_firmware_{{chip}}.bin || (echo "Missing build/build_out/camera_deck_firmware_{{chip}}.bin; run 'just build' first" >&2; exit 1)
     @PATH="$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin:$PATH" QCC74x_SDK_BASE="$PWD/{{sdk_dir}}" make flash CHIP={{chip}} BOARD={{board}} COMX={{port}}
 
 # Install/update Python tooling with uv
