@@ -42,8 +42,9 @@ distclean: clean
     @rm -rf deps
     @echo "Removed fetched dependencies."
 
-# Flash firmware to a board: just flash /dev/ttyUSB0
-flash port: build
+# Flash existing firmware image to a board: just flash /dev/ttyUSB0
+flash port:
+    @test -f build/build_out/owl_firmware_{{chip}}.bin || (echo "Missing build/build_out/owl_firmware_{{chip}}.bin; run 'just build' first" >&2; exit 1)
     @PATH="$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin:$PATH" QCC74x_SDK_BASE="$PWD/{{sdk_dir}}" make flash CHIP={{chip}} BOARD={{board}} COMX={{port}}
 
 # Open a serial monitor: just monitor /dev/ttyUSB0
