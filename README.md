@@ -101,6 +101,9 @@ Use the existing camera deck UDP client to register and receive frames.
 
 - Use upstream CodeLinaro QCCSDK: <https://git.codelinaro.org/clo/qcc7xx/QCCSDK-QCC74x>
 - Initial pinned SDK ref: `2.0.97`
+- Use the project-local Camera Deck BSP in `bsp/camera_deck/` by default via QCCSDK `BOARD_DIR`.
+- Do not patch SDK devboard BSPs for Camera Deck hardware differences.
+- Keep the remaining SDK patch limited to OV3660 common image-sensor support until the sensor driver can be moved local.
 - Keep SDK changes as explicit patches in `patches/qccsdk/` when application-side code cannot avoid them.
 
 ## Useful commands

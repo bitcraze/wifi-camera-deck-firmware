@@ -3,7 +3,8 @@ set dotenv-load := true
 sdk_dir := "deps/QCCSDK-QCC74x"
 sdk_ref := env_var_or_default("QCCSDK_REF", "2.0.97")
 chip := env_var_or_default("CHIP", "qcc743")
-board := env_var_or_default("BOARD", "qcc744dk")
+board := env_var_or_default("BOARD", "camera_deck")
+board_dir := env_var_or_default("BOARD_DIR", "bsp")
 
 # Show Camera deck firmware development commands
 default:
@@ -30,7 +31,12 @@ patch-sdk:
 
 # Build firmware
 build: fetch-sdk patch-sdk
-    @PATH="$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin:$PATH" QCC74x_SDK_BASE="$PWD/{{sdk_dir}}" make CHIP={{chip}} BOARD={{board}}
+    @board_dir_path="{{board_dir}}"; \
+    case "$board_dir_path" in \
+        /*) ;; \
+        *) board_dir_path="$PWD/$board_dir_path" ;; \
+    esac; \
+    PATH="$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin:$PATH" QCC74x_SDK_BASE="$PWD/{{sdk_dir}}" BOARD_DIR="$board_dir_path" make CHIP={{chip}} BOARD={{board}} BOARD_DIR="$board_dir_path"
 
 # Remove local build outputs
 clean:
@@ -45,7 +51,12 @@ distclean: clean
 # Flash existing firmware image to a board: just flash /dev/ttyUSB0
 flash port:
     @test -f build/build_out/camera_deck_firmware_{{chip}}.bin || (echo "Missing build/build_out/camera_deck_firmware_{{chip}}.bin; run 'just build' first" >&2; exit 1)
-    @PATH="$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin:$PATH" QCC74x_SDK_BASE="$PWD/{{sdk_dir}}" make flash CHIP={{chip}} BOARD={{board}} COMX={{port}}
+    @board_dir_path="{{board_dir}}"; \
+    case "$board_dir_path" in \
+        /*) ;; \
+        *) board_dir_path="$PWD/$board_dir_path" ;; \
+    esac; \
+    PATH="$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin:$PATH" QCC74x_SDK_BASE="$PWD/{{sdk_dir}}" BOARD_DIR="$board_dir_path" make flash CHIP={{chip}} BOARD={{board}} BOARD_DIR="$board_dir_path" COMX={{port}}
 
 # Install/update Python tooling with uv
 python-sync:
