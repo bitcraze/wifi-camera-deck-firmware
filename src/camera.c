@@ -17,9 +17,10 @@
 #define printf(...) ((void)0)
 #endif
 
-#define BLOCK_NUM           2
-#define ROW_NUM             (8 * BLOCK_NUM)
-#define CAM_FRAME_COUNT_USE 5
+#define BLOCK_NUM             2
+#define ROW_NUM               (8 * BLOCK_NUM)
+#define CAM_FRAME_COUNT_USE   5
+#define DEFAULT_MJPEG_QUALITY 60
 
 static struct qcc74x_device_s *i2c0;
 static struct qcc74x_device_s *cam0;
@@ -30,7 +31,6 @@ static volatile bool     client_connected  = false;
 
 static QueueHandle_t frame_queue = NULL;
 
-static uint8_t  MJPEG_QUALITY     = 60;   // 60;
 static uint8_t  jpg_head_buf[800] = { 0 };
 static uint32_t jpg_head_len;
 static struct qcc74x_mjpeg_config_s mjpeg_config;
@@ -131,7 +131,7 @@ static void camera_task(void *pvParameters)
     mjpeg = qcc74x_device_get_by_name("mjpeg");
 
     mjpeg_config.format         = MJPEG_FORMAT_YUV422_YUYV;
-    mjpeg_config.quality        = MJPEG_QUALITY;
+    mjpeg_config.quality        = DEFAULT_MJPEG_QUALITY;
     mjpeg_config.rows           = ROW_NUM;
     mjpeg_config.resolution_x   = cam_config.resolution_x;
     mjpeg_config.resolution_y   = cam_config.resolution_y;
@@ -195,7 +195,6 @@ void camera_set_mjpeg_quality(uint8_t quality)
         quality = 100;
     }
 
-    MJPEG_QUALITY        = quality;
     mjpeg_config.quality = quality;
 
     camera_restart_mjpeg(&mjpeg_config);
