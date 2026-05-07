@@ -38,6 +38,8 @@ static struct qcc74x_mjpeg_config_s mjpeg_config;
 static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t dvp_buffer[1600 * 2 * ROW_NUM];
 static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t mjpeg_buffer[MAX_JPEG_FRAME_SIZE * CAM_FRAME_COUNT_USE];
 
+static void camera_start_mjpeg(struct qcc74x_mjpeg_config_s *config);
+static void camera_restart_mjpeg(struct qcc74x_mjpeg_config_s *config);
 
 QueueHandle_t camera_get_queue(void)
 {
@@ -143,20 +145,7 @@ static void camera_task(void *pvParameters)
     printf("[DEBUG] MJPEG config: %dx%d, quality=%d, format=%d\r\n",
            mjpeg_config.resolution_x, mjpeg_config.resolution_y, mjpeg_config.quality, mjpeg_config.format);
 
-    qcc74x_mjpeg_init(mjpeg, &mjpeg_config);
-    printf("[DEBUG] MJPEG initialized\r\n");
-
-    jpg_head_len = JpegHeadCreate(YUV_MODE_422, MJPEG_QUALITY, cam_config.resolution_x, cam_config.resolution_y, jpg_head_buf);
-    printf("[DEBUG] JPEG header created, length=%d\r\n", jpg_head_len);
-    qcc74x_mjpeg_fill_jpeg_header_tail(mjpeg, jpg_head_buf, jpg_head_len);
-
-    qcc74x_mjpeg_tcint_mask(mjpeg, false);
-    qcc74x_irq_attach(mjpeg->irq_num, mjpeg_isr, NULL);
-    qcc74x_irq_enable(mjpeg->irq_num);
-    printf("[DEBUG] MJPEG interrupts enabled\r\n");
-
-    qcc74x_mjpeg_start(mjpeg);
-    printf("[DEBUG] MJPEG started - waiting for frames...\r\n");
+    camera_start_mjpeg(&mjpeg_config);
 
     while (total_frame_count < CAM_FRAME_COUNT_USE) {
         printf("total frames captured: %d\r\n", total_frame_count);
@@ -171,6 +160,33 @@ static void camera_task(void *pvParameters)
     }
 }
 
+static void camera_start_mjpeg(struct qcc74x_mjpeg_config_s *config)
+{
+    qcc74x_mjpeg_init(mjpeg, config);
+    printf("[DEBUG] MJPEG initialized\r\n");
+
+    jpg_head_len = JpegHeadCreate(YUV_MODE_422, config->quality,
+                                  config->resolution_x, config->resolution_y,
+                                  jpg_head_buf);
+    printf("[DEBUG] JPEG header created, length=%d\r\n", jpg_head_len);
+    qcc74x_mjpeg_fill_jpeg_header_tail(mjpeg, jpg_head_buf, jpg_head_len);
+
+    qcc74x_mjpeg_tcint_mask(mjpeg, false);
+    qcc74x_irq_attach(mjpeg->irq_num, mjpeg_isr, NULL);
+    qcc74x_irq_enable(mjpeg->irq_num);
+    printf("[DEBUG] MJPEG interrupts enabled\r\n");
+
+    qcc74x_mjpeg_start(mjpeg);
+    printf("[DEBUG] MJPEG started\r\n");
+}
+
+static void camera_restart_mjpeg(struct qcc74x_mjpeg_config_s *config)
+{
+    qcc74x_irq_disable(mjpeg->irq_num);
+    qcc74x_mjpeg_stop(mjpeg);
+    camera_start_mjpeg(config);
+}
+
 void camera_set_mjpeg_quality(uint8_t quality)
 {
     if (quality < 1) {
@@ -179,23 +195,10 @@ void camera_set_mjpeg_quality(uint8_t quality)
         quality = 100;
     }
 
-    MJPEG_QUALITY      = quality;
+    MJPEG_QUALITY        = quality;
     mjpeg_config.quality = quality;
 
-    qcc74x_irq_disable(mjpeg->irq_num);
-    qcc74x_mjpeg_stop(mjpeg);
-    qcc74x_mjpeg_init(mjpeg, &mjpeg_config);
-
-    jpg_head_len = JpegHeadCreate(YUV_MODE_422, quality,
-                                  mjpeg_config.resolution_x, mjpeg_config.resolution_y,
-                                  jpg_head_buf);
-    qcc74x_mjpeg_fill_jpeg_header_tail(mjpeg, jpg_head_buf, jpg_head_len);
-
-    qcc74x_mjpeg_tcint_mask(mjpeg, false);
-    qcc74x_irq_attach(mjpeg->irq_num, mjpeg_isr, NULL);
-    qcc74x_irq_enable(mjpeg->irq_num);
-
-    qcc74x_mjpeg_start(mjpeg);
+    camera_restart_mjpeg(&mjpeg_config);
     printf("[CAM] MJPEG quality set to %d\r\n", quality);
 }
 
