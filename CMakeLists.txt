@@ -11,7 +11,7 @@ target_sources(app PRIVATE
     src/udp_server.c
 )
 
-sdk_add_include_directories(. src config)
+sdk_add_include_directories(. src config bsp/common/image_sensor)
 
 sdk_set_main_file(src/main.c)
 

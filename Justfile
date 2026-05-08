@@ -1,7 +1,7 @@
 set dotenv-load := true
 
 sdk_dir := "deps/QCCSDK-QCC74x"
-sdk_ref := env_var_or_default("QCCSDK_REF", "2.0.97")
+sdk_ref := `cat config/qccsdk_version`
 chip := env_var_or_default("CHIP", "qcc743")
 board := env_var_or_default("BOARD", "camera_deck")
 board_dir := env_var_or_default("BOARD_DIR", "bsp")
@@ -18,7 +18,7 @@ init-project: fetch-sdk patch-sdk python-sync
 
 # Fetch the pinned upstream CodeLinaro QCCSDK into deps/
 fetch-sdk:
-    @scripts/fetch-sdk.sh
+    @scripts/fetch-sdk.sh --version "{{sdk_ref}}"
 
 # Show the configured and checked-out SDK version
 sdk-version:
@@ -27,10 +27,24 @@ sdk-version:
 
 # Apply camera deck SDK patches, if any are present
 patch-sdk:
-    @scripts/apply-sdk-patches.sh
+    @scripts/apply-sdk-patches.sh --version "{{sdk_ref}}"
+
+# Verify the SDK checkout has no local changes beyond project patches
+check-sdk:
+    @scripts/check-sdk-clean.sh
+
+# Reset the SDK checkout to the configured ref and re-apply project patches
+clean-sdk:
+    @scripts/fetch-sdk.sh --version "{{sdk_ref}}" --force
+    @scripts/apply-sdk-patches.sh --version "{{sdk_ref}}"
+
+# Run repository checks
+test:
+    @tests/test_sdk_configuration.sh
+    @tests/test_sdk_managed_state.sh
 
 # Build firmware
-build: fetch-sdk patch-sdk
+build: fetch-sdk patch-sdk check-sdk
     @board_dir_path="{{board_dir}}"; \
     case "$board_dir_path" in \
         /*) ;; \
@@ -68,5 +82,5 @@ monitor port: python-sync
     @uv run python -m serial.tools.miniterm "{{port}}" 2000000
 
 # CI entry point
-ci: build
+ci: test build
     @echo "CI checks completed."

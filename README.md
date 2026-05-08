@@ -25,7 +25,7 @@ The default `just` target prints the available development commands.
 
 `just init-project`:
 
-1. fetches upstream CodeLinaro QCCSDK `2.0.97` into ignored `deps/QCCSDK-QCC74x`,
+1. fetches the upstream CodeLinaro QCCSDK ref configured in `config/qccsdk_version` into ignored `deps/QCCSDK-QCC74x`,
 2. applies camera deck SDK patches from `patches/qccsdk/`,
 3. installs Python tooling with `uv sync`.
 
@@ -100,10 +100,11 @@ Use the existing camera deck UDP client to register and receive frames.
 ## SDK policy
 
 - Use upstream CodeLinaro QCCSDK: <https://git.codelinaro.org/clo/qcc7xx/QCCSDK-QCC74x>
-- Initial pinned SDK ref: `2.0.97`
+- Pinned SDK ref: `config/qccsdk_version`
 - Use the project-local Camera Deck BSP in `bsp/camera_deck/` by default via QCCSDK `BOARD_DIR`.
 - Do not patch SDK devboard BSPs for Camera Deck hardware differences.
-- Keep the remaining SDK patch limited to OV3660 common image-sensor support until the sensor driver can be moved local.
+- Keep OV3660 sensor register data in the project tree under `bsp/common/image_sensor/`.
+- Keep the remaining SDK patch limited to registering OV3660 in the SDK common image-sensor scanner until the scanner can be configured from application-side code.
 - Keep SDK changes as explicit patches in `patches/qccsdk/` when application-side code cannot avoid them.
 
 ## Useful commands
