@@ -58,7 +58,7 @@ static const uint8_t tableHuffman[] = {
 	0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA
 };
 
-static void QCalc(const uint8_t *in, uint8_t *out, uint8_t q)
+static void q_calc(const uint8_t *in, uint8_t *out, uint8_t q)
 {
 	float tq, result;
 	int i;
@@ -85,7 +85,7 @@ static void QCalc(const uint8_t *in, uint8_t *out, uint8_t q)
 	}
 }
 
-uint32_t JpegHeadCreate(uint8_t type, uint8_t q, int width, int height, uint8_t *out)
+uint32_t jpeg_head_create(uint8_t type, uint8_t q, int width, int height, uint8_t *out)
 {
 	uint32_t index = 0;
 	uint32_t i;
@@ -99,14 +99,14 @@ uint32_t JpegHeadCreate(uint8_t type, uint8_t q, int width, int height, uint8_t 
 	out[index++] = 0x00;
 	out[index++] = 0x43;		//=3+N, N=64
 	out[index++] = 0x00;
-	QCalc(tableQy, out + index, q);		//Y quality table
+	q_calc(tableQy, out + index, q);		//Y quality table
 	index += 64;
 	out[index++] = 0xFF;
 	out[index++] = 0xDB;
 	out[index++] = 0x00;
 	out[index++] = 0x43;		//=3+N, N=64
 	out[index++] = 0x01;
-	QCalc(tableQuv, out + index, q);	//UV quality table
+	q_calc(tableQuv, out + index, q);	//UV quality table
 	index += 64;
 
 	/* basic information of mjpeg */

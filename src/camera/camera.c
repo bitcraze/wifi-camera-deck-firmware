@@ -165,7 +165,7 @@ static void camera_start_mjpeg(struct qcc74x_mjpeg_config_s *config)
     qcc74x_mjpeg_init(mjpeg, config);
     printf("[DEBUG] MJPEG initialized\r\n");
 
-    jpg_head_len = JpegHeadCreate(YUV_MODE_422, config->quality,
+    jpg_head_len = jpeg_head_create(YUV_MODE_422, config->quality,
                                   config->resolution_x, config->resolution_y,
                                   jpg_head_buf);
     printf("[DEBUG] JPEG header created, length=%d\r\n", jpg_head_len);
