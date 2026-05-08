@@ -1,5 +1,6 @@
 #include "board.h"
 #include "camera.h"
+#include "wifi.h"
 #include "udp_server.h"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -18,7 +19,7 @@ int main(void)
     printf("\r\nStarting MJPEG Camera Stream with FreeRTOS and WiFi...\r\n");
 
     camera_init();
-    udp_server_init();
+    wifi_init();
 
     camera_start_task();
     udp_server_start_task();

@@ -1,20 +1,12 @@
 #include "udp_server.h"
+#include "wifi.h"
 #include "camera.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "queue.h"
-#include <lwip/tcpip.h>
 #include <lwip/api.h>
-#include <lwip/netif.h>
 #include <lwip/stats.h>
-#include "export/qcc74x_fw_api.h"
-#include "wifi_mgmr_ext.h"
-#include "wifi_mgmr.h"
-#include "qcc74x_irq.h"
-#include "qcc743_glb.h"
-#include "rfparam_adapter.h"
 #include "qcc74x_mtimer.h"
-#include "wifi_config.h"
 #include "led.h"
 #include <string.h>
 #include <stdbool.h>
@@ -23,17 +15,11 @@
 #define printf(...) ((void)0)
 #endif
 
-/* WiFi Configuration */
-#define WIFI_SSID     CAMERA_DECK_WIFI_SSID
-#define WIFI_PASSWORD CAMERA_DECK_WIFI_PASSWORD
 #define UDP_SERVER_PORT 5005
 
-#define WIFI_STACK_SIZE         (1536)
-#define TASK_PRIORITY_FW        (16)
 #define MJPEG_SERVER_STACK_SIZE (4096)
 #define MJPEG_SERVER_PRIORITY   (15)
 
-/* IRIS UDP packet format */
 #define CAMERA_DECK_PACKET_PAYLOAD_SIZE 1400U
 
 typedef struct __attribute__((packed)) {
@@ -43,92 +29,14 @@ typedef struct __attribute__((packed)) {
     uint8_t  payload[CAMERA_DECK_PACKET_PAYLOAD_SIZE];
 } camera_deck_packet_t;
 
-static TaskHandle_t wifi_fw_task;
 static TaskHandle_t mjpeg_server_task_handle;
-
-static volatile bool wifi_connected = false;
-static volatile bool got_ip         = false;
 
 static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t http_frame_buf[MAX_JPEG_FRAME_SIZE];
 
 static uint8_t current_mjpeg_quality = 60;
-static uint8_t current_fps_divider = 1;
+static uint8_t current_fps_divider   = 1;
 
 extern struct stats_ lwip_stats;
-
-
-static void blink_error()
-{
-    led_set_srv_blink(true);
-}
-
-static int wifi_start_firmware_task(void)
-{
-    printf("Starting wifi...\r\n");
-
-    GLB_PER_Clock_UnGate(GLB_AHB_CLOCK_IP_WIFI_PHY | GLB_AHB_CLOCK_IP_WIFI_MAC_PHY | GLB_AHB_CLOCK_IP_WIFI_PLATFORM);
-    GLB_AHB_MCU_Software_Reset(GLB_AHB_MCU_SW_WIFI);
-
-    extern void interrupt0_handler(void);
-    qcc74x_irq_attach(WIFI_IRQn, (irq_callback)interrupt0_handler, NULL);
-    qcc74x_irq_enable(WIFI_IRQn);
-
-    xTaskCreate(wifi_main, (char *)"fw", WIFI_STACK_SIZE, NULL, TASK_PRIORITY_FW, &wifi_fw_task);
-
-    return 0;
-}
-
-void wifi_event_handler(uint32_t code)
-{
-    switch (code) {
-        case CODE_WIFI_ON_INIT_DONE: {
-            printf("[WIFI] Init done\r\n");
-            wifi_mgmr_init();
-        } break;
-        case CODE_WIFI_ON_MGMR_DONE: {
-            printf("[WIFI] Manager done\r\n");
-
-            wifi_mgmr_sta_connect_params_t conn_param = { 0 };
-            strncpy(conn_param.ssid, WIFI_SSID, sizeof(conn_param.ssid));
-            conn_param.ssid_len = strlen(WIFI_SSID);
-            strncpy(conn_param.key, WIFI_PASSWORD, sizeof(conn_param.key));
-            conn_param.key_len  = strlen(WIFI_PASSWORD);
-            conn_param.use_dhcp = 1;
-
-            printf("[WIFI] Connecting to %s...\r\n", WIFI_SSID);
-            wifi_mgmr_sta_connect(&conn_param);
-        } break;
-        case CODE_WIFI_ON_CONNECTED: {
-            printf("[WIFI] Connected\r\n");
-            wifi_connected = true;
-        } break;
-        case CODE_WIFI_ON_GOT_IP: {
-            printf("[WIFI] Got IP address - also it's Friday!\r\n");
-
-            struct netif *netif = (struct netif *)fhost_to_net_if(0);
-            if (netif && !ip4_addr_isany(netif_ip4_addr(netif))) {
-                printf("[WIFI] IP address: %s\r\n", ip4addr_ntoa(netif_ip4_addr(netif)));
-                printf("[WIFI] Gateway: %s\r\n", ip4addr_ntoa(netif_ip4_gw(netif)));
-                printf("[WIFI] Netmask: %s\r\n", ip4addr_ntoa(netif_ip4_netmask(netif)));
-            }
-            got_ip = true;
-        } break;
-        case CODE_WIFI_ON_DISCONNECT: {
-            printf("[WIFI] Disconnected\r\n");
-            wifi_connected = false;
-            got_ip         = false;
-            blink_error();
-        } break;
-        case CODE_WIFI_ON_LOST_IP: {
-            printf("[WIFI] Lost IP\r\n");
-            blink_error();
-            got_ip = false;
-        } break;
-        default: {
-            printf("[WIFI] Unknown event code %u\r\n", code);
-        }
-    }
-}
 
 static void mjpeg_udp_server_task(void *arg)
 {
@@ -139,7 +47,7 @@ static void mjpeg_udp_server_task(void *arg)
     err_t           err;
 
     printf("[UDP] Waiting for WiFi IP...\r\n");
-    while (!got_ip) {
+    while (!wifi_has_ip()) {
         vTaskDelay(pdMS_TO_TICKS(100));
     }
     led_set_ap_blink(false);
@@ -149,7 +57,7 @@ static void mjpeg_udp_server_task(void *arg)
     conn = netconn_new(NETCONN_UDP);
     if (conn == NULL) {
         printf("[UDP] Failed to create netconn\r\n");
-        blink_error();
+        led_set_srv_blink(true);
         vTaskDelete(NULL);
         return;
     }
@@ -158,7 +66,7 @@ static void mjpeg_udp_server_task(void *arg)
     if (err != ERR_OK) {
         printf("[UDP] Failed to bind to port %d: %d\r\n", UDP_SERVER_PORT, err);
         netconn_delete(conn);
-        blink_error();
+        led_set_srv_blink(true);
         vTaskDelete(NULL);
         return;
     }
@@ -169,7 +77,7 @@ static void mjpeg_udp_server_task(void *arg)
     err = netconn_recv(conn, &inbuf);
     if (err != ERR_OK) {
         printf("[UDP] Failed to receive client registration: %d\r\n", err);
-        blink_error();
+        led_set_srv_blink(true);
         netconn_delete(conn);
         vTaskDelete(NULL);
         return;
@@ -206,12 +114,12 @@ static void mjpeg_udp_server_task(void *arg)
 
     while (1) {
         total_frames_captured++;
-        if (!got_ip || !wifi_connected) {
+        if (!wifi_has_ip() || !wifi_is_connected()) {
             printf("[UDP] Lost WiFi IP - stopping stream\r\n");
             camera_set_client_connected(false);
             netconn_close(conn);
             netconn_delete(conn);
-            blink_error();
+            led_set_srv_blink(true);
             vTaskDelete(NULL);
             return;
         }
@@ -245,7 +153,7 @@ static void mjpeg_udp_server_task(void *arg)
         /* Split frame into camera_deck_packet_t UDP datagrams */
         uint32_t total_pkts = (frame_len + CAMERA_DECK_PACKET_PAYLOAD_SIZE - 1U) / CAMERA_DECK_PACKET_PAYLOAD_SIZE;
         bool     send_ok    = true;
-        uint16_t time_per_pkt_ms = 20 / (total_pkts); /* Aim for ~30 FPS total, adjust per packet */ 
+        uint16_t time_per_pkt_ms = 20 / (total_pkts); /* Aim for ~30 FPS total, adjust per packet */
         uint16_t deadline = 20;
         uint64_t start_time = qcc74x_mtimer_get_time_ms();
         for (uint32_t i = 0; i < total_pkts && send_ok; i++) {
@@ -338,10 +246,10 @@ static void mjpeg_udp_server_task(void *arg)
                 last_sent_count     = frames_sent;
                 last_fps_time       = current_time;
             }
-        } 
+        }
         #if ADJUST_QUALITY
         uint8_t reduce_quality = !send_ok || (float) lwip_stats.mem.used / (float) lwip_stats.mem.avail > DECREASE_QUALITY_AT_MEM_USED_PERCENTAGE;
-        
+
         if (reduce_quality) {
             if ((PREFER_QUALITY_OVER_FPS && current_fps_divider >= MAX_FPS_DIVIDER) || (!PREFER_QUALITY_OVER_FPS && current_mjpeg_quality > 10)) {
                 skip_next_frame = 0;
@@ -374,30 +282,7 @@ static void mjpeg_udp_server_task(void *arg)
             }
         }
         #endif
-        // printf("Memory stats: avail=%u, used=%u, max_used=%u\r\n", lwip_stats.mem.avail, lwip_stats.mem.used);
     }
-}
-
-void udp_server_init(void)
-{
-    printf("[INIT] Initializing PHY RF...\r\n");
-    if (0 != rfparam_init(0, NULL, 0)) {
-        printf("PHY RF init failed!\r\n");
-        while (1) {
-        }
-    }
-    printf("[INIT] PHY RF init success!\r\n");
-
-    /* Small delay for RF to stabilize */
-    for (int i = 0; i < 100; i++) {
-        qcc74x_mtimer_delay_ms(10);
-    }
-
-    printf("[INIT] Initializing TCP/IP stack...\r\n");
-    tcpip_init(NULL, NULL);
-
-    printf("[INIT] Starting WiFi firmware...\r\n");
-    wifi_start_firmware_task();
 }
 
 void udp_server_start_task(void)
