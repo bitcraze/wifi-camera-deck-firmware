@@ -1,4 +1,5 @@
 #include "camera.h"
+#include "app_config.h"
 #include "qcc74x_mtimer.h"
 #include "qcc74x_i2c.h"
 #include "qcc74x_cam.h"
@@ -218,7 +219,7 @@ void camera_init(void)
 
 void camera_start_task(void)
 {
-    if (xTaskCreate(camera_task, "camera", 2048, NULL, 15, NULL) != pdPASS) {
+    if (xTaskCreate(camera_task, "camera", 2048, NULL, TASK_PRIORITY_CAMERA, NULL) != pdPASS) {
         printf("Failed to create camera task!\r\n");
         while (1) {
         }

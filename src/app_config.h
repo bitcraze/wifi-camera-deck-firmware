@@ -1,0 +1,22 @@
+#pragma once
+
+/*------------
+Task priorities
+-------------*/
+
+/* FreeRTOS required defines */
+#define configMAX_PRIORITIES      32 // TODO: Used to statically allocate memory. Evaluate what value is needed.
+#define configTIMER_TASK_PRIORITY (configMAX_PRIORITIES - 1)
+
+/* Task priorities. Higher value = higher priority. */
+typedef enum {
+    TASK_PRIORITY_IDLE_RESERVED = 0,                          /* reserved for FreeRTOS idle task - do not use */
+    TASK_PRIORITY_LED,
+    TASK_PRIORITY_CAMERA,
+    TASK_PRIORITY_UDP_SERVER,
+    TASK_PRIORITY_WIFI,
+    
+    /* High priority tasks */
+    TASK_PRIORITY_TIMER_RESERVED = configTIMER_TASK_PRIORITY, /* reserved for FreeRTOS timer task */
+    TASK_PRIORITY_MAX_PRIORITIES = configMAX_PRIORITIES,      /* priorities must be below this */
+} task_priority_t;

@@ -1,4 +1,5 @@
 #include "wifi.h"
+#include "app_config.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include <lwip/tcpip.h>
@@ -22,8 +23,7 @@
 #define WIFI_SSID     CAMERA_DECK_WIFI_SSID
 #define WIFI_PASSWORD CAMERA_DECK_WIFI_PASSWORD
 
-#define WIFI_STACK_SIZE  (1536)
-#define TASK_PRIORITY_FW (16)
+#define WIFI_STACK_SIZE (1536)
 
 static TaskHandle_t      wifi_fw_task;
 static volatile bool wifi_connected = false;
@@ -50,7 +50,7 @@ static int wifi_start_firmware_task(void)
     qcc74x_irq_attach(WIFI_IRQn, (irq_callback)interrupt0_handler, NULL);
     qcc74x_irq_enable(WIFI_IRQn);
 
-    xTaskCreate(wifi_main, (char *)"fw", WIFI_STACK_SIZE, NULL, TASK_PRIORITY_FW, &wifi_fw_task);
+    xTaskCreate(wifi_main, (char *)"fw", WIFI_STACK_SIZE, NULL, TASK_PRIORITY_WIFI, &wifi_fw_task);
 
     return 0;
 }

@@ -1,4 +1,5 @@
 #include "led.h"
+#include "app_config.h"
 #include "FreeRTOS.h"
 #include "semphr.h"
 #include "task.h"
@@ -64,7 +65,7 @@ void led_init()
     led_sys_mutex = xSemaphoreCreateMutex();
     led_srv_mutex = xSemaphoreCreateMutex();
     
-    xTaskCreate(led_task, "led_task", configMINIMAL_STACK_SIZE, NULL, 1, NULL);
+    xTaskCreate(led_task, "led_task", configMINIMAL_STACK_SIZE, NULL, TASK_PRIORITY_LED, NULL);
 }
 
 void led_set_ap(bool on)

@@ -1,4 +1,5 @@
 #include "udp_server.h"
+#include "app_config.h"
 #include "wifi.h"
 #include "camera.h"
 #include "FreeRTOS.h"
@@ -18,7 +19,6 @@
 #define UDP_SERVER_PORT 5005
 
 #define MJPEG_SERVER_STACK_SIZE (4096)
-#define MJPEG_SERVER_PRIORITY   (15)
 
 #define CAMERA_DECK_PACKET_PAYLOAD_SIZE 1400U
 
@@ -288,7 +288,7 @@ static void mjpeg_udp_server_task(void *arg)
 void udp_server_start_task(void)
 {
     if (xTaskCreate(mjpeg_udp_server_task, "udp_server", MJPEG_SERVER_STACK_SIZE,
-                    NULL, MJPEG_SERVER_PRIORITY, &mjpeg_server_task_handle) != pdPASS) {
+                    NULL, TASK_PRIORITY_UDP_SERVER, &mjpeg_server_task_handle) != pdPASS) {
         printf("Failed to create UDP server task!\r\n");
         while (1) {
         }

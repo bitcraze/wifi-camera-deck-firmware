@@ -40,6 +40,7 @@
  * See http://www.freertos.org/a00110.html.
  *----------------------------------------------------------*/
 #include "stdio.h"
+#include "app_config.h"
 
 #ifdef QCC74x_undef
 #define configMTIME_BASE_ADDRESS    (0x02000000UL + 0xBFF8UL)
@@ -55,7 +56,6 @@
 #define configUSE_TICK_HOOK                     0
 #define configCPU_CLOCK_HZ                      ((uint32_t)(1 * 1000 * 1000))
 #define configTICK_RATE_HZ                      ((TickType_t)1000)
-#define configMAX_PRIORITIES                    (32)
 #define configMINIMAL_STACK_SIZE                ((unsigned short)128) /* Only needs to be this high as some demo tasks also use this constant.  In production only the idle task would use this. */
 #define configTOTAL_HEAP_SIZE                   ((size_t)100 * 1024)
 #define configMAX_TASK_NAME_LEN                 (16)
@@ -81,14 +81,8 @@
 
 /* Software timer definitions. */
 #define configUSE_TIMERS             1
-#define configTIMER_TASK_PRIORITY    (configMAX_PRIORITIES - 1)
 #define configTIMER_QUEUE_LENGTH     4
 #define configTIMER_TASK_STACK_DEPTH (1024)
-
-/* Task priorities.  Allow these to be overridden. */
-#ifndef uartPRIMARY_PRIORITY
-#define uartPRIMARY_PRIORITY (configMAX_PRIORITIES - 3)
-#endif
 
 /* Set the following definitions to 1 to include the API function, or zero
 to exclude the API function. */
