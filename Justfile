@@ -58,6 +58,11 @@ flash port:
     esac; \
     PATH="$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin:$PATH" QCC74x_SDK_BASE="$PWD/{{sdk_dir}}" BOARD_DIR="$board_dir_path" make flash CHIP={{chip}} BOARD={{board}} BOARD_DIR="$board_dir_path" COMX={{port}}
 
+# Bootload the deck via cfcli (either OTA via CR or via USB)
+bootload:
+    @test -f build/build_out/camera_deck_firmware_{{chip}}.bin || (echo "Missing build/build_out/camera_deck_firmware_{{chip}}.bin; run 'just build' first" >&2; exit 1)
+    @cfcli bootload flash --bin bcCam:qcc=build/build_out/camera_deck_firmware_{{chip}}.bin
+
 # Install/update Python tooling with uv
 python-sync:
     @uv sync
