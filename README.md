@@ -80,6 +80,13 @@ just monitor /dev/ttyUSB0
 
 Python-based project tools are managed with `uv`; `just monitor` uses the project virtual environment so `pyserial` does not need to be installed globally.
 
+It's also possible to flash the deck using the `cfcli` when it's connected to a Crazyflie using
+the following command:
+
+```bash
+just bootload
+```
+
 ## UDP smoke test
 
 After flashing, reset/run the board normally and wait for it to connect to WiFi. The firmware listens for a UDP registration packet on port `5005`; after a client sends a packet to the board, the board streams JPEG frame fragments back to that client address and port.
