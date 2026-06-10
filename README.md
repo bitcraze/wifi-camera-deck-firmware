@@ -48,6 +48,8 @@ Use this content:
 
 `config/wifi_credentials.h` is ignored by git. If it is missing, the firmware builds with dummy development defaults from `config/wifi_config.h`.
 
+### Changing Wifi credentials
+
 After changing the credentials, run `just clean build` to make sure the new credentials are used in the build.
 
 ## Build, flash, and monitor
@@ -70,7 +72,7 @@ Put the board in bootloader mode, then flash the existing built image:
 just flash /dev/ttyUSB0
 ```
 
-`just flash` intentionally does **not** rebuild. If you changed credentials or source code, run `just build` first.
+`just flash` intentionally does **not** rebuild. If you changed source code, run `just build` first. When changing credentials, see [Changing WiFi credentials](#changing-wifi-credentials).
 
 Monitor serial output at 2 Mbaud:
 
