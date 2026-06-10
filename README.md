@@ -11,6 +11,7 @@ Install the host tools used by the project:
 - [`just`](https://github.com/casey/just)
 - [`uv`](https://docs.astral.sh/uv/)
 - `git`
+- [`cfcli`](https://github.com/bitcraze/cfcli)
 
 The QCC74x SDK toolchain is provided by the fetched SDK; it does not need to be installed globally.
 
@@ -52,7 +53,7 @@ Use this content:
 
 After changing the credentials, run `just clean build` to make sure the new credentials are used in the build.
 
-## Build, flash, and monitor
+## Building and flashing
 
 Build the firmware:
 
@@ -66,28 +67,15 @@ The main output is:
 build/build_out/camera_deck_firmware_qcc743.bin
 ```
 
-Put the board in bootloader mode, then flash the existing built image:
-
-```bash
-just flash /dev/ttyUSB0
-```
-
-`just flash` intentionally does **not** rebuild. If you changed source code, run `just build` first. When changing credentials, see [Changing WiFi credentials](#changing-wifi-credentials).
-
-Monitor serial output at 2 Mbaud:
-
-```bash
-just monitor /dev/ttyUSB0
-```
-
-Python-based project tools are managed with `uv`; `just monitor` uses the project virtual environment so `pyserial` does not need to be installed globally.
-
-It's also possible to flash the deck using the `cfcli` when it's connected to a Crazyflie using
-the following command:
+To flash, connect the camera deck to a Crazyflie that has been flashed with the latest firmware from master. Select the Crazyflie address in `cfcli`. Then, to flash the built binary:
 
 ```bash
 just bootload
 ```
+
+You should see a progress bar of the flashing.
+
+`just bootload` intentionally does **not** rebuild. If you changed source code, run `just build` first. When changing WiFi credentials, see [Changing WiFi credentials](#changing-wifi-credentials).
 
 ## UDP smoke test
 
@@ -125,7 +113,6 @@ Common commands:
 ```bash
 just init-project
 just build
-just flash /dev/ttyUSB0
-just monitor /dev/ttyUSB0
+just bootload
 just clean
 ```
