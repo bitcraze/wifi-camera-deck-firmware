@@ -21,7 +21,7 @@ deps/
 # Local configuration / secrets
 .env
 *.local
-config/wifi_credentials.h
+config/wifi_credentials*.h
 
 # Editor / OS noise
 .vscode/

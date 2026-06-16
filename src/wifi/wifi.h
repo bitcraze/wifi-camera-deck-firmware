@@ -4,8 +4,9 @@
 #include <stdint.h>
 
 void wifi_init(void);
-bool wifi_is_connected(void);
-bool wifi_has_ip(void);
+void wifi_start(void);
+bool wifi_get_connected(void);
+bool wifi_get_network_ready(void);
 
-/* Called by the WiFi firmware on network events */
+/* SDK callout, called by the WiFi firmware on network events.*/
 void wifi_event_handler(uint32_t code);

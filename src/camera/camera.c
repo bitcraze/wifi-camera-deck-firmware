@@ -76,7 +76,7 @@ static void mjpeg_isr(int irq, void *arg)
         total_frame_count++;
 
         if (client_connected && jpeg_len > 0 && jpeg_len <= MAX_JPEG_FRAME_SIZE && total_frame_count % 1 == 0) {
-            Frame_info_t info = { .data = pic, .len = jpeg_len, .frame_number = total_frame_count };
+            frame_info_t info = { .data = pic, .len = jpeg_len, .frame_number = total_frame_count };
             if (xQueueSendFromISR(frame_queue, &info, &xHigherPriorityTaskWoken) == pdTRUE) {
                 /* Consumer task will pop after copying the data */
                 portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
@@ -205,9 +205,9 @@ void camera_set_mjpeg_quality(uint8_t quality)
 void camera_init(void)
 {
     static StaticQueue_t frame_queue_storage;
-    static uint8_t       frame_queue_buffer[FRAME_QUEUE_SIZE * sizeof(Frame_info_t)];
+    static uint8_t       frame_queue_buffer[FRAME_QUEUE_SIZE * sizeof(frame_info_t)];
 
-    frame_queue = xQueueCreateStatic(FRAME_QUEUE_SIZE, sizeof(Frame_info_t),
+    frame_queue = xQueueCreateStatic(FRAME_QUEUE_SIZE, sizeof(frame_info_t),
                                      frame_queue_buffer, &frame_queue_storage);
     if (frame_queue == NULL) {
         printf("Failed to create frame queue!\r\n");
@@ -217,7 +217,7 @@ void camera_init(void)
     printf("[INIT] Frame queue created (size: %d frames)\r\n", FRAME_QUEUE_SIZE);
 }
 
-void camera_start_task(void)
+void camera_start(void)
 {
     if (xTaskCreate(camera_task, "camera", 2048, NULL, TASK_PRIORITY_CAMERA, NULL) != pdPASS) {
         printf("Failed to create camera task!\r\n");

@@ -1,4 +1,4 @@
-#include "udp_server.h"
+#include "mjpegstreamer.h"
 #include "app_config.h"
 #include "wifi.h"
 #include "camera.h"
@@ -29,7 +29,7 @@ typedef struct __attribute__((packed)) {
     uint8_t  payload[CAMERA_DECK_PACKET_PAYLOAD_SIZE];
 } camera_deck_packet_t;
 
-static TaskHandle_t mjpeg_server_task_handle;
+static TaskHandle_t mjpegstreamer_task_handle;
 
 static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t http_frame_buf[MAX_JPEG_FRAME_SIZE];
 
@@ -38,7 +38,7 @@ static uint8_t current_fps_divider   = 1;
 
 extern struct stats_ lwip_stats;
 
-static void mjpeg_udp_server_task(void *arg)
+static void mjpegstreamer_task(void *arg)
 {
     struct netconn *conn;
     struct netbuf  *inbuf;
@@ -46,8 +46,8 @@ static void mjpeg_udp_server_task(void *arg)
     u16_t           client_port;
     err_t           err;
 
-    printf("[UDP] Waiting for WiFi IP...\r\n");
-    while (!wifi_has_ip()) {
+    printf("[UDP] Waiting for WiFi to be ready...\r\n");
+    while (!wifi_get_network_ready()) {
         vTaskDelay(pdMS_TO_TICKS(100));
     }
     led_set_ap_blink(false);
@@ -93,7 +93,7 @@ static void mjpeg_udp_server_task(void *arg)
 
     /* Drain any stale frames accumulated before the client arrived */
     {
-        Frame_info_t  discard;
+        frame_info_t  discard;
         QueueHandle_t q = camera_get_queue();
         while (xQueueReceive(q, &discard, 0) == pdTRUE) {
             camera_pop_frame();
@@ -114,8 +114,8 @@ static void mjpeg_udp_server_task(void *arg)
 
     while (1) {
         total_frames_captured++;
-        if (!wifi_has_ip() || !wifi_is_connected()) {
-            printf("[UDP] Lost WiFi IP - stopping stream\r\n");
+        if (!wifi_get_network_ready() || !wifi_get_connected()) {
+            printf("[UDP] Lost WiFi - stopping stream\r\n");
             camera_set_client_connected(false);
             netconn_close(conn);
             netconn_delete(conn);
@@ -124,7 +124,7 @@ static void mjpeg_udp_server_task(void *arg)
             return;
         }
 
-        Frame_info_t frame_info;
+        frame_info_t frame_info;
         if (xQueueReceive(q, &frame_info, pdMS_TO_TICKS(1000)) != pdTRUE) {
             continue;
         }
@@ -285,10 +285,14 @@ static void mjpeg_udp_server_task(void *arg)
     }
 }
 
-void udp_server_start_task(void)
+void mjpegstreamer_init(void)
 {
-    if (xTaskCreate(mjpeg_udp_server_task, "udp_server", MJPEG_SERVER_STACK_SIZE,
-                    NULL, TASK_PRIORITY_UDP_SERVER, &mjpeg_server_task_handle) != pdPASS) {
+}
+
+void mjpegstreamer_start(void)
+{
+    if (xTaskCreate(mjpegstreamer_task, "mjpegstreamer", MJPEG_SERVER_STACK_SIZE,
+                    NULL, TASK_PRIORITY_MJPEGSTREAMER, &mjpegstreamer_task_handle) != pdPASS) {
         printf("Failed to create UDP server task!\r\n");
         while (1) {
         }

@@ -11,4 +11,5 @@
 #define MULTIPLICATIVE_INCREASE_ON_SUCCESS       (1.1f)
 #define MAX_FPS_DIVIDER                          (5)
 
-void udp_server_start_task(void);
+void mjpegstreamer_init(void);
+void mjpegstreamer_start(void);

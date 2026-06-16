@@ -29,12 +29,12 @@ static TaskHandle_t      wifi_fw_task;
 static volatile bool wifi_connected = false;
 static volatile bool got_ip         = false;
 
-bool wifi_is_connected(void)
+bool wifi_get_connected(void)
 {
     return wifi_connected;
 }
 
-bool wifi_has_ip(void)
+bool wifi_get_network_ready(void)
 {
     return got_ip;
 }
@@ -121,9 +121,13 @@ void wifi_init(void)
         qcc74x_mtimer_delay_ms(10);
     }
 
+}
+
+void wifi_start(void)
+{
     printf("[INIT] Initializing TCP/IP stack...\r\n");
     tcpip_init(NULL, NULL);
 
     printf("[INIT] Starting WiFi firmware...\r\n");
-    wifi_start_firmware_task();
+    wifi_start_firmware_task(); /* Seems like this be called directly after tcpip_init */
 }

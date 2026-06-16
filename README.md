@@ -81,7 +81,7 @@ You should see a progress bar of the flashing.
 
 After flashing, reset/run the board normally and wait for it to connect to WiFi. The firmware listens for a UDP registration packet on port `5005`; after a client sends a packet to the board, the board streams JPEG frame fragments back to that client address and port.
 
-The packet format is currently defined in `src/udp_server.c`:
+The packet format is currently defined in `src/mjpegstreamer.c`:
 
 ```c
 typedef struct __attribute__((packed)) {

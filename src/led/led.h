@@ -10,6 +10,7 @@
 #define LED_SRV (GPIO_PIN_15)
 
 void led_init(void);
+void led_start(void);
 void led_set_ap(bool on);
 void led_set_sys(bool on);
 void led_set_srv(bool on);

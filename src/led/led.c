@@ -64,7 +64,10 @@ void led_init()
     led_ap_mutex = xSemaphoreCreateMutex();
     led_sys_mutex = xSemaphoreCreateMutex();
     led_srv_mutex = xSemaphoreCreateMutex();
-    
+}
+
+void led_start(void)
+{
     xTaskCreate(led_task, "led_task", configMINIMAL_STACK_SIZE, NULL, TASK_PRIORITY_LED, NULL);
 }
 

@@ -13,10 +13,10 @@ typedef struct {
     uint8_t *data;
     uint32_t len;
     uint32_t frame_number;
-} Frame_info_t;
+} frame_info_t;
 
 void          camera_init(void);
-void          camera_start_task(void);
+void          camera_start(void);
 QueueHandle_t camera_get_queue(void);
 uint32_t      camera_get_total_frames(void);
 void          camera_pop_frame(void);
