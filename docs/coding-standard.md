@@ -1,0 +1,72 @@
+# Coding Standard
+
+This document applies to application software.
+
+## Naming
+
+- Module names use lowercase letters only, no underscores (e.g. `mjpegstreamer`).
+- Types use `snake_case_t`; functions use `snake_case`; macros and enum constants use `UPPER_SNAKE_CASE`.
+- Variables use `snake_case`. File-scope statics are prefixed `s_`; globals are prefixed `g_`. Struct members use plain `snake_case`.
+- Public functions follow `<module>_<verb>_<object>` (e.g. `camera_get_queue`, `camera_get_total_frames`). Use `get`/`set` for retrieval and configuration.
+  - `<module>_init` and `<module>_start` are exempt from the verb-object suffix.
+  - SDK callouts are exempt.
+
+## Files
+
+- In `.c` files, includes are ordered in four tiers, each separated by a blank line: (1) the module's own header, (2) standard library headers, (3) SDK/third-party headers, (4) other project headers.
+- Headers use `#pragma once`.
+- Headers are organised in this order: includes, macros, types, function declarations.
+
+## Types
+
+- Use fixed-width types (`uint8_t`, `int32_t`, etc. from `<stdint.h>`) for all variables. Exceptions are SDK-defined types (e.g. `BaseType_t`, `QueueHandle_t`).
+
+## Formatting
+
+- Indent with 4 spaces; no tabs.
+- One blank line between function definitions.
+
+## Braces
+
+- Functions: opening brace on its own line.
+- Control flow (`if`, `for`, `while`, `switch`): opening brace on the same line. Braces are always required, even for single-statement bodies.
+- `switch`: intentional fall-through must be marked with `/* fall through */`; a `default` case is always required.
+- `else` follows the closing brace on the same line: `} else {`.
+
+## Constants
+
+- Numeric literals used in more than one place must be extracted into a named constant (`#define` or `enum`).
+
+## Variables
+
+- Global variables may not be defined.
+
+## Functions
+
+- All functions not exported in the module's public header must be `static`.
+
+## Pointers
+
+- Declare pointers with the star adjacent to the name: `int *p`.
+- Use `const` on pointer parameters and local pointer variables when the pointed-to data is not modified.
+- Use `NULL` for null pointer values and comparisons.
+
+## Comments
+
+- Use `/* */` for multi-line blocks.
+
+## Error handling
+
+All initialization failures (task creation, queue creation, mutex creation, etc.) must halt with `while (1) {}`. The task creation pattern extends to all critical init:
+```c
+if (xTaskCreate(my_task, "my_task", STACK_SIZE, NULL, TASK_PRIORITY_MY_MODULE, NULL) != pdPASS) {
+    printf("Failed to create my_task!\r\n");
+    while (1) {}
+}
+```
+
+Runtime error handling is TBD.
+
+## Debug
+
+Recommended: prefix `printf` calls with `[MODULE]`, one tag per module matching the module name (e.g. `[WIFI]`, `[CAMERA]`).
