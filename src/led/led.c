@@ -1,108 +1,146 @@
+/*
+ * LED module
+ *
+ * Requirements
+ * ------------
+ * - Independent control of each LED: setting one LED does not affect others.
+ * - Three effects: off, solid on, blink with a caller-supplied period in ms.
+ * - Setting an effect always replaces the current effect immediately.
+ * - Extendable: adding a new LED requires one new enum value in led.h and one
+ *   new entry in the pin table below.
+ *
+ * Design
+ * ------
+ * One FreeRTOS task per LED.
+ *   True independence requires that each LED can block on its own timing
+ *   without coupling to other LEDs. Stack cost is ~680 bytes per LED against
+ *   a 100 KB heap.
+ *
+ * Task notifications for immediate effect.
+ *   led_set_* writes new state under a critical section and calls xTaskNotify
+ *   to abort the LED task's current xTaskNotifyWait. This ensures a state
+ *   change takes effect within one tick.
+ *
+ * Enum-based API (led_id_t).
+ *   Callers identify LEDs by logical name.
+ */
+
 #include "led.h"
 #include "app_config.h"
 #include "FreeRTOS.h"
-#include "semphr.h"
+#include <stdio.h>
 #include "task.h"
+#include "qcc74x_gpio.h"
 
-static struct qcc74x_device_s *gpio;
-static SemaphoreHandle_t led_ap_mutex;
-static SemaphoreHandle_t led_sys_mutex;
-static SemaphoreHandle_t led_srv_mutex;
+#define LED_BLINK_PERIOD_MS_MIN 100U
+#define LED_BLINK_PERIOD_MS_MAX 10000U
 
 typedef enum {
-    LED_STATE_NONE,
-    LED_STATE_BLINK
-} led_state_t;
+    LED_EFFECT_OFF,
+    LED_EFFECT_ON,
+    LED_EFFECT_BLINK,
+} led_effect_t;
 
-static led_state_t led_ap_state = LED_STATE_NONE;
-static led_state_t led_sys_state = LED_STATE_NONE;
-static led_state_t led_srv_state = LED_STATE_NONE;
+typedef struct {
+    uint8_t      pin;
+    led_effect_t effect;
+    uint32_t     period_ms;
+    TaskHandle_t task_handle;
+} led_t;
 
-static void set_led_state(uint8_t pin, bool on, SemaphoreHandle_t mutex)
-{
-    xSemaphoreTake(mutex, portMAX_DELAY);
-    if (on) {
-        qcc74x_gpio_set(gpio, pin);
-    } else {
-        qcc74x_gpio_reset(gpio, pin);
-    }
-    xSemaphoreGive(mutex);
-}
+static const uint8_t led_pins[LED_COUNT] = {
+    [LED_AP]  = GPIO_PIN_3,
+    [LED_SYS] = GPIO_PIN_14,
+    [LED_SRV] = GPIO_PIN_15,
+};
+
+static struct qcc74x_device_s *gpio;
+static led_t leds[LED_COUNT];
 
 static void led_task(void *pvParameters)
 {
+    led_t *led = (led_t *)pvParameters;
+
     while (1) {
-        if (led_ap_state == LED_STATE_BLINK) {
-            qcc74x_gpio_set(gpio, LED_AP);
-            vTaskDelay(pdMS_TO_TICKS(500));
-            qcc74x_gpio_reset(gpio, LED_AP);
-            vTaskDelay(pdMS_TO_TICKS(500));
+        led_effect_t effect    = led->effect;
+        uint32_t     period_ms = led->period_ms;
+
+        switch (effect) {
+            case LED_EFFECT_OFF:
+                qcc74x_gpio_reset(gpio, led->pin);
+                xTaskNotifyWait(0, 0xFFFFFFFFUL, NULL, portMAX_DELAY);
+                break;
+            case LED_EFFECT_ON:
+                qcc74x_gpio_set(gpio, led->pin);
+                xTaskNotifyWait(0, 0xFFFFFFFFUL, NULL, portMAX_DELAY);
+                break;
+            case LED_EFFECT_BLINK:
+                /* Begin blinking cycle */
+                qcc74x_gpio_set(gpio, led->pin);
+                BaseType_t is_notification_received = xTaskNotifyWait(0, 0xFFFFFFFFUL, NULL, pdMS_TO_TICKS(period_ms / 2));
+                if (is_notification_received) {
+                    break;
+                }
+                else {
+                    /* Complete blinking cycle */
+                    qcc74x_gpio_reset(gpio, led->pin);
+                    xTaskNotifyWait(0, 0xFFFFFFFFUL, NULL, pdMS_TO_TICKS(period_ms / 2));
+                    break;
+                }
         }
-        if (led_sys_state == LED_STATE_BLINK) {
-            qcc74x_gpio_set(gpio, LED_SYS);
-            vTaskDelay(pdMS_TO_TICKS(500));
-            qcc74x_gpio_reset(gpio, LED_SYS);
-            vTaskDelay(pdMS_TO_TICKS(500));
-        }
-        if (led_srv_state == LED_STATE_BLINK) {
-            qcc74x_gpio_set(gpio, LED_SRV);
-            vTaskDelay(pdMS_TO_TICKS(500));
-            qcc74x_gpio_reset(gpio, LED_SRV);
-            vTaskDelay(pdMS_TO_TICKS(500));
-        }
-        vTaskDelay(pdMS_TO_TICKS(100));
     }
 }
 
-void led_init()
+void led_init(void)
 {
     gpio = qcc74x_device_get_by_name("gpio");
-    qcc74x_gpio_init(gpio, LED_AP, GPIO_OUTPUT | GPIO_PULLDOWN | GPIO_SMT_EN | GPIO_DRV_0);
-    qcc74x_gpio_init(gpio, LED_SYS, GPIO_OUTPUT | GPIO_PULLDOWN | GPIO_SMT_EN | GPIO_DRV_0);
-    qcc74x_gpio_init(gpio, LED_SRV, GPIO_OUTPUT | GPIO_PULLDOWN | GPIO_SMT_EN | GPIO_DRV_0);
-    
-    led_ap_mutex = xSemaphoreCreateMutex();
-    led_sys_mutex = xSemaphoreCreateMutex();
-    led_srv_mutex = xSemaphoreCreateMutex();
+    for (led_id_t id = 0; id < LED_COUNT; id++) {
+        leds[id].pin         = led_pins[id];
+        leds[id].effect      = LED_EFFECT_OFF;
+        leds[id].period_ms   = 0;
+        leds[id].task_handle = NULL;
+        qcc74x_gpio_init(gpio, led_pins[id], GPIO_OUTPUT | GPIO_PULLDOWN | GPIO_SMT_EN | GPIO_DRV_0);
+    }
 }
 
 void led_start(void)
 {
-    xTaskCreate(led_task, "led_task", configMINIMAL_STACK_SIZE, NULL, TASK_PRIORITY_LED, NULL);
-}
-
-void led_set_ap(bool on)
-{
-    if (led_ap_state == LED_STATE_NONE) {
-        set_led_state(LED_AP, on, led_ap_mutex);
+    for (led_id_t id = 0; id < LED_COUNT; id++) {
+        char task_name[16];
+        snprintf(task_name, sizeof(task_name), "led_task_%d", id);
+        xTaskCreate(led_task, task_name, configMINIMAL_STACK_SIZE, &leds[id], TASK_PRIORITY_LED, &leds[id].task_handle);
     }
 }
 
-void led_set_sys(bool on)
+void led_set_on(led_id_t id)
 {
-    if (led_sys_state == LED_STATE_NONE) {
-        set_led_state(LED_SYS, on, led_sys_mutex);
+    taskENTER_CRITICAL(); /* Guarantees write will happen before notify */
+    leds[id].effect = LED_EFFECT_ON;
+    taskEXIT_CRITICAL();
+    xTaskNotify(leds[id].task_handle, 0, eNoAction);
+}
+
+void led_set_off(led_id_t id)
+{
+    taskENTER_CRITICAL(); /* Guarantees write will happen before notify */
+    leds[id].effect = LED_EFFECT_OFF;
+    taskEXIT_CRITICAL();
+    xTaskNotify(leds[id].task_handle, 0, eNoAction);
+}
+
+void led_set_blink(led_id_t id, uint32_t period_ms)
+{
+    /* Clamp input */
+    if (period_ms < LED_BLINK_PERIOD_MS_MIN) {
+        period_ms = LED_BLINK_PERIOD_MS_MIN;
     }
-}
-
-void led_set_srv(bool on)
-{
-    if (led_srv_state == LED_STATE_NONE) {
-        set_led_state(LED_SRV, on, led_srv_mutex);
+    else if (period_ms > LED_BLINK_PERIOD_MS_MAX) {
+        period_ms = LED_BLINK_PERIOD_MS_MAX;
     }
-}
 
-void led_set_ap_blink(bool enable)
-{
-    led_ap_state = enable ? LED_STATE_BLINK : LED_STATE_NONE;
-}
-
-void led_set_sys_blink(bool enable)
-{
-    led_sys_state = enable ? LED_STATE_BLINK : LED_STATE_NONE;
-}
-
-void led_set_srv_blink(bool enable)
-{
-    led_srv_state = enable ? LED_STATE_BLINK : LED_STATE_NONE;
+    taskENTER_CRITICAL(); /* Ensures callers get desired behaviour, if tasks of different priority call the function at the same time */
+    leds[id].effect    = LED_EFFECT_BLINK;
+    leds[id].period_ms = period_ms;
+    taskEXIT_CRITICAL();
+    xTaskNotify(leds[id].task_handle, 0, eNoAction);
 }

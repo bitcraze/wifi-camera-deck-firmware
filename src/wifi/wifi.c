@@ -94,11 +94,11 @@ void wifi_event_handler(uint32_t code)
             printf("[WIFI] Disconnected\r\n");
             wifi_connected = false;
             got_ip         = false;
-            led_set_srv_blink(true);
+            led_set_blink(LED_SRV, 500);
         } break;
         case CODE_WIFI_ON_LOST_IP: {
             printf("[WIFI] Lost IP\r\n");
-            led_set_srv_blink(true);
+            led_set_blink(LED_SRV, 500);
             got_ip = false;
         } break;
         default: {

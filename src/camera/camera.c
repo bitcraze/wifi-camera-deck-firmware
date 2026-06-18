@@ -92,7 +92,7 @@ static void mjpeg_isr(int irq, void *arg)
 
 static void camera_task(void *pvParameters)
 {
-    led_set_sys(false);
+    led_set_off(LED_SYS);
     struct qcc74x_cam_config_s    cam_config;
     struct image_sensor_config_s *sensor_config;
 
@@ -154,7 +154,7 @@ static void camera_task(void *pvParameters)
     }
 
     printf("Camera started, now capturing continuously...\r\n");
-    led_set_sys(true);
+    led_set_on(LED_SYS);
 
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(1000));

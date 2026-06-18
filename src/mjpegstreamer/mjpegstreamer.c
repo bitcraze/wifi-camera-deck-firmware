@@ -7,6 +7,7 @@
 #include "queue.h"
 #include <lwip/api.h>
 #include <lwip/stats.h>
+#include "qcc74x_core.h"
 #include "qcc74x_mtimer.h"
 #include "led.h"
 #include <string.h>
@@ -47,17 +48,17 @@ static void mjpegstreamer_task(void *arg)
     err_t           err;
 
     printf("[UDP] Waiting for WiFi to be ready...\r\n");
+    led_set_blink(LED_AP, 500);
     while (!wifi_get_network_ready()) {
         vTaskDelay(pdMS_TO_TICKS(100));
     }
-    led_set_ap_blink(false);
-    led_set_ap(true);
+    led_set_on(LED_AP);
     printf("[UDP] Starting UDP server on port %d\r\n", UDP_SERVER_PORT);
 
     conn = netconn_new(NETCONN_UDP);
     if (conn == NULL) {
         printf("[UDP] Failed to create netconn\r\n");
-        led_set_srv_blink(true);
+        led_set_blink(LED_SRV, 500);
         vTaskDelete(NULL);
         return;
     }
@@ -66,7 +67,7 @@ static void mjpegstreamer_task(void *arg)
     if (err != ERR_OK) {
         printf("[UDP] Failed to bind to port %d: %d\r\n", UDP_SERVER_PORT, err);
         netconn_delete(conn);
-        led_set_srv_blink(true);
+        led_set_blink(LED_SRV, 500);
         vTaskDelete(NULL);
         return;
     }
@@ -77,7 +78,7 @@ static void mjpegstreamer_task(void *arg)
     err = netconn_recv(conn, &inbuf);
     if (err != ERR_OK) {
         printf("[UDP] Failed to receive client registration: %d\r\n", err);
-        led_set_srv_blink(true);
+        led_set_blink(LED_SRV, 500);
         netconn_delete(conn);
         vTaskDelete(NULL);
         return;
@@ -89,7 +90,7 @@ static void mjpegstreamer_task(void *arg)
     printf("[UDP] Client registered: %s:%d - streaming started\r\n",
            ipaddr_ntoa(&client_addr), client_port);
     camera_set_client_connected(true);
-    led_set_srv(true);
+    led_set_on(LED_SRV);
 
     /* Drain any stale frames accumulated before the client arrived */
     {
@@ -119,7 +120,7 @@ static void mjpegstreamer_task(void *arg)
             camera_set_client_connected(false);
             netconn_close(conn);
             netconn_delete(conn);
-            led_set_srv_blink(true);
+            led_set_blink(LED_SRV, 500);
             vTaskDelete(NULL);
             return;
         }
@@ -206,9 +207,9 @@ static void mjpegstreamer_task(void *arg)
             memset(pkt->payload, 0, CAMERA_DECK_PACKET_PAYLOAD_SIZE);
             memcpy(pkt->payload, http_frame_buf + offset, copy_len);
 
-            led_set_srv(false);
+            led_set_off(LED_SRV);
             err = netconn_sendto(conn, outbuf, &client_addr, client_port);
-            led_set_srv(true);
+            led_set_on(LED_SRV);
 
             netbuf_delete(outbuf);
 

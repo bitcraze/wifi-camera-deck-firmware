@@ -1,21 +1,19 @@
 #ifndef LED_H
 #define LED_H
 
-#include <stdbool.h>
+#include <stdint.h>
 
-#include "qcc74x_gpio.h"
-
-#define LED_AP  (GPIO_PIN_3)
-#define LED_SYS (GPIO_PIN_14)
-#define LED_SRV (GPIO_PIN_15)
+typedef enum {
+    LED_AP,    // GREEN
+    LED_SYS,   // BLUE
+    LED_SRV,   // YELLOW
+    LED_COUNT,
+} led_id_t;
 
 void led_init(void);
 void led_start(void);
-void led_set_ap(bool on);
-void led_set_sys(bool on);
-void led_set_srv(bool on);
-void led_set_ap_blink(bool enable);
-void led_set_sys_blink(bool enable);
-void led_set_srv_blink(bool enable);
+void led_set_on(led_id_t id);
+void led_set_off(led_id_t id);
+void led_set_blink(led_id_t id, uint32_t period_ms); /* period_ms is clamped to [100 ms, 10 s] */
 
 #endif /* LED_H */

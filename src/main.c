@@ -30,9 +30,7 @@ int main(void)
     camera_start();
     mjpegstreamer_start();
 
-    led_set_ap_blink(true);
-
-    /* Start FreeRTOS scheduler - this enables interrupts properly */
+    /* Start FreeRTOS scheduler - starts registered tasks and enables interrupts properly */
     vTaskStartScheduler();
 
     /* Should never reach here */
