@@ -42,14 +42,22 @@ static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t mjpeg_buff
 static void camera_start_mjpeg(struct qcc74x_mjpeg_config_s *config);
 static void camera_restart_mjpeg(struct qcc74x_mjpeg_config_s *config);
 
-QueueHandle_t camera_get_queue(void)
-{
-    return frame_queue;
-}
-
 uint32_t camera_get_total_frames(void)
 {
     return total_frame_count;
+}
+
+bool camera_receive_frame(frame_info_t *frame_info, uint32_t timeout_ms)
+{
+    return xQueueReceive(frame_queue, frame_info, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+}
+
+void camera_discard_pending_frames(void)
+{
+    frame_info_t discard;
+    while (xQueueReceive(frame_queue, &discard, 0) == pdTRUE) {
+        camera_pop_frame();
+    }
 }
 
 void camera_pop_frame(void)

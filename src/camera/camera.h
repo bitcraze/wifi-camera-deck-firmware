@@ -2,8 +2,6 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include "FreeRTOS.h"
-#include "queue.h"
 
 #define FRAME_QUEUE_SIZE    3
 #define MAX_JPEG_FRAME_SIZE (250 * 1024)
@@ -15,10 +13,11 @@ typedef struct {
     uint32_t frame_number;
 } frame_info_t;
 
-void          camera_init(void);
-void          camera_start(void);
-QueueHandle_t camera_get_queue(void);
-uint32_t      camera_get_total_frames(void);
-void          camera_pop_frame(void);
-void          camera_set_client_connected(bool connected);
-void          camera_set_mjpeg_quality(uint8_t quality);
+void     camera_init(void);
+void     camera_start(void);
+uint32_t camera_get_total_frames(void);
+bool     camera_receive_frame(frame_info_t *frame_info, uint32_t timeout_ms);
+void     camera_discard_pending_frames(void);
+void     camera_pop_frame(void);
+void     camera_set_client_connected(bool connected);
+void     camera_set_mjpeg_quality(uint8_t quality);

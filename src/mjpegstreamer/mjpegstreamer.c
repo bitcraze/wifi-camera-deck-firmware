@@ -2,9 +2,9 @@
 #include "app_config.h"
 #include "wifi.h"
 #include "camera.h"
+#include "udp_registration.h"
 #include "FreeRTOS.h"
 #include "task.h"
-#include "queue.h"
 #include <lwip/api.h>
 #include <lwip/stats.h>
 #include "qcc74x_core.h"
@@ -42,9 +42,7 @@ extern struct stats_ lwip_stats;
 static void mjpegstreamer_task(void *arg)
 {
     struct netconn *conn;
-    struct netbuf  *inbuf;
-    ip_addr_t       client_addr;
-    u16_t           client_port;
+    udp_client_endpoint_t client;
     err_t           err;
 
     printf("[UDP] Waiting for WiFi to be ready...\r\n");
@@ -75,37 +73,28 @@ static void mjpegstreamer_task(void *arg)
     printf("[UDP] Waiting for client on port %d...\r\n", UDP_SERVER_PORT);
 
     /* Block until a client sends a packet - used only to discover the destination */
-    err = netconn_recv(conn, &inbuf);
-    if (err != ERR_OK) {
+    udp_registration_result_t registration_result = udp_registration_receive(conn, &client, &err);
+    if (registration_result != UDP_REGISTRATION_RECEIVED) {
         printf("[UDP] Failed to receive client registration: %d\r\n", err);
         led_set_blink(LED_SRV, 500);
         netconn_delete(conn);
         vTaskDelete(NULL);
         return;
     }
-    client_addr = *netbuf_fromaddr(inbuf);
-    client_port = netbuf_fromport(inbuf);
-    netbuf_delete(inbuf);
 
     printf("[UDP] Client registered: %s:%d - streaming started\r\n",
-           ipaddr_ntoa(&client_addr), client_port);
+           ipaddr_ntoa(&client.addr), client.port);
     camera_set_client_connected(true);
     led_set_on(LED_SRV);
+    udp_registration_enable_polling(conn);
 
     /* Drain any stale frames accumulated before the client arrived */
-    {
-        frame_info_t  discard;
-        QueueHandle_t q = camera_get_queue();
-        while (xQueueReceive(q, &discard, 0) == pdTRUE) {
-            camera_pop_frame();
-        }
-    }
+    camera_discard_pending_frames();
 
     uint32_t      frames_sent        = 0;
     uint32_t      last_captured_count = camera_get_total_frames();
     uint32_t      last_sent_count    = 0;
     uint64_t      last_fps_time      = qcc74x_mtimer_get_time_ms();
-    QueueHandle_t q                  = camera_get_queue();
 
     uint8_t skip_next_frame = 0;
     uint32_t num_consecutive_successful_sends = 0;
@@ -125,8 +114,24 @@ static void mjpegstreamer_task(void *arg)
             return;
         }
 
+        udp_client_endpoint_t previous_client = client;
+        registration_result = udp_registration_poll_latest(conn, &client, &err);
+        if (registration_result == UDP_REGISTRATION_RECEIVED) {
+            if (udp_client_endpoint_equal(&previous_client, &client)) {
+                printf("[UDP] Client registration refreshed: %s:%d\r\n",
+                       ipaddr_ntoa(&client.addr), client.port);
+            } else {
+                printf("[UDP] Client re-registered: old %s:%d",
+                       ipaddr_ntoa(&previous_client.addr), previous_client.port);
+                printf(" new %s:%d\r\n", ipaddr_ntoa(&client.addr), client.port);
+            }
+            camera_discard_pending_frames();
+        } else if (registration_result == UDP_REGISTRATION_ERROR) {
+            printf("[UDP] Failed to poll client registration: %d\r\n", err);
+        }
+
         frame_info_t frame_info;
-        if (xQueueReceive(q, &frame_info, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        if (!camera_receive_frame(&frame_info, 1000)) {
             continue;
         }
 
@@ -208,7 +213,7 @@ static void mjpegstreamer_task(void *arg)
             memcpy(pkt->payload, http_frame_buf + offset, copy_len);
 
             led_set_off(LED_SRV);
-            err = netconn_sendto(conn, outbuf, &client_addr, client_port);
+            err = netconn_sendto(conn, outbuf, &client.addr, client.port);
             led_set_on(LED_SRV);
 
             netbuf_delete(outbuf);

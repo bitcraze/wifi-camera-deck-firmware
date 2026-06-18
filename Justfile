@@ -40,6 +40,7 @@ clean-sdk:
 
 # Run repository checks
 test:
+    @tests/test_udp_registration.sh
     @tests/test_sdk_configuration.sh
     @tests/test_sdk_managed_state.sh
 
