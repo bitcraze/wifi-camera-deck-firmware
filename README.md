@@ -77,14 +77,10 @@ You should see a progress bar of the flashing.
 
 `just bootload` intentionally does **not** rebuild. If you changed source code, run `just build` first. When changing WiFi credentials, see [Changing WiFi credentials](#changing-wifi-credentials).
 
-## Camera Deck Rev G
+## Rev G UART connections
 
-Rev G is the only Camera Deck hardware revision supported by this firmware.
-
-Rev G reserves connector UART1 for Crazyflie communication and QCC ROM
-bootloading. In the QCC firmware this maps to internal device `uart1`, with TX
-on GPIO21 and RX on GPIO22. This firmware checkpoint does not yet start an
-application protocol on that UART.
+Rev G uses connector UART1 for the Camera Deck Control Link. In the QCC firmware
+this maps to internal device `uart1`, with TX on GPIO21 and RX on GPIO22.
 
 Connector UART2 is reserved for optional output-only console logging. It maps to
 QCC internal device `uart0`, with TX on GPIO1; GPIO0 RX is intentionally left
