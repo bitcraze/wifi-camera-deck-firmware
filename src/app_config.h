@@ -15,6 +15,11 @@ typedef enum {
     TASK_PRIORITY_CAMERA,
     TASK_PRIORITY_MJPEGSTREAMER,
     TASK_PRIORITY_WIFI,
+    /*
+     * UART is the required control/liveness path. Keep it above camera, MJPEG,
+     * and WiFi throughput work so the RX ring is drained under streaming load.
+     */
+    TASK_PRIORITY_UART,
     
     /* High priority tasks */
     TASK_PRIORITY_TIMER_RESERVED = configTIMER_TASK_PRIORITY, /* reserved for FreeRTOS timer task */

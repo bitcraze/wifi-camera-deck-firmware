@@ -44,6 +44,10 @@ test:
     @tests/test_sdk_configuration.sh
     @tests/test_sdk_managed_state.sh
 
+# Run host tests for the Camera Deck UART protocol core
+test-uart-link:
+    @tests/uart_link/run_tests.sh
+
 # Run host tests for the Rev G board mapping
 test-board:
     @tests/board/run_tests.sh
@@ -101,5 +105,5 @@ monitor port: python-sync
     @uv run python -m serial.tools.miniterm "{{port}}" 2000000
 
 # CI entry point
-ci: test test-board test-led build
+ci: test test-board test-led test-uart-link build
     @echo "CI checks completed."

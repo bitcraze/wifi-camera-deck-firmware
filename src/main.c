@@ -2,6 +2,7 @@
 #include "camera.h"
 #include "wifi.h"
 #include "mjpegstreamer.h"
+#include "uartruntime.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "led.h"
@@ -34,6 +35,17 @@ int main(void)
     wifi_start();
     camera_start();
     mjpegstreamer_start();
+
+#ifdef CONFIG_ENABLE_UART_RUNTIME
+    if (uartruntime_init() != 0) {
+        printf("[UART] Invalid static UART Link configuration; stopping\r\n");
+        while (1) {
+        }
+    }
+    uartruntime_start();
+#else
+    printf("[UART] Camera Deck Control Link runtime disabled on connector UART1\r\n");
+#endif
 
     /* Start FreeRTOS scheduler - this enables interrupts properly */
     vTaskStartScheduler();
