@@ -77,6 +77,26 @@ You should see a progress bar of the flashing.
 
 `just bootload` intentionally does **not** rebuild. If you changed source code, run `just build` first. When changing WiFi credentials, see [Changing WiFi credentials](#changing-wifi-credentials).
 
+## Camera Deck Rev G
+
+Rev G is the only Camera Deck hardware revision supported by this firmware.
+
+Rev G reserves connector UART1 for Crazyflie communication and QCC ROM
+bootloading. In the QCC firmware this maps to internal device `uart1`, with TX
+on GPIO21 and RX on GPIO22. This firmware checkpoint does not yet start an
+application protocol on that UART.
+
+Connector UART2 is reserved for optional output-only console logging. It maps to
+QCC internal device `uart0`, with TX on GPIO1; GPIO0 RX is intentionally left
+unconfigured. The console is disabled in normal builds. To produce a temporary
+console-enabled image:
+
+```bash
+just build-uart2-console
+```
+
+Run `just clean build` afterward to restore the default console-disabled image.
+
 ## UDP smoke test
 
 After flashing, reset/run the board normally and wait for it to connect to WiFi. The firmware listens for a UDP registration packet on port `5005`; after a client sends a packet to the board, the board streams JPEG frame fragments back to that client address and port.

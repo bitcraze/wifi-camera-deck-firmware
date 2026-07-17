@@ -18,6 +18,10 @@ endforeach()
 
 sdk_add_include_directories(. src ${APP_SUBDIRS} config bsp/common/image_sensor)
 
+if(CONFIG_DISABLE_CONSOLE)
+    sdk_add_compile_definitions(-DCONFIG_DISABLE_CONSOLE=1)
+endif()
+
 sdk_set_main_file(src/main.c)
 
 project(camera_deck_firmware)

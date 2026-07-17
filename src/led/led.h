@@ -4,9 +4,9 @@
 #include <stdint.h>
 
 typedef enum {
-    LED_AP,    // GREEN
-    LED_SYS,   // BLUE
-    LED_SRV,   // YELLOW
+    LED_AP,    /* GREEN */
+    LED_SYS,   /* BLUE */
+    LED_SRV,   /* RED */
     LED_COUNT,
 } led_id_t;
 

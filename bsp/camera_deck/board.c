@@ -1,8 +1,4 @@
-#ifdef CONFIG_CONSOLE_WO
-#include "qcc74x_wo.h"
-#else
 #include "qcc74x_uart.h"
-#endif
 #include "qcc74x_gpio.h"
 #include "qcc74x_clock.h"
 #include "qcc74x_rtc.h"
@@ -28,10 +24,8 @@ extern uint32_t __HeapLimit;
 extern uint32_t __psram_heap_base;
 extern uint32_t __psram_limit;
 
-#ifdef CONFIG_CONSOLE_WO
-static struct qcc74x_device_s *wo;
-#else
-static struct qcc74x_device_s *uart0;
+#ifndef CONFIG_DISABLE_CONSOLE
+static struct qcc74x_device_s *console_uart;
 #endif
 
 #if (defined(CONFIG_LUA) || defined(CONFIG_QCC74xLOG) || defined(CONFIG_FATFS))
@@ -60,7 +54,9 @@ static void peripheral_clock_init(void)
     PERIPHERAL_CLOCK_ADC_DAC_ENABLE();
     PERIPHERAL_CLOCK_SEC_ENABLE();
     PERIPHERAL_CLOCK_DMA0_ENABLE();
+#ifndef CONFIG_DISABLE_CONSOLE
     PERIPHERAL_CLOCK_UART0_ENABLE();
+#endif
     PERIPHERAL_CLOCK_UART1_ENABLE();
     PERIPHERAL_CLOCK_SPI0_ENABLE();
     PERIPHERAL_CLOCK_I2C0_ENABLE();
@@ -98,7 +94,7 @@ static void peripheral_clock_init_lp(void)
 {
     uint32_t tmpVal = 0;
 
-    /* clk gate,except DMA&CPU&UART0&SF&EMI&WIFI&EFUSE */
+    /* Configure the peripheral clocks required by the low-power application. */
     tmpVal = 0;
     tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_M_CPU, 1); // ungate cpu
     tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_M_DMA, 1); // ungate dma
@@ -111,7 +107,9 @@ static void peripheral_clock_init_lp(void)
     tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1_EF_CTRL, 1); // ungate ef_ctrl
     tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1_SF_CTRL, 1); // ungate sf_ctrl
     tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1_DMA, 1); // ungate dma
+#ifndef CONFIG_DISABLE_CONSOLE
     tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1A_UART0, 1); // ungate uart0
+#endif
     tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1A_UART1, 1); // ungate uart1
     tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1_SEC_ENG, 1); // ungate sev_eng
 
@@ -356,26 +354,18 @@ void qcc74x_show_flashinfo(void)
     printf("===========================\r\n");
 }
 
-#ifdef CONFIG_CONSOLE_WO
-extern void qcc74x_wo_set_console(struct qcc74x_device_s *dev);
-#else
+#ifndef CONFIG_DISABLE_CONSOLE
 extern void qcc74x_uart_set_console(struct qcc74x_device_s *dev);
-#endif
 
-static void console_init()
+static void console_init(void)
 {
-#ifdef CONFIG_CONSOLE_WO
-    wo = qcc74x_device_get_by_name("wo");
-    qcc74x_wo_uart_init(wo, 2000000, GPIO_PIN_21);
-    qcc74x_wo_set_console(wo);
-#else
-    struct qcc74x_device_s *gpio;
-
-    gpio = qcc74x_device_get_by_name("gpio");
-    qcc74x_gpio_uart_init(gpio, GPIO_PIN_21, GPIO_UART_FUNC_UART0_TX);
-    qcc74x_gpio_uart_init(gpio, GPIO_PIN_22, GPIO_UART_FUNC_UART0_RX);
-
+    struct qcc74x_device_s *gpio = qcc74x_device_get_by_name("gpio");
     struct qcc74x_uart_config_s cfg = {0};
+
+    qcc74x_gpio_uart_init(gpio,
+                          CAMERA_DECK_CONNECTOR_UART2_TX_PIN,
+                          GPIO_UART_FUNC_UART0_TX);
+
     cfg.baudrate = 2000000;
     cfg.data_bits = UART_DATA_BITS_8;
     cfg.stop_bits = UART_STOP_BITS_1;
@@ -385,12 +375,11 @@ static void console_init()
     cfg.rx_fifo_threshold = 7;
     cfg.bit_order = UART_LSB_FIRST;
 
-    uart0 = qcc74x_device_get_by_name("uart0");
-
-    qcc74x_uart_init(uart0, &cfg);
-    qcc74x_uart_set_console(uart0);
-#endif
+    console_uart = qcc74x_device_get_by_name(CAMERA_DECK_CONNECTOR_UART2_DEVICE_NAME);
+    qcc74x_uart_init(console_uart, &cfg);
+    qcc74x_uart_set_console(console_uart);
 }
+#endif
 
 #ifdef LP_APP
 void board_recovery(void)
@@ -401,7 +390,9 @@ void board_recovery(void)
 
     system_clock_init();
     peripheral_clock_init_lp();
+#ifndef CONFIG_DISABLE_CONSOLE
     console_init();
+#endif
 }
 #endif
 
@@ -466,7 +457,9 @@ void board_init(void)
 #endif
     qcc74x_irq_initialize();
 
+#ifndef CONFIG_DISABLE_CONSOLE
     console_init();
+#endif
 
 #if defined(CONFIG_ANTI_ROLLBACK) && !defined(CONFIG_BOOT2)
     qcc74x_check_anti_rollback();
@@ -532,27 +525,28 @@ void board_init(void)
     qcc74x_irq_restore(flag);
 }
 
-void board_uartx_gpio_init()
+void board_connector_uart1_gpio_init(void)
 {
-    struct qcc74x_device_s *gpio;
+    struct qcc74x_device_s *gpio = qcc74x_device_get_by_name("gpio");
 
-    gpio = qcc74x_device_get_by_name("gpio");
-
-    qcc74x_gpio_uart_init(gpio, GPIO_PIN_23, GPIO_UART_FUNC_UART1_TX);
-    qcc74x_gpio_uart_init(gpio, GPIO_PIN_24, GPIO_UART_FUNC_UART1_RX);
-    qcc74x_gpio_uart_init(gpio, GPIO_PIN_25, GPIO_UART_FUNC_UART1_CTS);
-    qcc74x_gpio_uart_init(gpio, GPIO_PIN_26, GPIO_UART_FUNC_UART1_RTS);
+    qcc74x_gpio_uart_init(gpio,
+                          CAMERA_DECK_CONNECTOR_UART1_TX_PIN,
+                          GPIO_UART_FUNC_UART1_TX);
+    qcc74x_gpio_uart_init(gpio,
+                          CAMERA_DECK_CONNECTOR_UART1_RX_PIN,
+                          GPIO_UART_FUNC_UART1_RX);
 }
 
-void board_i2c0_gpio_init()
+void board_i2c0_gpio_init(void)
 {
-    struct qcc74x_device_s *gpio;
+    struct qcc74x_device_s *gpio = qcc74x_device_get_by_name("gpio");
 
-    gpio = qcc74x_device_get_by_name("gpio");
-    /* I2C0_SDA */
-    qcc74x_gpio_init(gpio, GPIO_PIN_11, GPIO_FUNC_I2C0 | GPIO_ALTERNATE | GPIO_PULLUP | GPIO_SMT_EN | GPIO_DRV_1);
-    /* I2C0_SCL */
-    qcc74x_gpio_init(gpio, GPIO_PIN_14, GPIO_FUNC_I2C0 | GPIO_ALTERNATE | GPIO_PULLUP | GPIO_SMT_EN | GPIO_DRV_1);
+    qcc74x_gpio_init(gpio,
+                     CAMERA_DECK_CAMERA_I2C_SDA_PIN,
+                     GPIO_FUNC_I2C0 | GPIO_ALTERNATE | GPIO_PULLUP | GPIO_SMT_EN | GPIO_DRV_1);
+    qcc74x_gpio_init(gpio,
+                     CAMERA_DECK_CAMERA_I2C_SCL_PIN,
+                     GPIO_FUNC_I2C0 | GPIO_ALTERNATE | GPIO_PULLUP | GPIO_SMT_EN | GPIO_DRV_1);
 }
 
 void board_spi0_gpio_init()
@@ -694,8 +688,12 @@ void board_dvp_gpio_init(void)
 #if 1
     /* DVP0 GPIO init */
     /* I2C GPIO */
-    qcc74x_gpio_init(gpio, GPIO_PIN_0, GPIO_FUNC_I2C0 | GPIO_ALTERNATE | GPIO_PULLUP | GPIO_SMT_EN | GPIO_DRV_1);
-    qcc74x_gpio_init(gpio, GPIO_PIN_1, GPIO_FUNC_I2C0 | GPIO_ALTERNATE | GPIO_PULLUP | GPIO_SMT_EN | GPIO_DRV_1);
+    qcc74x_gpio_init(gpio,
+                     CAMERA_DECK_CAMERA_I2C_SCL_PIN,
+                     GPIO_FUNC_I2C0 | GPIO_ALTERNATE | GPIO_PULLUP | GPIO_SMT_EN | GPIO_DRV_1);
+    qcc74x_gpio_init(gpio,
+                     CAMERA_DECK_CAMERA_I2C_SDA_PIN,
+                     GPIO_FUNC_I2C0 | GPIO_ALTERNATE | GPIO_PULLUP | GPIO_SMT_EN | GPIO_DRV_1);
 
     /* Power down GPIO */
     qcc74x_gpio_init(gpio, GPIO_PIN_18, GPIO_OUTPUT | GPIO_PULLUP | GPIO_SMT_EN | GPIO_DRV_1);

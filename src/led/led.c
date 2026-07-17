@@ -1,146 +1,166 @@
-/*
- * LED module
- *
- * Requirements
- * ------------
- * - Independent control of each LED: setting one LED does not affect others.
- * - Three effects: off, solid on, blink with a caller-supplied period in ms.
- * - Setting an effect always replaces the current effect immediately.
- * - Extendable: adding a new LED requires one new enum value in led.h and one
- *   new entry in the pin table below.
- *
- * Design
- * ------
- * One FreeRTOS task per LED.
- *   True independence requires that each LED can block on its own timing
- *   without coupling to other LEDs. Stack cost is ~680 bytes per LED against
- *   a 100 KB heap.
- *
- * Task notifications for immediate effect.
- *   led_set_* writes new state under a critical section and calls xTaskNotify
- *   to abort the LED task's current xTaskNotifyWait. This ensures a state
- *   change takes effect within one tick.
- *
- * Enum-based API (led_id_t).
- *   Callers identify LEDs by logical name.
- */
-
 #include "led.h"
-#include "app_config.h"
+
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
+
 #include "FreeRTOS.h"
-#include <stdio.h>
-#include "task.h"
+#include "app_config.h"
+#include "board_pins.h"
+#include "led_core.h"
 #include "qcc74x_gpio.h"
-
-#define LED_BLINK_PERIOD_MS_MIN 100U
-#define LED_BLINK_PERIOD_MS_MAX 10000U
-
-typedef enum {
-    LED_EFFECT_OFF,
-    LED_EFFECT_ON,
-    LED_EFFECT_BLINK,
-} led_effect_t;
-
-typedef struct {
-    uint8_t      pin;
-    led_effect_t effect;
-    uint32_t     period_ms;
-    TaskHandle_t task_handle;
-} led_t;
-
-static const uint8_t led_pins[LED_COUNT] = {
-    [LED_AP]  = GPIO_PIN_3,
-    [LED_SYS] = GPIO_PIN_14,
-    [LED_SRV] = GPIO_PIN_15,
-};
+#include "task.h"
 
 static struct qcc74x_device_s *gpio;
-static led_t leds[LED_COUNT];
+static TaskHandle_t led_task_handle;
+static led_core_t led_core;
+static led_core_red_green_t applied_red_green;
+static bool applied_blue;
 
-static void led_task(void *pvParameters)
+static uint32_t led_now_ms(void)
 {
-    led_t *led = (led_t *)pvParameters;
+    return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+}
+
+static void apply_red_green(led_core_red_green_t state)
+{
+    if (state == applied_red_green) {
+        return;
+    }
+
+    switch (state) {
+        case LED_CORE_RED:
+            qcc74x_gpio_reset(gpio, CAMERA_DECK_LED_RED_GREEN_PIN);
+            qcc74x_gpio_init(gpio,
+                             CAMERA_DECK_LED_RED_GREEN_PIN,
+                             GPIO_OUTPUT | GPIO_FLOAT | GPIO_SMT_EN | GPIO_DRV_0);
+            break;
+        case LED_CORE_GREEN:
+            qcc74x_gpio_set(gpio, CAMERA_DECK_LED_RED_GREEN_PIN);
+            qcc74x_gpio_init(gpio,
+                             CAMERA_DECK_LED_RED_GREEN_PIN,
+                             GPIO_OUTPUT | GPIO_FLOAT | GPIO_SMT_EN | GPIO_DRV_0);
+            break;
+        case LED_CORE_RED_GREEN_OFF:
+        default:
+            qcc74x_gpio_deinit(gpio, CAMERA_DECK_LED_RED_GREEN_PIN);
+            break;
+    }
+    applied_red_green = state;
+}
+
+static void apply_blue(bool blue_on)
+{
+    if (blue_on == applied_blue) {
+        return;
+    }
+
+    if (blue_on) {
+        qcc74x_gpio_set(gpio, CAMERA_DECK_LED_BLUE_PIN);
+    } else {
+        qcc74x_gpio_reset(gpio, CAMERA_DECK_LED_BLUE_PIN);
+    }
+    applied_blue = blue_on;
+}
+
+static void led_task(void *context)
+{
+    (void)context;
+
+    taskENTER_CRITICAL();
+    led_core_start_startup(&led_core, led_now_ms());
+    taskEXIT_CRITICAL();
 
     while (1) {
-        led_effect_t effect    = led->effect;
-        uint32_t     period_ms = led->period_ms;
+        led_core_output_t output;
+        uint32_t delay_ms;
+        TickType_t delay_ticks;
+        uint32_t now_ms = led_now_ms();
 
-        switch (effect) {
-            case LED_EFFECT_OFF:
-                qcc74x_gpio_reset(gpio, led->pin);
-                xTaskNotifyWait(0, 0xFFFFFFFFUL, NULL, portMAX_DELAY);
-                break;
-            case LED_EFFECT_ON:
-                qcc74x_gpio_set(gpio, led->pin);
-                xTaskNotifyWait(0, 0xFFFFFFFFUL, NULL, portMAX_DELAY);
-                break;
-            case LED_EFFECT_BLINK:
-                /* Begin blinking cycle */
-                qcc74x_gpio_set(gpio, led->pin);
-                BaseType_t is_notification_received = xTaskNotifyWait(0, 0xFFFFFFFFUL, NULL, pdMS_TO_TICKS(period_ms / 2));
-                if (is_notification_received) {
-                    break;
-                }
-                else {
-                    /* Complete blinking cycle */
-                    qcc74x_gpio_reset(gpio, led->pin);
-                    xTaskNotifyWait(0, 0xFFFFFFFFUL, NULL, pdMS_TO_TICKS(period_ms / 2));
-                    break;
-                }
+        taskENTER_CRITICAL();
+        led_core_advance(&led_core, now_ms);
+        output = led_core_get_output(&led_core, now_ms);
+        delay_ms = led_core_next_transition_delay_ms(&led_core, now_ms);
+        taskEXIT_CRITICAL();
+
+        apply_red_green(output.red_green);
+        apply_blue(output.blue_on);
+
+        if (delay_ms == UINT32_MAX) {
+            delay_ticks = portMAX_DELAY;
+        } else {
+            delay_ticks = pdMS_TO_TICKS(delay_ms);
+            if (delay_ticks == 0) {
+                delay_ticks = 1;
+            }
         }
+        (void)xTaskNotifyWait(0, UINT32_MAX, NULL, delay_ticks);
     }
 }
 
 void led_init(void)
 {
     gpio = qcc74x_device_get_by_name("gpio");
-    for (led_id_t id = 0; id < LED_COUNT; id++) {
-        leds[id].pin         = led_pins[id];
-        leds[id].effect      = LED_EFFECT_OFF;
-        leds[id].period_ms   = 0;
-        leds[id].task_handle = NULL;
-        qcc74x_gpio_init(gpio, led_pins[id], GPIO_OUTPUT | GPIO_PULLDOWN | GPIO_SMT_EN | GPIO_DRV_0);
-    }
+    led_task_handle = NULL;
+    led_core_init(&led_core, 0u);
+
+    qcc74x_gpio_deinit(gpio, CAMERA_DECK_LED_RED_GREEN_PIN);
+    qcc74x_gpio_init(gpio,
+                     CAMERA_DECK_LED_BLUE_PIN,
+                     GPIO_OUTPUT | GPIO_PULLDOWN | GPIO_SMT_EN | GPIO_DRV_0);
+    qcc74x_gpio_reset(gpio, CAMERA_DECK_LED_BLUE_PIN);
+    applied_red_green = LED_CORE_RED_GREEN_OFF;
+    applied_blue = false;
 }
 
 void led_start(void)
 {
-    for (led_id_t id = 0; id < LED_COUNT; id++) {
-        char task_name[16];
-        snprintf(task_name, sizeof(task_name), "led_task_%d", id);
-        xTaskCreate(led_task, task_name, configMINIMAL_STACK_SIZE, &leds[id], TASK_PRIORITY_LED, &leds[id].task_handle);
+    if (xTaskCreate(led_task,
+                    "led_manager",
+                    configMINIMAL_STACK_SIZE,
+                    NULL,
+                    TASK_PRIORITY_LED,
+                    &led_task_handle) != pdPASS) {
+        while (1) {
+        }
     }
 }
 
 void led_set_on(led_id_t id)
 {
-    taskENTER_CRITICAL(); /* Guarantees write will happen before notify */
-    leds[id].effect = LED_EFFECT_ON;
+    TaskHandle_t task;
+
+    taskENTER_CRITICAL();
+    led_core_set_on(&led_core, id, led_now_ms());
+    task = led_task_handle;
     taskEXIT_CRITICAL();
-    xTaskNotify(leds[id].task_handle, 0, eNoAction);
+    if (task != NULL) {
+        xTaskNotify(task, 0, eNoAction);
+    }
 }
 
 void led_set_off(led_id_t id)
 {
-    taskENTER_CRITICAL(); /* Guarantees write will happen before notify */
-    leds[id].effect = LED_EFFECT_OFF;
+    TaskHandle_t task;
+
+    taskENTER_CRITICAL();
+    led_core_set_off(&led_core, id, led_now_ms());
+    task = led_task_handle;
     taskEXIT_CRITICAL();
-    xTaskNotify(leds[id].task_handle, 0, eNoAction);
+    if (task != NULL) {
+        xTaskNotify(task, 0, eNoAction);
+    }
 }
 
 void led_set_blink(led_id_t id, uint32_t period_ms)
 {
-    /* Clamp input */
-    if (period_ms < LED_BLINK_PERIOD_MS_MIN) {
-        period_ms = LED_BLINK_PERIOD_MS_MIN;
-    }
-    else if (period_ms > LED_BLINK_PERIOD_MS_MAX) {
-        period_ms = LED_BLINK_PERIOD_MS_MAX;
-    }
+    TaskHandle_t task;
 
-    taskENTER_CRITICAL(); /* Ensures callers get desired behaviour, if tasks of different priority call the function at the same time */
-    leds[id].effect    = LED_EFFECT_BLINK;
-    leds[id].period_ms = period_ms;
+    taskENTER_CRITICAL();
+    led_core_set_blink(&led_core, id, period_ms, led_now_ms());
+    task = led_task_handle;
     taskEXIT_CRITICAL();
-    xTaskNotify(leds[id].task_handle, 0, eNoAction);
+    if (task != NULL) {
+        xTaskNotify(task, 0, eNoAction);
+    }
 }

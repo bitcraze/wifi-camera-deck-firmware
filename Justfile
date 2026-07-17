@@ -44,6 +44,14 @@ test:
     @tests/test_sdk_configuration.sh
     @tests/test_sdk_managed_state.sh
 
+# Run host tests for the Rev G board mapping
+test-board:
+    @tests/board/run_tests.sh
+
+# Run host tests for Rev G LED behavior
+test-led:
+    @tests/led/run_tests.sh
+
 # Build firmware
 build: fetch-sdk patch-sdk check-sdk
     @board_dir_path="{{board_dir}}"; \
@@ -52,6 +60,11 @@ build: fetch-sdk patch-sdk check-sdk
         *) board_dir_path="$PWD/$board_dir_path" ;; \
     esac; \
     PATH="$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin:$PATH" QCC74x_SDK_BASE="$PWD/{{sdk_dir}}" BOARD_DIR="$board_dir_path" make CHIP={{chip}} BOARD={{board}} BOARD_DIR="$board_dir_path"
+
+# Clean-build firmware with TX-only console output on connector UART2
+build-uart2-console:
+    @just clean
+    @CAMERA_DECK_ENABLE_UART2_CONSOLE=1 just build
 
 # Remove local build outputs
 clean:
@@ -88,5 +101,5 @@ monitor port: python-sync
     @uv run python -m serial.tools.miniterm "{{port}}" 2000000
 
 # CI entry point
-ci: test build
+ci: test test-board test-led build
     @echo "CI checks completed."

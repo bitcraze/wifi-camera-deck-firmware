@@ -19,6 +19,11 @@ int main(void)
     /* Initialize modules */
     printf("\r\nInitializing all modules...\r\n");
     led_init();
+    printf("\r\n[CONSOLE] Connector UART2 TX on GPIO%u via QCC %s at 2000000 baud\r\n",
+           (unsigned int)CAMERA_DECK_CONNECTOR_UART2_TX_PIN,
+           CAMERA_DECK_CONNECTOR_UART2_DEVICE_NAME);
+    printf("\r\nStarting MJPEG Camera Stream with FreeRTOS and WiFi...\r\n");
+
     camera_init();
     wifi_init();
     mjpegstreamer_init();
@@ -30,7 +35,7 @@ int main(void)
     camera_start();
     mjpegstreamer_start();
 
-    /* Start FreeRTOS scheduler - starts registered tasks and enables interrupts properly */
+    /* Start FreeRTOS scheduler - this enables interrupts properly */
     vTaskStartScheduler();
 
     /* Should never reach here */
