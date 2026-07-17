@@ -1,0 +1,17 @@
+#!/usr/bin/env sh
+set -eu
+COMMON_FLAGS="-Wall -Wextra -Werror -std=c11 -Isrc/uartlink -Isrc/controlservice -Itests/uart_link"
+cc -Wall -Wextra -Werror -std=gnu99 -Isrc/uartlink tests/uart_link/test_uartlink_header_gnu99.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c src/uartlink/uartlink.c -o /tmp/camera_deck_uartlink_header_gnu99_test
+cc $COMMON_FLAGS tests/uart_link/test_uart_crc.c src/uartlink/uartlink_crc.c -o /tmp/camera_deck_uart_crc_test
+cc $COMMON_FLAGS tests/uart_link/test_uart_frame.c tests/uart_link/golden_vectors.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c -o /tmp/camera_deck_uart_frame_test
+cc $COMMON_FLAGS tests/uart_link/test_uart_link.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c src/uartlink/uartlink.c -o /tmp/camera_deck_uart_link_test
+cc $COMMON_FLAGS tests/uart_link/test_uartlink_initiator_fixture.c tests/uart_link/uartlink_initiator_fixture.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c -o /tmp/uartlink_initiator_fixture_test
+cc $COMMON_FLAGS tests/uart_link/test_uart_link_sim.c tests/uart_link/uartlink_initiator_fixture.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c src/uartlink/uartlink.c -o /tmp/camera_deck_uart_link_sim_test
+cc $COMMON_FLAGS tests/uart_link/test_control_service.c src/controlservice/controlservice.c -o /tmp/controlservice_test
+/tmp/camera_deck_uartlink_header_gnu99_test
+/tmp/camera_deck_uart_crc_test
+/tmp/camera_deck_uart_frame_test
+/tmp/camera_deck_uart_link_test
+/tmp/uartlink_initiator_fixture_test
+/tmp/camera_deck_uart_link_sim_test
+/tmp/controlservice_test
