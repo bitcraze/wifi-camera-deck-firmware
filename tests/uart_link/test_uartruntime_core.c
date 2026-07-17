@@ -16,6 +16,7 @@ typedef struct fake_uart_t {
     bool fail_next_write;
     uint32_t write_calls;
     uint32_t rx_overflows;
+    uint32_t tx_faults;
 } fake_uart_t;
 
 static bool fake_read_byte(void *context, uint8_t *byte)
@@ -49,12 +50,18 @@ static uint32_t fake_get_overflows(void *context)
     return ((fake_uart_t *)context)->rx_overflows;
 }
 
+static uint32_t fake_get_tx_faults(void *context)
+{
+    return ((fake_uart_t *)context)->tx_faults;
+}
+
 static uartruntime_io_t fake_io(fake_uart_t *uart)
 {
     return (uartruntime_io_t) {
         .read_byte = fake_read_byte,
         .write_bytes = fake_write_bytes,
         .get_rx_overflows = fake_get_overflows,
+        .get_tx_faults = fake_get_tx_faults,
         .context = uart,
     };
 }
@@ -323,6 +330,86 @@ static void test_runtime_rx_overflow_faults_active_link(void)
     TEST_ASSERT_EQ_INT(UARTLINK_LINK_FAULT,
                        uartruntime_core_get_state(&runtime));
     TEST_ASSERT_EQ_INT(1u, uartruntime_core_get_rx_overflows(&runtime));
+    TEST_ASSERT_EQ_INT(0u, uartruntime_core_get_write_failures(&runtime));
+}
+
+static void test_inactive_tx_fault_discards_taken_bootstrap_and_is_not_retried(void)
+{
+    uartruntime_core_t runtime;
+    fake_uart_t uart = {0};
+    const uartruntime_io_t io = fake_io(&uart);
+    uint8_t taken[UARTLINK_FRAME_MAX_ENCODED_SIZE];
+    size_t taken_len = 0u;
+    uartlink_tx_info_t taken_info;
+
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+                       uartlink_send_boot_notice(&runtime.endpoint));
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+                       uartlink_take_tx(&runtime.endpoint,
+                                        taken, sizeof(taken),
+                                        &taken_len, &taken_info));
+    TEST_ASSERT_TRUE(taken_len > 0u);
+    TEST_ASSERT_EQ_INT(UARTLINK_TX_KIND_LINK_MANAGEMENT, taken_info.kind);
+
+    uart.tx_faults = 1u;
+    uartruntime_core_step(&runtime);
+    TEST_ASSERT_EQ_INT(UARTLINK_LINK_FAULT,
+                       uartruntime_core_get_state(&runtime));
+    TEST_ASSERT_EQ_INT(1u, uartruntime_core_get_write_failures(&runtime));
+    TEST_ASSERT_EQ_INT(0u, uartruntime_core_get_rx_overflows(&runtime));
+    TEST_ASSERT_EQ_INT(0u, uart.write_calls);
+
+    taken_len = 99u;
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+                       uartlink_take_tx(&runtime.endpoint,
+                                        taken, sizeof(taken),
+                                        &taken_len, &taken_info));
+    TEST_ASSERT_EQ_INT(0u, taken_len);
+
+    uartruntime_core_step(&runtime);
+    TEST_ASSERT_EQ_INT(0u, uart.write_calls);
+    TEST_ASSERT_EQ_INT(1u, uartruntime_core_get_write_failures(&runtime));
+}
+
+static void test_active_tx_fault_discards_taken_unit_and_fail_stops(void)
+{
+    uartruntime_core_t runtime;
+    fake_uart_t uart = {0};
+    const uartruntime_io_t io = fake_io(&uart);
+    uartlink_initiator_fixture_t fixture;
+    uint8_t taken[UARTLINK_FRAME_MAX_ENCODED_SIZE];
+    size_t taken_len = 0u;
+    uartlink_tx_info_t taken_info;
+
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
+    const uint8_t control_handle = establish_runtime(&fixture, &runtime, &uart);
+    TEST_ASSERT_EQ_INT(UARTLINK_LINK_ACTIVE,
+                       uartruntime_core_get_state(&runtime));
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+                       uartlink_send_credit_update(
+                           &runtime.endpoint, control_handle,
+                           CONTROLSERVICE_RX_CREDIT));
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+                       uartlink_take_tx(&runtime.endpoint,
+                                        taken, sizeof(taken),
+                                        &taken_len, &taken_info));
+    TEST_ASSERT_TRUE(taken_len > 0u);
+
+    const uint32_t calls_before_fault = uart.write_calls;
+    uart.tx_faults = 1u;
+    uartruntime_core_step(&runtime);
+    TEST_ASSERT_EQ_INT(UARTLINK_LINK_FAULT,
+                       uartruntime_core_get_state(&runtime));
+    TEST_ASSERT_EQ_INT(1u, uartruntime_core_get_write_failures(&runtime));
+    TEST_ASSERT_EQ_INT(calls_before_fault, uart.write_calls);
+
+    taken_len = 99u;
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+                       uartlink_take_tx(&runtime.endpoint,
+                                        taken, sizeof(taken),
+                                        &taken_len, &taken_info));
+    TEST_ASSERT_EQ_INT(0u, taken_len);
 }
 
 static void test_inactive_bootstrap_write_failure_faults_and_is_not_retried(void)
@@ -402,6 +489,8 @@ int main(void)
     test_runtime_uses_discovered_control_binding();
     test_runtime_reestablishment_resets_control_session();
     test_runtime_rx_overflow_faults_active_link();
+    test_inactive_tx_fault_discards_taken_bootstrap_and_is_not_retried();
+    test_active_tx_fault_discards_taken_unit_and_fail_stops();
     test_inactive_bootstrap_write_failure_faults_and_is_not_retried();
     test_runtime_write_failure_is_fatal_and_never_retried();
     return 0;

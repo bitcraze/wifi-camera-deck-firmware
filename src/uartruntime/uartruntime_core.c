@@ -139,6 +139,24 @@ static void runtime_dispatch_rx(uartruntime_core_t *runtime)
     }
 }
 
+static void runtime_observe_tx_faults(uartruntime_core_t *runtime)
+{
+    if (runtime->io.get_tx_faults == NULL) {
+        return;
+    }
+
+    const uint32_t tx_faults =
+        runtime->io.get_tx_faults(runtime->io.context);
+    if (tx_faults == runtime->observed_tx_faults) {
+        return;
+    }
+
+    runtime->write_failures += tx_faults - runtime->observed_tx_faults;
+    runtime->observed_tx_faults = tx_faults;
+    uartlink_force_fault(&runtime->endpoint);
+    runtime_clear_control_session_state(runtime);
+}
+
 int32_t uartruntime_core_init(uartruntime_core_t *runtime,
                               const uartruntime_io_t *io)
 {
@@ -180,6 +198,8 @@ void uartruntime_core_step(uartruntime_core_t *runtime)
         return;
     }
 
+    runtime_observe_tx_faults(runtime);
+
     if (runtime->io.get_rx_overflows != NULL) {
         const uint32_t rx_overflows =
             runtime->io.get_rx_overflows(runtime->io.context);
@@ -218,6 +238,7 @@ void uartruntime_core_step(uartruntime_core_t *runtime)
         return;
     }
 
+    runtime_observe_tx_faults(runtime);
     if (uartlink_take_tx(&runtime->endpoint, tx, sizeof(tx), &tx_len, &tx_info) != UARTLINK_OK ||
         tx_len == 0u) {
         return;

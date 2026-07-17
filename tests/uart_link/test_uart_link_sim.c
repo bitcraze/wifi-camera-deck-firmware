@@ -346,6 +346,13 @@ static void test_additional_acknowledged_request_faults_while_reply_pending(void
                                fixture.pending_transaction_id
                            }, 2u));
     TEST_ASSERT_EQ_INT(UARTLINK_LINK_FAULT, uartlink_get_state(&target));
+
+    uartlink_tx_info_t info;
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+                       uartlink_take_tx(&target, frame, sizeof(frame),
+                                        &frame_len, &info));
+    TEST_ASSERT_EQ_INT(0u, frame_len);
+    TEST_ASSERT_EQ_INT(UARTLINK_TX_KIND_NONE, info.kind);
 }
 
 static void test_invalid_descriptor_ordinal_faults_target(void)

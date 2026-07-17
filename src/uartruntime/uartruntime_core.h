@@ -15,11 +15,14 @@ typedef bool (*uartruntime_write_bytes_fn)(void *context,
                                            const uint8_t *bytes,
                                            size_t length);
 typedef uint32_t (*uartruntime_get_rx_overflows_fn)(void *context);
+/* Cumulative asynchronous UART TX-fault indications from the ISR owner. */
+typedef uint32_t (*uartruntime_get_tx_faults_fn)(void *context);
 
 typedef struct uartruntime_io_t {
     uartruntime_read_byte_fn read_byte;
     uartruntime_write_bytes_fn write_bytes;
     uartruntime_get_rx_overflows_fn get_rx_overflows;
+    uartruntime_get_tx_faults_fn get_tx_faults;
     void *context;
 } uartruntime_io_t;
 
@@ -31,6 +34,7 @@ typedef struct uartruntime_core_t {
     uint32_t tx_bytes;
     uint32_t write_failures;
     uint32_t rx_overflows;
+    uint32_t observed_tx_faults;
     uint32_t control_credit_open_attempts;
     uint32_t control_credit_open_successes;
     uint32_t control_credit_open_failures;

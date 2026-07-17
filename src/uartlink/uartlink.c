@@ -121,14 +121,6 @@ static void sync_parser_counters(uartlink_link_endpoint_impl_t *impl)
     impl->counters.rx_resyncs = impl->parser.rx_resyncs;
 }
 
-static void enter_fault(uartlink_link_endpoint_impl_t *impl)
-{
-    if (impl->state == UARTLINK_LINK_ACTIVE) {
-        impl->state = UARTLINK_LINK_FAULT;
-        impl->counters.link_faults++;
-    }
-}
-
 static void reset_service_states(uartlink_link_endpoint_impl_t *impl)
 {
     if (impl->service_count > 0u) {
@@ -148,6 +140,15 @@ static void clear_pending_tx(uartlink_link_endpoint_impl_t *impl)
     impl->acknowledged_reply_pending = false;
     impl->tx_take_pending = false;
     impl->tx_take_is_management = false;
+}
+
+static void enter_fault(uartlink_link_endpoint_impl_t *impl)
+{
+    if (impl->state == UARTLINK_LINK_ACTIVE) {
+        impl->state = UARTLINK_LINK_FAULT;
+        impl->counters.link_faults++;
+        clear_pending_tx(impl);
+    }
 }
 
 static void clear_session(uartlink_link_endpoint_impl_t *impl)

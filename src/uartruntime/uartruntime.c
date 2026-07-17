@@ -32,6 +32,7 @@ static struct qcc74x_device_s *s_uart_device;
 static uartruntime_core_t s_runtime_core;
 static uartruntime_rx_ring_t s_rx_ring;
 static uint8_t s_rx_ring_storage[UART_RX_RING_BYTES];
+static volatile uint32_t s_uart_tx_faults;
 
 static void runtime_uart_drain_rx_fifo(void)
 {
@@ -77,7 +78,7 @@ static void runtime_uart_isr(int irq, void *arg)
 
     if ((intstatus & UART_INTSTS_TX_FER) != 0u) {
         (void)qcc74x_uart_feature_control(s_uart_device, UART_CMD_CLR_TX_FIFO, 0u);
-        uartruntime_rx_ring_note_overflow(&s_rx_ring);
+        s_uart_tx_faults++;
     }
 #if !defined(QCC74x_undef)
     if ((intstatus & UART_INTSTS_RX_LSE) != 0u) {
@@ -103,6 +104,12 @@ static uint32_t runtime_uart_get_rx_overflows(void *context)
      * scheduling priority, or move to a DMA/flow-control backed RX path.
      */
     return uartruntime_rx_ring_get_overflows(&s_rx_ring);
+}
+
+static uint32_t runtime_uart_get_tx_faults(void *context)
+{
+    (void)context;
+    return s_uart_tx_faults;
 }
 
 static bool runtime_uart_write_bytes(void *context, const uint8_t *bytes, size_t length)
@@ -133,6 +140,7 @@ static void runtime_uart_init(void)
     cfg.bit_order = UART_LSB_FIRST;
 
     uartruntime_rx_ring_init(&s_rx_ring, s_rx_ring_storage, sizeof(s_rx_ring_storage));
+    s_uart_tx_faults = 0u;
     qcc74x_uart_init(s_uart_device, &cfg);
     qcc74x_uart_rxint_mask(s_uart_device, false);
     qcc74x_uart_errint_mask(s_uart_device, false);
@@ -171,7 +179,7 @@ static void uartruntime_task(void *arg)
             counters = uartruntime_core_get_counters(&s_runtime_core);
             if (counters != NULL) {
                 printf("[UART] state=%d rx=%u tx=%u rxB=%u txB=%u rx_ovf=%u crc=%u faults=%u "
-                       "write_fail=%u ctl_rxcred=%u ctl_open_attempt=%u "
+                       "tx_fail=%u ctl_rxcred=%u ctl_open_attempt=%u "
                        "ctl_open_ok=%u ctl_open_fail=%u\r\n",
                        state_after,
                        (unsigned int)counters->rx_frames,
@@ -204,6 +212,7 @@ int32_t uartruntime_init(void)
         .read_byte = runtime_uart_read_byte,
         .write_bytes = runtime_uart_write_bytes,
         .get_rx_overflows = runtime_uart_get_rx_overflows,
+        .get_tx_faults = runtime_uart_get_tx_faults,
         .context = NULL,
     };
     runtime_uart_init();
