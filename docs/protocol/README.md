@@ -14,7 +14,6 @@ UART bytes
             service 0: Link Management Service
             opaque session handles from the pull-based Service Catalog:
               -> bitcraze.control
-              -> bitcraze.console
               -> future routed/bulk service contracts
 ```
 

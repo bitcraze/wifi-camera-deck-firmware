@@ -589,6 +589,132 @@ static void test_session_reset_discards_pending_tx_rx_and_credit_state(void)
     TEST_ASSERT_EQ_INT(0u, uartlink_get_rx_advertised_credit(&target, 1u));
 }
 
+static void test_link_fault_discards_pending_service_rx(void)
+{
+    uartlink_link_endpoint_t target;
+    uartlink_initiator_fixture_t fixture;
+    uartlink_service_descriptor_t catalog[] = { make_descriptor(1u, "a") };
+    uartlink_service_state_t states[1];
+    uint8_t frame[UARTLINK_FRAME_MAX_ENCODED_SIZE];
+    size_t frame_len = 0u;
+
+    init_target(&target, catalog, states, 1u);
+    establish(&fixture, &target);
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartlink_send_credit_update(&target, 1u, 1u));
+    TEST_ASSERT_TRUE(uartlink_initiator_fixture_bind_service(&fixture, 1u));
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, pump_target(&target, &fixture));
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+                       uartlink_initiator_fixture_make_normal_frame(
+                           &fixture, 1u, (const uint8_t[]){ 0xa5u }, 1u,
+                           frame, sizeof(frame), &frame_len));
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, deliver_to_target(&target, frame, frame_len));
+
+    TEST_ASSERT_EQ_INT(UARTLINK_ERR_NO_CREDIT,
+                       deliver_to_target(&target, frame, frame_len));
+    TEST_ASSERT_EQ_INT(UARTLINK_LINK_FAULT, uartlink_get_state(&target));
+    TEST_ASSERT_EQ_INT(0u, states[0].rx_pending);
+    TEST_ASSERT_EQ_INT(0u, states[0].rx_payload_len);
+    TEST_ASSERT_EQ_INT(0u, states[0].rx_advertised_credit);
+
+    uint8_t service = 0u;
+    uint16_t payload_len = 99u;
+    TEST_ASSERT_EQ_INT(UARTLINK_ERR_LINK_FAULT,
+                       uartlink_take_rx(&target, &service, frame,
+                                        sizeof(frame), &payload_len));
+    TEST_ASSERT_EQ_INT(0u, payload_len);
+}
+
+static void test_forced_link_fault_discards_pending_service_rx(void)
+{
+    uartlink_link_endpoint_t target;
+    uartlink_initiator_fixture_t fixture;
+    uartlink_service_descriptor_t catalog[] = { make_descriptor(1u, "a") };
+    uartlink_service_state_t states[1];
+    uint8_t frame[UARTLINK_FRAME_MAX_ENCODED_SIZE];
+    size_t frame_len = 0u;
+
+    init_target(&target, catalog, states, 1u);
+    establish(&fixture, &target);
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartlink_send_credit_update(&target, 1u, 1u));
+    TEST_ASSERT_TRUE(uartlink_initiator_fixture_bind_service(&fixture, 1u));
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, pump_target(&target, &fixture));
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+                       uartlink_initiator_fixture_make_normal_frame(
+                           &fixture, 1u, (const uint8_t[]){ 0x5au }, 1u,
+                           frame, sizeof(frame), &frame_len));
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, deliver_to_target(&target, frame, frame_len));
+
+    uartlink_force_fault(&target);
+    TEST_ASSERT_EQ_INT(UARTLINK_LINK_FAULT, uartlink_get_state(&target));
+    TEST_ASSERT_EQ_INT(0u, states[0].rx_pending);
+    TEST_ASSERT_EQ_INT(0u, states[0].rx_payload_len);
+}
+
+static void test_mandatory_reply_queue_failure_enters_link_fault(void)
+{
+    uartlink_link_endpoint_t target;
+    uartlink_initiator_fixture_t fixture;
+    uartlink_service_descriptor_t catalog[] = {
+        make_descriptor(1u, "a"),
+        make_descriptor(2u, "b"),
+    };
+    uartlink_service_state_t states[2];
+    uint8_t frame[UARTLINK_FRAME_MAX_ENCODED_SIZE];
+    size_t frame_len = 0u;
+
+    init_target(&target, catalog, states, 2u);
+    establish(&fixture, &target);
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartlink_send_credit_update(&target, 1u, 1u));
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartlink_send_credit_update(&target, 2u, 1u));
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+                       uartlink_initiator_fixture_make_get_service_count(
+                           &fixture, frame, sizeof(frame), &frame_len));
+    TEST_ASSERT_EQ_INT(UARTLINK_ERR_TRANSACTION_BUSY,
+                       deliver_to_target(&target, frame, frame_len));
+    TEST_ASSERT_EQ_INT(UARTLINK_LINK_FAULT, uartlink_get_state(&target));
+
+    uartlink_tx_info_t info;
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+                       uartlink_take_tx(&target, frame, sizeof(frame),
+                                        &frame_len, &info));
+    TEST_ASSERT_EQ_INT(0u, frame_len);
+    TEST_ASSERT_EQ_INT(UARTLINK_TX_KIND_NONE, info.kind);
+}
+
+static void test_link_fault_is_terminal_for_complete_frames(void)
+{
+    uartlink_link_endpoint_t target;
+    uartlink_initiator_fixture_t fixture;
+    uartlink_service_descriptor_t catalog[] = { make_descriptor(1u, "a") };
+    uartlink_service_state_t states[1];
+
+    init_target(&target, catalog, states, 1u);
+    establish(&fixture, &target);
+    TEST_ASSERT_EQ_INT(UARTLINK_ERR_MALFORMED_MANAGEMENT,
+                       deliver_payload_to_target(
+                           &target, UARTLINK_SERVICE_LINK_MANAGEMENT,
+                           (const uint8_t[]){ UARTLINK_LINK_OP_BOOT_NOTICE, 0u },
+                           2u));
+    TEST_ASSERT_EQ_INT(UARTLINK_LINK_FAULT, uartlink_get_state(&target));
+
+    TEST_ASSERT_EQ_INT(UARTLINK_ERR_LINK_FAULT,
+                       deliver_payload_to_target(
+                           &target, UARTLINK_SERVICE_LINK_MANAGEMENT,
+                           (const uint8_t[]){
+                               UARTLINK_LINK_OP_ESTABLISH, 1u, 1u, 1u, 64u, 0u
+                           }, 6u));
+    TEST_ASSERT_EQ_INT(UARTLINK_ERR_LINK_FAULT,
+                       deliver_payload_to_target(
+                           &target, UARTLINK_SERVICE_LINK_MANAGEMENT,
+                           (const uint8_t[]){
+                               UARTLINK_LINK_OP_GET_SERVICE_COUNT, 2u
+                           }, 2u));
+    TEST_ASSERT_EQ_INT(UARTLINK_ERR_LINK_FAULT,
+                       deliver_payload_to_target(
+                           &target, 1u, (const uint8_t[]){ 0xa5u }, 1u));
+    TEST_ASSERT_EQ_INT(UARTLINK_LINK_FAULT, uartlink_get_state(&target));
+}
+
 int main(void)
 {
     test_establishment_activates_before_discovery_at_v1_mtu64();
@@ -605,5 +731,9 @@ int main(void)
     test_establishment_version_and_mtu_boundaries();
     test_credit_boundaries_and_forbidden_decreases();
     test_session_reset_discards_pending_tx_rx_and_credit_state();
+    test_link_fault_discards_pending_service_rx();
+    test_forced_link_fault_discards_pending_service_rx();
+    test_mandatory_reply_queue_failure_enters_link_fault();
+    test_link_fault_is_terminal_for_complete_frames();
     return 0;
 }

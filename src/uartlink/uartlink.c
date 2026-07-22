@@ -147,6 +147,7 @@ static void enter_fault(uartlink_link_endpoint_impl_t *impl)
     if (impl->state == UARTLINK_LINK_ACTIVE) {
         impl->state = UARTLINK_LINK_FAULT;
         impl->counters.link_faults++;
+        reset_service_states(impl);
         clear_pending_tx(impl);
     }
 }
@@ -232,6 +233,19 @@ static int32_t queue_management_payload(uartlink_link_endpoint_impl_t *impl,
     }
     impl->counters.tx_frames++;
     return UARTLINK_OK;
+}
+
+static int32_t queue_acknowledged_management_reply(
+    uartlink_link_endpoint_impl_t *impl,
+    const uint8_t *payload,
+    uint16_t payload_len)
+{
+    const int32_t result = queue_management_payload(
+        impl, payload, payload_len, true);
+    if (result != UARTLINK_OK) {
+        enter_fault(impl);
+    }
+    return result;
 }
 
 int32_t uartlink_target_init(uartlink_link_endpoint_t *endpoint,
@@ -523,6 +537,7 @@ void uartlink_force_fault(uartlink_link_endpoint_t *endpoint)
         impl->counters.link_faults++;
     }
     impl->state = UARTLINK_LINK_FAULT;
+    reset_service_states(impl);
     clear_pending_tx(impl);
 }
 
@@ -539,6 +554,9 @@ int32_t uartlink_take_rx(uartlink_link_endpoint_t *endpoint,
     *out_len = 0u;
     if (!endpoint_is_initialized(impl) || service == NULL || out == NULL) {
         return UARTLINK_ERR_BAD_ARGUMENT;
+    }
+    if (impl->state == UARTLINK_LINK_FAULT) {
+        return UARTLINK_ERR_LINK_FAULT;
     }
     for (uint8_t i = 0u; i < impl->service_count; i++) {
         uartlink_service_state_t *state = &impl->service_states[i];
@@ -599,7 +617,8 @@ static int32_t handle_establish(uartlink_link_endpoint_impl_t *impl,
     }
 
     clear_session(impl);
-    result = queue_management_payload(impl, reply, (uint16_t)reply_len, true);
+    result = queue_acknowledged_management_reply(
+        impl, reply, (uint16_t)reply_len);
     if (result != UARTLINK_OK) {
         return result;
     }
@@ -644,7 +663,8 @@ static int32_t handle_management(uartlink_link_endpoint_impl_t *impl,
             message.transaction_id, impl->service_count, NULL, 0u,
             impl->negotiated_payload, payload, sizeof(payload), &payload_len);
         return result == UARTLINK_OK ?
-               queue_management_payload(impl, payload, (uint16_t)payload_len, true) : result;
+               queue_acknowledged_management_reply(
+                   impl, payload, (uint16_t)payload_len) : result;
 
     case UARTLINK_LINK_OP_GET_SERVICE_DESCRIPTOR:
         if (impl->state != UARTLINK_LINK_ACTIVE ||
@@ -659,7 +679,8 @@ static int32_t handle_management(uartlink_link_endpoint_impl_t *impl,
             &impl->catalog[message.body.descriptor_ordinal],
             payload, sizeof(payload), &payload_len);
         return result == UARTLINK_OK ?
-               queue_management_payload(impl, payload, (uint16_t)payload_len, true) : result;
+               queue_acknowledged_management_reply(
+                   impl, payload, (uint16_t)payload_len) : result;
 
     case UARTLINK_LINK_OP_CREDIT_UPDATE: {
         if (impl->state != UARTLINK_LINK_ACTIVE) {
@@ -677,9 +698,6 @@ static int32_t handle_management(uartlink_link_endpoint_impl_t *impl,
         impl->counters.credit_updates_rx++;
         return UARTLINK_OK;
     }
-
-    case UARTLINK_LINK_OP_BOOT_NOTICE:
-        return management_fault(impl);
 
     default:
         return management_fault(impl);
@@ -704,6 +722,9 @@ int32_t uartlink_receive_byte(uartlink_link_endpoint_t *endpoint, uint8_t byte)
     }
     if (result != UARTLINK_OK || !ready) {
         return result;
+    }
+    if (impl->state == UARTLINK_LINK_FAULT) {
+        return UARTLINK_ERR_LINK_FAULT;
     }
     impl->counters.rx_frames++;
     if (frame.service == UARTLINK_SERVICE_LINK_MANAGEMENT) {
@@ -907,7 +928,6 @@ int32_t uartlink_decode_management(const uint8_t *payload,
         message.body.establish.max_link_mtu = read_le16(&payload[4]);
         break;
     case UARTLINK_LINK_OP_GET_SERVICE_COUNT:
-    case UARTLINK_LINK_OP_BOOT_NOTICE:
         if (payload_len != 2u) {
             return UARTLINK_ERR_MALFORMED_MANAGEMENT;
         }

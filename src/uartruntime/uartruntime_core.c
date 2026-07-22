@@ -43,6 +43,7 @@ static void runtime_sync_link_session(uartruntime_core_t *runtime)
     }
 
     runtime->observed_link_session_generation = session_generation;
+    runtime->rx_overflow_fault_pending = false;
     runtime_clear_control_session_state(runtime);
 }
 
@@ -222,13 +223,14 @@ void uartruntime_core_step(uartruntime_core_t *runtime)
         }
     }
 
+    runtime_sync_link_session(runtime);
+
     if (runtime->rx_overflow_fault_pending &&
         uartlink_get_state(&runtime->endpoint) == UARTLINK_LINK_ACTIVE) {
         uartlink_force_fault(&runtime->endpoint);
         runtime->rx_overflow_fault_pending = false;
     }
 
-    runtime_sync_link_session(runtime);
     runtime_dispatch_rx(runtime);
     runtime_maybe_send_pending_control_response(runtime);
     runtime_maybe_replenish_control_credit(runtime);

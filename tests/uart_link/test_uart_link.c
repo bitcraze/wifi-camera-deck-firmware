@@ -211,6 +211,20 @@ static void test_credit_update_wire_value(void)
                            4u, &message));
 }
 
+static void test_target_decoder_rejects_inbound_boot_notice(void)
+{
+    uartlink_link_management_message_t message;
+
+    TEST_ASSERT_EQ_INT(UARTLINK_ERR_MALFORMED_MANAGEMENT,
+                       uartlink_decode_management(
+                           (const uint8_t[]){ UARTLINK_LINK_OP_BOOT_NOTICE, 0u },
+                           2u, &message));
+    TEST_ASSERT_EQ_INT(UARTLINK_ERR_MALFORMED_MANAGEMENT,
+                       uartlink_decode_management(
+                           (const uint8_t[]){ UARTLINK_LINK_OP_BOOT_NOTICE, 1u },
+                           2u, &message));
+}
+
 static void test_credit_wire_boundaries(void)
 {
     uint8_t out[4];
@@ -291,6 +305,7 @@ int main(void)
     test_catalog_allows_duplicate_contracts_but_not_handles();
     test_target_init_rejects_invalid_static_configuration();
     test_credit_update_wire_value();
+    test_target_decoder_rejects_inbound_boot_notice();
     test_credit_wire_boundaries();
     test_catalog_contract_boundaries();
     test_catalog_count_boundaries();

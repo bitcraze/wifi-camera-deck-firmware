@@ -7,6 +7,11 @@
 #define CAMERA_DECK_LED_BLUE_PIN           11u
 #define CAMERA_DECK_CAMERA_I2C_SCL_PIN     16u
 #define CAMERA_DECK_CAMERA_I2C_SDA_PIN     17u
+/*
+ * Input from the deck controller selecting the connector UART used for
+ * Crazyflie communication. Dynamic UART selection is not yet implemented;
+ * the firmware currently uses connector UART1 unconditionally.
+ */
 #define CAMERA_DECK_UART_SEL_PIN           20u
 #define CAMERA_DECK_CONNECTOR_UART1_TX_PIN 21u
 #define CAMERA_DECK_CONNECTOR_UART1_RX_PIN 22u

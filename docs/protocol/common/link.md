@@ -73,6 +73,7 @@ Fault; external recovery must return the endpoint to Inactive.
 ## Link Management operations
 
 Every Link Management payload starts with `op:u8, transaction_id:u8`.
+All multi-byte integer fields in Link Management payloads are little-endian.
 
 ```text
 0x01 ESTABLISH               Initiator -> Target

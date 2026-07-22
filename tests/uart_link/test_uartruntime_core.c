@@ -333,6 +333,34 @@ static void test_runtime_rx_overflow_faults_active_link(void)
     TEST_ASSERT_EQ_INT(0u, uartruntime_core_get_write_failures(&runtime));
 }
 
+static void test_inactive_rx_overflow_does_not_fault_new_session(void)
+{
+    uartruntime_core_t runtime;
+    fake_uart_t uart = {0};
+    const uartruntime_io_t io = fake_io(&uart);
+    uartlink_initiator_fixture_t fixture;
+    uint8_t frame[UARTLINK_FRAME_MAX_ENCODED_SIZE];
+    size_t frame_len = 0u;
+
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
+    uart.rx_overflows = 1u;
+    uartruntime_core_step(&runtime);
+    TEST_ASSERT_EQ_INT(UARTLINK_LINK_INACTIVE,
+                       uartruntime_core_get_state(&runtime));
+
+    uartlink_initiator_fixture_init(&fixture);
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+                       uartlink_initiator_fixture_make_establish(
+                           &fixture, frame, sizeof(frame), &frame_len));
+    queue_rx(&uart, frame, frame_len);
+    uartruntime_core_step(&runtime);
+    TEST_ASSERT_EQ_INT(UARTLINK_LINK_ACTIVE,
+                       uartruntime_core_get_state(&runtime));
+    TEST_ASSERT_EQ_INT(1u, uartruntime_core_get_rx_overflows(&runtime));
+    deliver_tx(&fixture, &uart);
+    TEST_ASSERT_TRUE(fixture.active);
+}
+
 static void test_inactive_tx_fault_discards_taken_bootstrap_and_is_not_retried(void)
 {
     uartruntime_core_t runtime;
@@ -489,6 +517,7 @@ int main(void)
     test_runtime_uses_discovered_control_binding();
     test_runtime_reestablishment_resets_control_session();
     test_runtime_rx_overflow_faults_active_link();
+    test_inactive_rx_overflow_does_not_fault_new_session();
     test_inactive_tx_fault_discards_taken_bootstrap_and_is_not_retried();
     test_active_tx_fault_discards_taken_unit_and_fail_stops();
     test_inactive_bootstrap_write_failure_faults_and_is_not_retried();
