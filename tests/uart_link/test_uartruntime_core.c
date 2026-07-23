@@ -95,7 +95,7 @@ static uint8_t establish_and_discover_control(
     receive_frame(runtime, frame, frame_len);
     TEST_ASSERT_EQ_INT(1u, transport->count);
     deliver_all(fixture, transport);
-    TEST_ASSERT_EQ_INT(1u, fixture->service_count);
+    TEST_ASSERT_EQ_INT(2u, fixture->service_count);
 
     TEST_ASSERT_EQ_INT(
         UARTLINK_OK,

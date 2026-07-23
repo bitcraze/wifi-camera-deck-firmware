@@ -1,0 +1,201 @@
+#include "consoleservice.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(__riscv)
+#include "qcc74x_irq.h"
+#endif
+
+static const uint8_t s_loss_marker[] = "\r\n[console data lost]\r\n";
+static uint8_t s_early_storage[CONSOLESERVICE_EARLY_CAPACITY];
+static consoleservice_spool_t s_spool;
+
+static size_t retained(const consoleservice_spool_t *spool)
+{
+    const uint64_t count = spool->write_position - spool->send_position;
+    return count > spool->capacity ? spool->capacity : (size_t)count;
+}
+
+void consoleservice_spool_init(consoleservice_spool_t *spool,
+                               uint8_t *storage,
+                               size_t capacity)
+{
+    if (spool == NULL) {
+        return;
+    }
+    memset(spool, 0, sizeof(*spool));
+    spool->storage = storage;
+    spool->capacity = capacity;
+}
+
+void consoleservice_spool_write(consoleservice_spool_t *spool,
+                                const uint8_t *bytes,
+                                size_t length)
+{
+    if (spool == NULL || spool->storage == NULL || spool->capacity == 0u ||
+        bytes == NULL || length == 0u) {
+        return;
+    }
+
+    for (size_t i = 0u; i < length; i++) {
+        if ((spool->write_position - spool->send_position) >= spool->capacity) {
+            spool->send_position++;
+            spool->lost_bytes++;
+            if (!spool->loss_episode) {
+                spool->loss_episode = true;
+                spool->loss_marker_pending = true;
+            }
+        }
+        spool->storage[spool->write_position % spool->capacity] = bytes[i];
+        spool->write_position++;
+    }
+}
+
+bool consoleservice_spool_migrate(consoleservice_spool_t *spool,
+                                  uint8_t *storage,
+                                  size_t capacity)
+{
+    if (spool == NULL || storage == NULL || capacity < retained(spool)) {
+        return false;
+    }
+
+    const size_t count = retained(spool);
+    for (size_t i = 0u; i < count; i++) {
+        const uint64_t position = spool->send_position + i;
+        storage[position % capacity] = spool->storage[position % spool->capacity];
+    }
+    spool->storage = storage;
+    spool->capacity = capacity;
+    return true;
+}
+
+size_t consoleservice_spool_peek(const consoleservice_spool_t *spool,
+                                 uint8_t *bytes,
+                                 size_t capacity,
+                                 bool *is_loss_marker)
+{
+    if (is_loss_marker != NULL) {
+        *is_loss_marker = false;
+    }
+    if (spool == NULL || bytes == NULL || capacity == 0u) {
+        return 0u;
+    }
+
+    if (spool->loss_marker_pending) {
+        const size_t length = sizeof(s_loss_marker) - 1u < capacity
+                                  ? sizeof(s_loss_marker) - 1u
+                                  : capacity;
+        memcpy(bytes, s_loss_marker, length);
+        if (is_loss_marker != NULL) {
+            *is_loss_marker = true;
+        }
+        return length;
+    }
+
+    const size_t pending = retained(spool);
+    const size_t length = pending < capacity ? pending : capacity;
+    for (size_t i = 0u; i < length; i++) {
+        bytes[i] = spool->storage[(spool->send_position + i) % spool->capacity];
+    }
+    return length;
+}
+
+void consoleservice_spool_commit(consoleservice_spool_t *spool,
+                                 size_t length,
+                                 bool is_loss_marker)
+{
+    if (spool == NULL) {
+        return;
+    }
+    if (is_loss_marker) {
+        spool->loss_marker_pending = false;
+    } else {
+        const size_t pending = retained(spool);
+        spool->send_position += length < pending ? length : pending;
+    }
+    if (spool->send_position == spool->write_position &&
+        !spool->loss_marker_pending) {
+        spool->loss_episode = false;
+    }
+}
+
+void consoleservice_spool_commit_to(consoleservice_spool_t *spool,
+                                    uint64_t send_position)
+{
+    if (spool == NULL) {
+        return;
+    }
+    if (send_position > spool->send_position) {
+        spool->send_position = send_position < spool->write_position
+                                   ? send_position
+                                   : spool->write_position;
+    }
+    if (spool->send_position == spool->write_position &&
+        !spool->loss_marker_pending) {
+        spool->loss_episode = false;
+    }
+}
+
+size_t consoleservice_spool_pending(const consoleservice_spool_t *spool)
+{
+    return spool == NULL ? 0u : retained(spool);
+}
+
+uint64_t consoleservice_spool_lost_bytes(const consoleservice_spool_t *spool)
+{
+    return spool == NULL ? 0u : spool->lost_bytes;
+}
+
+uintptr_t consoleservice_spool_lock(void)
+{
+#if defined(__riscv)
+    return qcc74x_irq_save();
+#else
+    return 0u;
+#endif
+}
+
+void consoleservice_spool_unlock(uintptr_t state)
+{
+#if defined(__riscv)
+    qcc74x_irq_restore(state);
+#else
+    (void)state;
+#endif
+}
+
+void consoleservice_init_early(void)
+{
+    consoleservice_spool_init(&s_spool, s_early_storage, sizeof(s_early_storage));
+}
+
+bool consoleservice_promote_to_psram(void)
+{
+    uint8_t *storage = malloc(CONSOLESERVICE_PSRAM_CAPACITY);
+    if (storage == NULL) {
+        return false;
+    }
+    const uintptr_t lock_state = consoleservice_spool_lock();
+    const bool migrated = consoleservice_spool_migrate(
+        &s_spool, storage, CONSOLESERVICE_PSRAM_CAPACITY);
+    consoleservice_spool_unlock(lock_state);
+    if (!migrated) {
+        free(storage);
+        return false;
+    }
+    return true;
+}
+
+consoleservice_spool_t *consoleservice_get_spool(void)
+{
+    return &s_spool;
+}
+
+/* Strong override for the weak SDK console sink added by our SDK patch. */
+void qcc74x_console_write(const uint8_t *bytes, size_t length)
+{
+    const uintptr_t lock_state = consoleservice_spool_lock();
+    consoleservice_spool_write(&s_spool, bytes, length);
+    consoleservice_spool_unlock(lock_state);
+}

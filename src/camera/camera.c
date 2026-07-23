@@ -14,10 +14,6 @@
 #include <string.h>
 #include <stdbool.h>
 
-#ifdef CONFIG_DISABLE_CONSOLE
-#define printf(...) ((void)0)
-#endif
-
 #define BLOCK_NUM             2
 #define ROW_NUM               (8 * BLOCK_NUM)
 #define CAM_FRAME_COUNT_USE   5

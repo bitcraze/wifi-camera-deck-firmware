@@ -192,7 +192,8 @@ int32_t uartruntime_init(void)
         .write_packet_try = runtime_write_packet_try,
         .context = NULL,
     };
-    const int32_t link_result = uartruntime_core_init(&s_runtime_core, &io);
+    const int32_t link_result = uartruntime_core_init_with_console(
+        &s_runtime_core, &io, consoleservice_get_spool());
     if (link_result != UARTLINK_OK) {
         return link_result;
     }

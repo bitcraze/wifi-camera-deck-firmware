@@ -4,6 +4,8 @@
 
 #include "controlservice.h"
 
+#define UARTRUNTIME_CONSOLE_HANDLE 2u
+
 static const uartlink_service_descriptor_t s_uart_services[] = {
     {
         .handle = UARTRUNTIME_CONTROL_SERVICE_HANDLE,
@@ -15,7 +17,25 @@ static const uartlink_service_descriptor_t s_uart_services[] = {
             '.', 'c', 'o', 'n', 't', 'r', 'o', 'l',
         },
     },
+    {
+        .handle = UARTRUNTIME_CONSOLE_HANDLE,
+        .major = CONSOLESERVICE_VERSION_MAJOR,
+        .minor = CONSOLESERVICE_VERSION_MINOR,
+        .contract_id_len = 16u,
+        .contract_id = {
+            'b', 'i', 't', 'c', 'r', 'a', 'z', 'e',
+            '.', 'c', 'o', 'n', 's', 'o', 'l', 'e',
+        },
+    },
 };
+
+static void runtime_clear_console_session_state(uartruntime_core_t *runtime)
+{
+    runtime->pending_console_payload_len = 0u;
+    runtime->pending_console_end_position = 0u;
+    runtime->console_waiting_for_tx_ack = false;
+    runtime->console_pending_is_loss_marker = false;
+}
 
 static void runtime_clear_control_session_state(uartruntime_core_t *runtime)
 {
@@ -37,6 +57,48 @@ static void runtime_sync_link_session(uartruntime_core_t *runtime)
 
     runtime->observed_link_session_generation = generation;
     runtime_clear_control_session_state(runtime);
+    runtime_clear_console_session_state(runtime);
+}
+
+static void runtime_maybe_send_console(uartruntime_core_t *runtime)
+{
+    bool is_loss_marker = false;
+    uint16_t payload_limit;
+    size_t length;
+
+    if (runtime->console_spool == NULL || runtime->console_waiting_for_tx_ack ||
+        uartlink_get_state(&runtime->endpoint) != UARTLINK_LINK_ACTIVE ||
+        uartlink_get_tx_credit(&runtime->endpoint,
+                               UARTRUNTIME_CONSOLE_HANDLE) == 0u) {
+        return;
+    }
+
+    payload_limit = uartlink_get_negotiated_payload(&runtime->endpoint);
+    if (payload_limit > sizeof(runtime->pending_console_payload)) {
+        payload_limit = sizeof(runtime->pending_console_payload);
+    }
+    const uintptr_t lock_state = consoleservice_spool_lock();
+    length = consoleservice_spool_peek(runtime->console_spool,
+                                       runtime->pending_console_payload,
+                                       payload_limit,
+                                       &is_loss_marker);
+    runtime->pending_console_end_position =
+        runtime->console_spool->send_position + (is_loss_marker ? 0u : length);
+    consoleservice_spool_unlock(lock_state);
+    if (length == 0u) {
+        return;
+    }
+
+    runtime->pending_console_payload_len = (uint16_t)length;
+    runtime->console_pending_is_loss_marker = is_loss_marker;
+    if (uartlink_send_normal_frame(&runtime->endpoint,
+                                   UARTRUNTIME_CONSOLE_HANDLE,
+                                   runtime->pending_console_payload,
+                                   (uint16_t)length) == UARTLINK_OK) {
+        runtime->console_waiting_for_tx_ack = true;
+    } else {
+        runtime->pending_console_payload_len = 0u;
+    }
 }
 
 static void runtime_maybe_open_control_credit(uartruntime_core_t *runtime)
@@ -137,6 +199,20 @@ static void runtime_note_tx_accepted(uartruntime_core_t *runtime,
         runtime->control_response_waiting_for_tx_ack = false;
         runtime->control_credit_replenish_pending = true;
     }
+        if (runtime->console_waiting_for_tx_ack &&
+            info->kind == UARTLINK_TX_KIND_NORMAL_SERVICE &&
+            info->service == UARTRUNTIME_CONSOLE_HANDLE) {
+            const uintptr_t lock_state = consoleservice_spool_lock();
+            if (runtime->console_pending_is_loss_marker) {
+                consoleservice_spool_commit(runtime->console_spool, 0u, true);
+            } else {
+                consoleservice_spool_commit_to(
+                    runtime->console_spool,
+                    runtime->pending_console_end_position);
+            }
+            consoleservice_spool_unlock(lock_state);
+            runtime_clear_console_session_state(runtime);
+        }
 }
 
 typedef enum runtime_flush_policy_t {
@@ -217,6 +293,7 @@ static void runtime_process_events(uartruntime_core_t *runtime)
         runtime_maybe_send_pending_control_response(runtime);
         runtime_maybe_replenish_control_credit(runtime);
         runtime_maybe_open_control_credit(runtime);
+        runtime_maybe_send_console(runtime);
         bool wrote = false;
         const runtime_flush_result_t flush_result = runtime_flush_tx(
             runtime, RUNTIME_FLUSH_TRY_LEAVE_PENDING, &wrote);
@@ -229,8 +306,9 @@ static void runtime_process_events(uartruntime_core_t *runtime)
     }
 }
 
-int32_t uartruntime_core_init(uartruntime_core_t *runtime,
-                              const uartruntime_io_t *io)
+int32_t uartruntime_core_init_with_console(uartruntime_core_t *runtime,
+                                           const uartruntime_io_t *io,
+                                           consoleservice_spool_t *console_spool)
 {
     if (runtime == NULL || io == NULL || io->write_packet_try == NULL) {
         return UARTLINK_ERR_BAD_ARGUMENT;
@@ -238,6 +316,7 @@ int32_t uartruntime_core_init(uartruntime_core_t *runtime,
 
     memset(runtime, 0, sizeof(*runtime));
     runtime->io = *io;
+    runtime->console_spool = console_spool;
 
     const uartlink_target_config_t config = {
         .min_link_version = UARTLINK_LINK_VERSION_1,
@@ -265,6 +344,12 @@ int32_t uartruntime_core_init(uartruntime_core_t *runtime,
     runtime->observed_link_session_generation =
         uartlink_get_session_generation(&runtime->endpoint);
     return UARTLINK_OK;
+}
+
+int32_t uartruntime_core_init(uartruntime_core_t *runtime,
+                              const uartruntime_io_t *io)
+{
+    return uartruntime_core_init_with_console(runtime, io, NULL);
 }
 
 void uartruntime_core_receive(uartruntime_core_t *runtime,
@@ -362,6 +447,7 @@ void uartruntime_core_note_rx_overflow(uartruntime_core_t *runtime)
     if (uartlink_get_state(&runtime->endpoint) == UARTLINK_LINK_ACTIVE) {
         uartlink_force_fault(&runtime->endpoint);
         runtime_clear_control_session_state(runtime);
+    runtime_clear_console_session_state(runtime);
     }
 }
 
