@@ -168,6 +168,9 @@ static void uarttransport_tx_task(void *arg)
     (void)arg;
     uarttransport_packet_t packet;
 
+    /* RX releases TX only after the shared UART ISR is installed and enabled. */
+    (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+
     while (1) {
         if (xQueueReceive(s_tx_queue, &packet, portMAX_DELAY) != pdPASS) {
             uarttransport_halt("Failed to receive from TX queue!");
@@ -211,6 +214,7 @@ static void uarttransport_rx_task(void *arg)
     qcc74x_irq_enable(s_uart->irq_num);
     qcc74x_uart_rxint_mask(s_uart, false);
     qcc74x_uart_errint_mask(s_uart, false);
+    xTaskNotifyGive(s_tx_task);
 
     while (1) {
         (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);

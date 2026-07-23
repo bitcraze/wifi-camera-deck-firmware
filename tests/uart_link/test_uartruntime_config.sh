@@ -30,5 +30,14 @@ tx_task = transport[
     transport.index("static void uarttransport_rx_task")
 ]
 assert "uarttransport_fill_tx_fifo()" in tx_task
+assert (
+    tx_task.index("ulTaskNotifyTake(pdTRUE, portMAX_DELAY)")
+    < tx_task.index("while (1)")
+)
+rx_task = transport[
+    transport.index("static void uarttransport_rx_task"):
+    transport.index("int32_t uarttransport_init")
+]
+assert rx_task.index("qcc74x_irq_enable") < rx_task.index("xTaskNotifyGive(s_tx_task)")
 assert "s_tx_invariant_fault = true;" in transport
 PY

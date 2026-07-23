@@ -31,7 +31,10 @@ typedef struct uarttransport_config_t {
 /* Initializes static state and the UART peripheral. Creates no RTOS objects. */
 int32_t uarttransport_init(const uarttransport_config_t *config);
 
-/* Creates the dedicated tasks and queue, then enables UART interrupts. */
+/*
+ * Creates the dedicated tasks and queue. TX remains gated until the RX task
+ * has installed and enabled the shared UART ISR.
+ */
 void uarttransport_start(void);
 
 /*
