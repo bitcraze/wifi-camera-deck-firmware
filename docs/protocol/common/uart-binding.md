@@ -55,31 +55,44 @@ be retained for resynchronization.
 Before an Active session, rejected incoming packets and peer framing/content
 violations do not create Link Fault. During an Active session, a synchronized
 packet with invalid version, oversized length, or invalid CRC violates the
-binding and enters Link Fault as defined by the Common Link protocol. These RX
-rules do not limit the ambiguous local TX-failure exception below.
+binding and enters Link Fault as defined by the Common Link protocol.
 
 ## Delivery and buffering contract
 
 The UART binding presents successfully decoded complete Link units to the Link
-model exactly once and in byte-stream order. A complete unit accepted for UART
-transmission is written once and in order, or the binding reports a fault; it
-must not silently duplicate, reorder, or discard it. The Link model does not
-provide retransmission recovery.
+model exactly once and in byte-stream order. RX delivery is synchronous on the
+dedicated UART RX task. A service callback receives a borrowed complete-packet
+view which is valid only until the callback returns. The callback must not
+block. It either releases its advertised RX slot on return or retains the slot
+until the service explicitly releases it.
 
-The synchronous runtime writer is the sole UART TX owner. Its callback result
-means:
+TX uses a bounded queue of complete encoded packets. A blocking submitter waits
+forever for one queue slot. A nonblocking submitter either atomically queues the
+complete packet or reports `BUSY`; it never partially accepts a packet.
+Blocking Link admission reserves transport capacity before entering the
+serialized Link state, so waiting for queue space cannot delay RX dispatch.
+Only one blocking reservation may be outstanding, and the queue retains enough
+unreserved capacity for all Link Management and service-response state.
 
-- `true`: the complete unit finished local UART transmission;
-- `false`: the transmission outcome is unknown because zero, some, or all bytes
-  may have been queued or transmitted.
+Normal-service admission sits one layer above that token-blind queue. It first
+proves and reserves one Frame-Slot Credit. With no credit it reports
+`NO_CREDIT` without touching the transport. With credit, blocking admission
+waits until accepted and has no other runtime failure result. Nonblocking
+admission may additionally report `BUSY`; that outcome neither accepts a packet
+nor consumes credit.
 
-A `false` result increments UART TX-failure diagnostics, forces Link Fault
-from any initialized state (including Inactive/bootstrap operation), discards
-the taken unit, and fail-stops transmission until external recovery. The
-binding must never retry that unit.
+Acceptance transfers ownership to the binding. The binding emits every
+accepted packet exactly once and in queue order. Queue capacity, FIFO-interrupt
+feeding, and optional DMA are internal implementation choices and cannot
+create a later per-packet failure result. A hardware or implementation fault
+which prevents forward progress is a system fail-stop/watchdog condition, not
+an ambiguous Link TX result and not a retry signal to the caller.
 
-Link Management has reserved transport capacity independent of normal-service
-Frame-Slot Credit so establishment, boot notice, and credit updates cannot
-become blocked behind normal-service traffic. UART buffering policy is an
-implementation concern, but it must preserve the Link ordering and fault
-contract above.
+Link Management has reserved Link-layer capacity independent of normal-service
+Frame-Slot Credit, so normal traffic cannot prevent establishment, boot notice,
+or credit updates from being formed. Once admitted, every packet uses one
+bounded ordered transport queue. Management may wait behind already accepted
+packets but cannot be starved because the dedicated TX task drains that queue.
+Freeing a queue slot also triggers a nonblocking retry of deferred Link TX.
+This ordering makes an establishment reply a barrier after any old-session
+packet already accepted by the transport.

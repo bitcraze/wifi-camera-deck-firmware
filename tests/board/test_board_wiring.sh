@@ -7,6 +7,7 @@ from pathlib import Path
 board = Path("bsp/camera_deck/board.c").read_text()
 board_h = Path("bsp/camera_deck/board.h").read_text()
 runtime = Path("src/uartruntime/uartruntime.c").read_text()
+transport = Path("src/uarttransport/uarttransport.c").read_text()
 cmake = Path("CMakeLists.txt").read_text()
 
 
@@ -115,12 +116,16 @@ require(
     "console_init",
 )
 
-runtime_init = function_body(runtime, "runtime_uart_init")
-require("board_connector_uart1_gpio_init();", runtime_init, "runtime_uart_init")
+require("board_connector_uart1_gpio_init();", runtime, "uartruntime_init")
 require(
-    "qcc74x_device_get_by_name(CAMERA_DECK_CONTROL_UART_DEVICE)",
-    runtime_init,
-    "runtime_uart_init",
+    ".device_name = CAMERA_DECK_CONTROL_UART_DEVICE",
+    runtime,
+    "UART transport configuration",
+)
+require(
+    "qcc74x_device_get_by_name(config->device_name)",
+    transport,
+    "uarttransport_init",
 )
 
 for label, body in {
@@ -173,6 +178,7 @@ for forbidden in (
     "CAMERA_DECK_CONNECTOR_UART2_RX_PIN",
     'qcc74x_device_get_by_name("uart2")',
 ):
-    if forbidden in board or forbidden in runtime or forbidden in board_h:
+    if (forbidden in board or forbidden in runtime or forbidden in transport or
+            forbidden in board_h):
         raise AssertionError(f"forbidden active mapping token: {forbidden}")
 PY

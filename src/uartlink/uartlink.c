@@ -123,9 +123,13 @@ static void sync_parser_counters(uartlink_link_endpoint_impl_t *impl)
 
 static void reset_service_states(uartlink_link_endpoint_impl_t *impl)
 {
-    if (impl->service_count > 0u) {
-        memset(impl->service_states, 0,
-               (size_t)impl->service_count * sizeof(impl->service_states[0]));
+    for (uint8_t i = 0u; i < impl->service_count; i++) {
+        uartlink_service_state_t *state = &impl->service_states[i];
+        const uartlink_rx_callback_t callback = state->rx_callback;
+        void *const context = state->rx_context;
+        memset(state, 0, sizeof(*state));
+        state->rx_callback = callback;
+        state->rx_context = context;
     }
 }
 
@@ -248,6 +252,57 @@ static int32_t queue_acknowledged_management_reply(
     return result;
 }
 
+static int32_t try_queue_pending_credit_update(
+    uartlink_link_endpoint_impl_t *impl,
+    uint8_t service_index)
+{
+    uartlink_service_state_t *state = &impl->service_states[service_index];
+    if (!state->rx_credit_update_pending) {
+        return UARTLINK_OK;
+    }
+
+    const uint8_t available_credit = rx_queue_free_slots(state);
+    if (state->rx_advertised_credit >= available_credit) {
+        state->rx_credit_update_pending = false;
+        return UARTLINK_OK;
+    }
+
+    uint8_t payload[4];
+    size_t payload_len = 0u;
+    int32_t result = uartlink_encode_credit_update(
+        impl->catalog[service_index].handle,
+        available_credit,
+        payload,
+        sizeof(payload),
+        &payload_len);
+    if (result == UARTLINK_OK) {
+        result = queue_management_payload(
+            impl, payload, (uint16_t)payload_len, false);
+    }
+    if (result == UARTLINK_OK) {
+        state->rx_advertised_credit = available_credit;
+        state->rx_credit_update_pending = false;
+        impl->counters.credit_updates_tx++;
+    }
+    return result;
+}
+
+static int32_t try_queue_pending_credit_updates(
+    uartlink_link_endpoint_impl_t *impl)
+{
+    for (uint8_t index = 0u; index < impl->service_count; index++) {
+        const int32_t result = try_queue_pending_credit_update(impl, index);
+        if (result == UARTLINK_ERR_TRANSACTION_BUSY) {
+            return UARTLINK_OK;
+        }
+        if (result != UARTLINK_OK) {
+            enter_fault(impl);
+            return result;
+        }
+    }
+    return UARTLINK_OK;
+}
+
 int32_t uartlink_target_init(uartlink_link_endpoint_t *endpoint,
                              const uartlink_target_config_t *config)
 {
@@ -269,8 +324,30 @@ int32_t uartlink_target_init(uartlink_link_endpoint_t *endpoint,
     impl->catalog = config->catalog;
     impl->service_states = config->service_states;
     impl->service_count = config->service_count;
-    reset_service_states(impl);
+    memset(impl->service_states, 0,
+           (size_t)impl->service_count * sizeof(impl->service_states[0]));
     uartlink_init_frame_parser(&impl->parser, UARTLINK_BOOTSTRAP_PAYLOAD_MTU);
+    return UARTLINK_OK;
+}
+
+int32_t uartlink_set_rx_callback(uartlink_link_endpoint_t *endpoint,
+                                 uint8_t service,
+                                 uartlink_rx_callback_t callback,
+                                 void *context)
+{
+    uartlink_link_endpoint_impl_t *impl = endpoint_impl(endpoint);
+    if (!endpoint_is_initialized(impl) || callback == NULL ||
+        impl->state != UARTLINK_LINK_INACTIVE) {
+        return UARTLINK_ERR_BAD_ARGUMENT;
+    }
+
+    const int32_t index = find_service_index(impl, service);
+    if (index < 0 || service == UARTLINK_SERVICE_LINK_MANAGEMENT) {
+        return UARTLINK_ERR_UNKNOWN_SERVICE;
+    }
+
+    impl->service_states[index].rx_callback = callback;
+    impl->service_states[index].rx_context = context;
     return UARTLINK_OK;
 }
 
@@ -397,6 +474,10 @@ int32_t uartlink_send_credit_update(uartlink_link_endpoint_t *endpoint,
     }
     if (result == UARTLINK_OK) {
         impl->service_states[index].rx_advertised_credit = available_credit;
+        if (available_credit >=
+            rx_queue_free_slots(&impl->service_states[index])) {
+            impl->service_states[index].rx_credit_update_pending = false;
+        }
         impl->counters.credit_updates_tx++;
     }
     return result;
@@ -418,13 +499,17 @@ int32_t uartlink_release_rx_slot(uartlink_link_endpoint_t *endpoint, uint8_t ser
     if (index < 0) {
         return UARTLINK_ERR_UNKNOWN_SERVICE;
     }
-    const uint8_t free_slots = rx_queue_free_slots(&impl->service_states[index]);
-    if (impl->service_states[index].rx_advertised_credit >= free_slots) {
+    uartlink_service_state_t *state = &impl->service_states[index];
+    state->rx_pending = false;
+    state->rx_payload_len = 0u;
+    const uint8_t free_slots = rx_queue_free_slots(state);
+    if (state->rx_advertised_credit >= free_slots) {
         return UARTLINK_OK;
     }
-    return uartlink_send_credit_update(
-        endpoint, service,
-        (uint8_t)(impl->service_states[index].rx_advertised_credit + 1u));
+    state->rx_credit_update_pending = true;
+    const int32_t result = try_queue_pending_credit_update(
+        impl, (uint8_t)index);
+    return result == UARTLINK_ERR_TRANSACTION_BUSY ? UARTLINK_OK : result;
 }
 
 int32_t uartlink_send_boot_notice(uartlink_link_endpoint_t *endpoint)
@@ -524,6 +609,31 @@ int32_t uartlink_ack_tx(uartlink_link_endpoint_t *endpoint)
     }
     impl->tx_take_pending = false;
     impl->tx_take_is_management = false;
+    return try_queue_pending_credit_updates(impl);
+}
+
+int32_t uartlink_cancel_normal_tx(uartlink_link_endpoint_t *endpoint)
+{
+    uartlink_link_endpoint_impl_t *impl = endpoint_impl(endpoint);
+    if (!endpoint_is_initialized(impl) || !impl->tx_take_pending ||
+        impl->tx_take_is_management || !impl->tx_pending) {
+        return UARTLINK_ERR_BAD_ARGUMENT;
+    }
+
+    const int32_t index = find_service_index(impl, impl->tx_service);
+    if (index < 0 || impl->service_states[index].tx_credit >= 127u) {
+        return UARTLINK_ERR_BAD_ARGUMENT;
+    }
+
+    impl->service_states[index].tx_credit++;
+    impl->tx_pending = false;
+    impl->tx_len = 0u;
+    impl->tx_service = UARTLINK_SERVICE_LINK_MANAGEMENT;
+    impl->tx_take_pending = false;
+    impl->tx_take_is_management = false;
+    if (impl->counters.tx_frames > 0u) {
+        impl->counters.tx_frames--;
+    }
     return UARTLINK_OK;
 }
 
@@ -745,6 +855,19 @@ int32_t uartlink_receive_byte(uartlink_link_endpoint_t *endpoint, uint8_t byte)
         return UARTLINK_ERR_NO_CREDIT;
     }
     state->rx_advertised_credit--;
+    if (state->rx_callback != NULL) {
+        state->rx_pending = true;
+        const uartlink_rx_action_t action = state->rx_callback(
+            state->rx_context, frame.payload, frame.payload_len);
+        if (action == UARTLINK_RX_RETAIN) {
+            return UARTLINK_OK;
+        }
+        if (action != UARTLINK_RX_RELEASE) {
+            enter_fault(impl);
+            return UARTLINK_ERR_BAD_ARGUMENT;
+        }
+        return uartlink_release_rx_slot(endpoint, frame.service);
+    }
     state->rx_payload_len = frame.payload_len;
     memcpy(state->rx_payload, frame.payload, frame.payload_len);
     state->rx_pending = true;

@@ -1,10 +1,10 @@
-#include "uartruntime_rx_ring.h"
+#include "uarttransport_rx_ring.h"
 
 #include <string.h>
 
-void uartruntime_rx_ring_init(uartruntime_rx_ring_t *ring,
-                              uint8_t *storage,
-                              size_t capacity)
+void uarttransport_rx_ring_init(uarttransport_rx_ring_t *ring,
+                                uint8_t *storage,
+                                size_t capacity)
 {
     if (ring == NULL) {
         return;
@@ -19,7 +19,7 @@ void uartruntime_rx_ring_init(uartruntime_rx_ring_t *ring,
     ring->capacity = (uint16_t)capacity;
 }
 
-bool uartruntime_rx_ring_push(uartruntime_rx_ring_t *ring, uint8_t byte)
+bool uarttransport_rx_ring_push(uarttransport_rx_ring_t *ring, uint8_t byte)
 {
     if (ring == NULL || ring->storage == NULL || ring->capacity < 2u) {
         return false;
@@ -36,9 +36,10 @@ bool uartruntime_rx_ring_push(uartruntime_rx_ring_t *ring, uint8_t byte)
     return true;
 }
 
-bool uartruntime_rx_ring_pop(uartruntime_rx_ring_t *ring, uint8_t *byte)
+bool uarttransport_rx_ring_pop(uarttransport_rx_ring_t *ring, uint8_t *byte)
 {
-    if (ring == NULL || byte == NULL || ring->storage == NULL || ring->capacity < 2u) {
+    if (ring == NULL || byte == NULL || ring->storage == NULL ||
+        ring->capacity < 2u) {
         return false;
     }
 
@@ -51,20 +52,15 @@ bool uartruntime_rx_ring_pop(uartruntime_rx_ring_t *ring, uint8_t *byte)
     return true;
 }
 
-void uartruntime_rx_ring_note_overflow(uartruntime_rx_ring_t *ring)
+void uarttransport_rx_ring_note_overflow(uarttransport_rx_ring_t *ring)
 {
-    if (ring == NULL) {
-        return;
+    if (ring != NULL) {
+        ring->overflows++;
     }
-
-    ring->overflows++;
 }
 
-uint32_t uartruntime_rx_ring_get_overflows(const uartruntime_rx_ring_t *ring)
+uint32_t uarttransport_rx_ring_get_overflows(
+    const uarttransport_rx_ring_t *ring)
 {
-    if (ring == NULL) {
-        return 0u;
-    }
-
-    return ring->overflows;
+    return ring == NULL ? 0u : ring->overflows;
 }

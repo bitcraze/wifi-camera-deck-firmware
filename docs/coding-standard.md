@@ -19,7 +19,7 @@ This document applies to application software.
 
 ## Types
 
-- Use fixed-width types (`uint8_t`, `int32_t`, etc. from `<stdint.h>`) for all variables. Exceptions are SDK-defined types (e.g. `BaseType_t`, `QueueHandle_t`).
+- Use fixed-width types (`uint8_t`, `int32_t`, etc. from `<stdint.h>`) for application values. Use `size_t` for object sizes, array capacities, and standard C or SDK interfaces where it is the natural type. SDK-defined types (e.g. `BaseType_t`, `QueueHandle_t`) are also allowed.
 
 ## Formatting
 
@@ -43,7 +43,7 @@ This document applies to application software.
 
 ## Functions
 
-- All functions not exported in the module's public header must be `static`.
+- Functions declared in neither the module's public header nor one of its internal headers must be `static`. Functions shared by multiple units of the same module are declared in an internal header.
 
 ## Pointers
 

@@ -38,6 +38,21 @@ typedef struct uartlink_service_descriptor_t {
     uint8_t contract_id[UARTLINK_SERVICE_CONTRACT_ID_MAX_LEN];
 } uartlink_service_descriptor_t;
 
+typedef enum uartlink_rx_action_t {
+    UARTLINK_RX_RELEASE,
+    UARTLINK_RX_RETAIN,
+} uartlink_rx_action_t;
+
+/*
+ * Runs synchronously in the caller of uartlink_receive_byte() after a complete
+ * packet has passed framing, Link-state, service, and RX-credit validation.
+ * The payload is borrowed until return and the callback must not block.
+ */
+typedef uartlink_rx_action_t (*uartlink_rx_callback_t)(
+    void *context,
+    const uint8_t *payload,
+    uint16_t payload_len);
+
 /*
  * Mutable state for exactly one catalog entry. The caller owns this storage
  * for as long as the endpoint exists; uartlink_target_init() initializes it.
@@ -46,8 +61,11 @@ typedef struct uartlink_service_state_t {
     uint8_t tx_credit;
     uint8_t rx_advertised_credit;
     bool rx_pending;
+    bool rx_credit_update_pending;
     uint16_t rx_payload_len;
     uint8_t rx_payload[UARTLINK_NORMAL_MAX_PAYLOAD];
+    uartlink_rx_callback_t rx_callback;
+    void *rx_context;
 } uartlink_service_state_t;
 
 typedef struct uartlink_target_config_t {
@@ -93,6 +111,12 @@ typedef union uartlink_link_endpoint_t {
 int32_t uartlink_target_init(uartlink_link_endpoint_t *endpoint,
                              const uartlink_target_config_t *config);
 
+/* Registers one synchronous, nonblocking RX callback while the Link is Inactive. */
+int32_t uartlink_set_rx_callback(uartlink_link_endpoint_t *endpoint,
+                                 uint8_t service,
+                                 uartlink_rx_callback_t callback,
+                                 void *context);
+
 uartlink_link_state_t uartlink_get_state(const uartlink_link_endpoint_t *endpoint);
 uint8_t uartlink_get_active_link_version(const uartlink_link_endpoint_t *endpoint);
 uint16_t uartlink_get_negotiated_payload(const uartlink_link_endpoint_t *endpoint);
@@ -125,4 +149,11 @@ int32_t uartlink_take_tx(uartlink_link_endpoint_t *endpoint,
                          size_t *out_len,
                          uartlink_tx_info_t *out_info);
 int32_t uartlink_ack_tx(uartlink_link_endpoint_t *endpoint);
+
+/*
+ * Cancels one taken normal-service packet which was not accepted by the
+ * transport. Restores its Frame-Slot Credit. Management packets cannot be
+ * cancelled and remain pending until accepted.
+ */
+int32_t uartlink_cancel_normal_tx(uartlink_link_endpoint_t *endpoint);
 void uartlink_force_fault(uartlink_link_endpoint_t *endpoint);
