@@ -36,6 +36,9 @@ use a shared periodic polling loop.
 The UART runtime serializes Link state internally. Other tasks submit complete
 service payloads through blocking or nonblocking functions; they do not access
 the Link endpoint, UART queue, peripheral, or interrupt state directly.
+Blocking submitters reserve UART queue capacity before entering serialized Link
+state. RX dispatch and TX-capacity callbacks use only nonblocking queue
+admission, leaving protocol packets pending until the TX task reports capacity.
 
 ## Inter-module dependencies
 

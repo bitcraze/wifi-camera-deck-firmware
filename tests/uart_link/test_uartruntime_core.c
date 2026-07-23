@@ -15,11 +15,10 @@ typedef struct fake_transport_t {
     bool try_busy;
 } fake_transport_t;
 
-static void fake_write_packet_wait(void *context,
-                                   const uint8_t *packet,
-                                   uint16_t length)
+static void fake_accept_packet(fake_transport_t *transport,
+                               const uint8_t *packet,
+                               uint16_t length)
 {
-    fake_transport_t *transport = context;
     TEST_ASSERT_TRUE(transport->count < FAKE_TX_PACKETS);
     TEST_ASSERT_TRUE(length <= sizeof(transport->packets[0]));
     memcpy(transport->packets[transport->count], packet, length);
@@ -35,14 +34,13 @@ static bool fake_write_packet_try(void *context,
     if (transport->try_busy) {
         return false;
     }
-    fake_write_packet_wait(context, packet, length);
+    fake_accept_packet(transport, packet, length);
     return true;
 }
 
 static uartruntime_io_t fake_io(fake_transport_t *transport)
 {
     return (uartruntime_io_t) {
-        .write_packet_wait = fake_write_packet_wait,
         .write_packet_try = fake_write_packet_try,
         .context = transport,
     };
@@ -119,7 +117,7 @@ static uint8_t establish_and_discover_control(
     return control->handle;
 }
 
-static void test_init_requires_an_infallible_transport_sink(void)
+static void test_init_requires_a_nonblocking_transport_sink(void)
 {
     uartruntime_core_t runtime;
     const uartruntime_io_t missing_sink = {0};
@@ -157,6 +155,34 @@ static void test_receive_is_event_driven_and_opens_control_credit(void)
                            &runtime));
     TEST_ASSERT_TRUE(uartruntime_core_get_rx_bytes(&runtime) > 0u);
     TEST_ASSERT_TRUE(uartruntime_core_get_tx_bytes(&runtime) > 0u);
+}
+
+static void test_receive_defers_tx_while_transport_is_busy(void)
+{
+    uartruntime_core_t runtime;
+    fake_transport_t transport = { .try_busy = true };
+    const uartruntime_io_t io = fake_io(&transport);
+    uartlink_initiator_fixture_t fixture;
+    uint8_t frame[UARTLINK_FRAME_MAX_ENCODED_SIZE];
+    size_t frame_len = 0u;
+
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
+    uartlink_initiator_fixture_init(&fixture);
+    TEST_ASSERT_EQ_INT(
+        UARTLINK_OK,
+        uartlink_initiator_fixture_make_establish(
+            &fixture, frame, sizeof(frame), &frame_len));
+
+    receive_frame(&runtime, frame, frame_len);
+    TEST_ASSERT_EQ_INT(0u, transport.count);
+    TEST_ASSERT_EQ_INT(UARTLINK_LINK_ACTIVE,
+                       uartruntime_core_get_state(&runtime));
+
+    transport.try_busy = false;
+    uartruntime_core_process(&runtime);
+    TEST_ASSERT_EQ_INT(2u, transport.count);
+    deliver_all(&fixture, &transport);
+    TEST_ASSERT_TRUE(fixture.active);
 }
 
 static void test_control_callback_response_and_credit_replenishment(void)
@@ -226,34 +252,6 @@ static void grant_target_tx_credit(uartlink_initiator_fixture_t *fixture,
     receive_frame(runtime, frame, frame_len);
 }
 
-static void test_blocking_send_has_only_credit_or_acceptance_outcomes(void)
-{
-    uartruntime_core_t runtime;
-    fake_transport_t transport = {0};
-    const uartruntime_io_t io = fake_io(&transport);
-    uartlink_initiator_fixture_t fixture;
-
-    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
-    const uint8_t control = establish_and_discover_control(
-        &fixture, &runtime, &transport);
-
-    const uint8_t payload[] = { 0x41u, 0x42u };
-    TEST_ASSERT_EQ_INT(
-        UARTRUNTIME_CORE_TX_NO_CREDIT,
-        uartruntime_core_send_wait(
-            &runtime, control, payload, sizeof(payload)));
-    TEST_ASSERT_EQ_INT(0u, transport.count);
-
-    grant_target_tx_credit(&fixture, &runtime, control, 1u);
-    TEST_ASSERT_EQ_INT(
-        UARTRUNTIME_CORE_TX_ACCEPTED,
-        uartruntime_core_send_wait(
-            &runtime, control, payload, sizeof(payload)));
-    TEST_ASSERT_EQ_INT(1u, transport.count);
-    TEST_ASSERT_EQ_INT(0u,
-                       uartlink_get_tx_credit(&runtime.endpoint, control));
-}
-
 static void test_try_send_busy_does_not_consume_credit_or_accept_packet(void)
 {
     uartruntime_core_t runtime;
@@ -289,27 +287,6 @@ static void test_try_send_busy_does_not_consume_credit_or_accept_packet(void)
     TEST_ASSERT_EQ_INT(1u, transport.count);
     TEST_ASSERT_EQ_INT(0u,
                        uartlink_get_tx_credit(&runtime.endpoint, control));
-}
-
-static void test_unexpected_wait_send_error_is_an_invariant_fault(void)
-{
-    uartruntime_core_t runtime;
-    fake_transport_t transport = {0};
-    const uartruntime_io_t io = fake_io(&transport);
-    uartlink_initiator_fixture_t fixture;
-    uint8_t payload[UARTRUNTIME_MAX_PAYLOAD_BYTES + 1u] = {0};
-
-    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
-    const uint8_t control = establish_and_discover_control(
-        &fixture, &runtime, &transport);
-    grant_target_tx_credit(&fixture, &runtime, control, 1u);
-
-    TEST_ASSERT_EQ_INT(
-        UARTRUNTIME_CORE_TX_INVARIANT_FAULT,
-        uartruntime_core_send_wait(
-            &runtime, control, payload, sizeof(payload)));
-    TEST_ASSERT_EQ_INT(UARTLINK_LINK_FAULT,
-                       uartruntime_core_get_state(&runtime));
 }
 
 static void test_unexpected_try_send_error_is_an_invariant_fault(void)
@@ -369,12 +346,11 @@ static void test_inactive_rx_overflow_does_not_poison_new_session(void)
 
 int main(void)
 {
-    test_init_requires_an_infallible_transport_sink();
+    test_init_requires_a_nonblocking_transport_sink();
     test_receive_is_event_driven_and_opens_control_credit();
+    test_receive_defers_tx_while_transport_is_busy();
     test_control_callback_response_and_credit_replenishment();
-    test_blocking_send_has_only_credit_or_acceptance_outcomes();
     test_try_send_busy_does_not_consume_credit_or_accept_packet();
-    test_unexpected_wait_send_error_is_an_invariant_fault();
     test_unexpected_try_send_error_is_an_invariant_fault();
     test_active_rx_overflow_faults_link();
     test_inactive_rx_overflow_does_not_poison_new_session();

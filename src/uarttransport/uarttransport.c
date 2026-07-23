@@ -7,12 +7,12 @@
 #include "qcc74x_irq.h"
 #include "qcc74x_uart.h"
 #include "queue.h"
+#include "semphr.h"
 #include "task.h"
 
 #include "app_config.h"
 #include "uarttransport_rx_ring.h"
 
-#define UARTTRANSPORT_TX_QUEUE_SLOTS 4u
 #define UARTTRANSPORT_RX_RING_BYTES 1024u
 #define UARTTRANSPORT_RX_CHUNK_BYTES 64u
 #define UARTTRANSPORT_TASK_STACK_WORDS 1024u
@@ -35,6 +35,8 @@ static StaticQueue_t s_tx_queue_state;
 static uint8_t s_tx_queue_storage[
     UARTTRANSPORT_TX_QUEUE_SLOTS * sizeof(uarttransport_packet_t)];
 static QueueHandle_t s_tx_queue;
+static StaticSemaphore_t s_tx_slots_state;
+static SemaphoreHandle_t s_tx_slots;
 
 static TaskHandle_t s_tx_task;
 static TaskHandle_t s_rx_task;
@@ -175,6 +177,12 @@ static void uarttransport_tx_task(void *arg)
         if (xQueueReceive(s_tx_queue, &packet, portMAX_DELAY) != pdPASS) {
             uarttransport_halt("Failed to receive from TX queue!");
         }
+        if (xSemaphoreGive(s_tx_slots) != pdTRUE) {
+            uarttransport_halt("Failed to release TX queue slot!");
+        }
+        if (s_config.transmit_ready != NULL) {
+            s_config.transmit_ready(s_config.context);
+        }
         if (s_tx_invariant_fault) {
             uarttransport_halt("TX hardware invariant failure!");
         }
@@ -307,6 +315,13 @@ void uarttransport_start(void)
     if (s_tx_queue == NULL) {
         uarttransport_halt("Failed to create TX queue!");
     }
+    s_tx_slots = xSemaphoreCreateCountingStatic(
+        UARTTRANSPORT_TX_QUEUE_SLOTS,
+        UARTTRANSPORT_TX_QUEUE_SLOTS,
+        &s_tx_slots_state);
+    if (s_tx_slots == NULL) {
+        uarttransport_halt("Failed to create TX slot semaphore!");
+    }
     if (xTaskCreate(uarttransport_tx_task,
                     "uart-tx",
                     UARTTRANSPORT_TASK_STACK_WORDS,
@@ -325,32 +340,92 @@ void uarttransport_start(void)
     }
 }
 
-static uarttransport_packet_t uarttransport_make_packet(
-    const uint8_t *packet, uint16_t length)
+static void uarttransport_validate_packet(const uint8_t *packet,
+                                          uint16_t length)
 {
+    if (packet == NULL || length == 0u ||
+        length > UARTTRANSPORT_MAX_PACKET_BYTES) {
+        uarttransport_halt("Invalid TX packet!");
+    }
     configASSERT(packet != NULL);
     configASSERT(length > 0u);
     configASSERT(length <= UARTTRANSPORT_MAX_PACKET_BYTES);
+}
+
+static uarttransport_packet_t uarttransport_make_packet(
+    const uint8_t *packet, uint16_t length)
+{
+    uarttransport_validate_packet(packet, length);
 
     uarttransport_packet_t queued = { .length = length };
     memcpy(queued.bytes, packet, length);
     return queued;
 }
 
-void uarttransport_send_wait(const uint8_t *packet, uint16_t length)
+void uarttransport_wait_tx_slot(uarttransport_tx_slot_t *slot)
 {
+    if (slot == NULL || slot->reserved || s_tx_slots == NULL) {
+        uarttransport_halt("Invalid TX slot reservation!");
+    }
+    if (xSemaphoreTake(s_tx_slots, portMAX_DELAY) != pdTRUE) {
+        uarttransport_halt("Failed to reserve blocking TX queue slot!");
+    }
+    slot->reserved = true;
+}
+
+bool uarttransport_try_tx_slot(uarttransport_tx_slot_t *slot)
+{
+    if (slot == NULL || slot->reserved || s_tx_slots == NULL) {
+        uarttransport_halt("Invalid TX slot reservation!");
+    }
+    if (xSemaphoreTake(s_tx_slots, 0u) != pdTRUE) {
+        return false;
+    }
+    slot->reserved = true;
+    return true;
+}
+
+void uarttransport_send_tx_slot(uarttransport_tx_slot_t *slot,
+                                const uint8_t *packet,
+                                uint16_t length)
+{
+    if (slot == NULL || !slot->reserved || s_tx_queue == NULL) {
+        uarttransport_halt("Invalid reserved TX queue send!");
+    }
     const uarttransport_packet_t queued =
         uarttransport_make_packet(packet, length);
-    configASSERT(s_tx_queue != NULL);
-    if (xQueueSend(s_tx_queue, &queued, portMAX_DELAY) != pdPASS) {
-        uarttransport_halt("Failed to queue blocking TX packet!");
+    if (xQueueSend(s_tx_queue, &queued, 0u) != pdPASS) {
+        uarttransport_halt("Failed to commit reserved TX queue slot!");
     }
+    slot->reserved = false;
+}
+
+void uarttransport_release_tx_slot(uarttransport_tx_slot_t *slot)
+{
+    if (slot == NULL || !slot->reserved || s_tx_slots == NULL) {
+        uarttransport_halt("Invalid TX slot release!");
+    }
+    if (xSemaphoreGive(s_tx_slots) != pdTRUE) {
+        uarttransport_halt("Failed to release reserved TX queue slot!");
+    }
+    slot->reserved = false;
+}
+
+void uarttransport_send_wait(const uint8_t *packet, uint16_t length)
+{
+    uarttransport_validate_packet(packet, length);
+    uarttransport_tx_slot_t slot = {0};
+    uarttransport_wait_tx_slot(&slot);
+    uarttransport_send_tx_slot(&slot, packet, length);
 }
 
 bool uarttransport_send_try(const uint8_t *packet, uint16_t length)
 {
-    const uarttransport_packet_t queued =
-        uarttransport_make_packet(packet, length);
-    configASSERT(s_tx_queue != NULL);
-    return xQueueSend(s_tx_queue, &queued, 0u) == pdPASS;
+    uarttransport_validate_packet(packet, length);
+    uarttransport_tx_slot_t slot = {0};
+    if (!uarttransport_try_tx_slot(&slot)) {
+        return false;
+    }
+    uarttransport_send_tx_slot(&slot, packet, length);
+    return true;
 }

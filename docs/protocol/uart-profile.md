@@ -46,6 +46,9 @@ form returns only accepted or no credit; its nonblocking form may also return
 busy when immediate admission is unavailable. Busy admission has no packet or
 credit side effect. Invalid service handles and payloads are caller contract
 violations rather than runtime send results.
+Queue-capacity waits occur before the runtime enters serialized Link state.
+RX-originated responses and credit updates use nonblocking admission and are
+retried when the dedicated TX task frees capacity.
 
 ## Startup and recovery
 

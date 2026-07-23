@@ -140,7 +140,6 @@ static void runtime_note_tx_accepted(uartruntime_core_t *runtime,
 }
 
 typedef enum runtime_flush_policy_t {
-    RUNTIME_FLUSH_WAIT,
     RUNTIME_FLUSH_TRY_LEAVE_PENDING,
     RUNTIME_FLUSH_TRY_CANCEL_NORMAL,
 } runtime_flush_policy_t;
@@ -186,13 +185,9 @@ static runtime_flush_result_t runtime_flush_tx(
         }
         const uint16_t transport_len = (uint16_t)packet_len;
 
-        if (policy == RUNTIME_FLUSH_WAIT) {
-            runtime->io.write_packet_wait(runtime->io.context,
+        if (!runtime->io.write_packet_try(runtime->io.context,
                                           packet,
-                                          transport_len);
-        } else if (!runtime->io.write_packet_try(runtime->io.context,
-                                                  packet,
-                                                  transport_len)) {
+                                          transport_len)) {
             if (policy == RUNTIME_FLUSH_TRY_CANCEL_NORMAL) {
                 if (info.kind != UARTLINK_TX_KIND_NORMAL_SERVICE ||
                     uartlink_cancel_normal_tx(&runtime->endpoint) !=
@@ -224,7 +219,7 @@ static void runtime_process_events(uartruntime_core_t *runtime)
         runtime_maybe_open_control_credit(runtime);
         bool wrote = false;
         const runtime_flush_result_t flush_result = runtime_flush_tx(
-            runtime, RUNTIME_FLUSH_WAIT, &wrote);
+            runtime, RUNTIME_FLUSH_TRY_LEAVE_PENDING, &wrote);
         if (flush_result == RUNTIME_FLUSH_INVARIANT_FAULT) {
             return;
         }
@@ -237,8 +232,7 @@ static void runtime_process_events(uartruntime_core_t *runtime)
 int32_t uartruntime_core_init(uartruntime_core_t *runtime,
                               const uartruntime_io_t *io)
 {
-    if (runtime == NULL || io == NULL || io->write_packet_wait == NULL ||
-        io->write_packet_try == NULL) {
+    if (runtime == NULL || io == NULL || io->write_packet_try == NULL) {
         return UARTLINK_ERR_BAD_ARGUMENT;
     }
 
@@ -288,6 +282,13 @@ void uartruntime_core_receive(uartruntime_core_t *runtime,
     }
 }
 
+void uartruntime_core_process(uartruntime_core_t *runtime)
+{
+    if (runtime != NULL) {
+        runtime_process_events(runtime);
+    }
+}
+
 static uartruntime_core_tx_result_t runtime_map_normal_send_result(
     uartruntime_core_t *runtime,
     int32_t result)
@@ -302,45 +303,6 @@ static uartruntime_core_tx_result_t runtime_map_normal_send_result(
     }
     (void)runtime_enter_invariant_fault(runtime);
     return UARTRUNTIME_CORE_TX_INVARIANT_FAULT;
-}
-
-uartruntime_core_tx_result_t uartruntime_core_send_wait(
-    uartruntime_core_t *runtime,
-    uint8_t service,
-    const uint8_t *payload,
-    uint16_t payload_len)
-{
-    if (runtime == NULL) {
-        return UARTRUNTIME_CORE_TX_INVARIANT_FAULT;
-    }
-    if (service != UARTRUNTIME_CONTROL_SERVICE_HANDLE ||
-        payload_len > UARTRUNTIME_MAX_PAYLOAD_BYTES ||
-        (payload_len > 0u && payload == NULL)) {
-        (void)runtime_enter_invariant_fault(runtime);
-        return UARTRUNTIME_CORE_TX_INVARIANT_FAULT;
-    }
-    if (uartlink_get_tx_credit(&runtime->endpoint, service) == 0u) {
-        return UARTRUNTIME_CORE_TX_NO_CREDIT;
-    }
-
-    bool wrote = false;
-    if (runtime_flush_tx(runtime, RUNTIME_FLUSH_WAIT, &wrote) !=
-        RUNTIME_FLUSH_DRAINED) {
-        return UARTRUNTIME_CORE_TX_INVARIANT_FAULT;
-    }
-    const int32_t result = uartlink_send_normal_frame(
-        &runtime->endpoint, service, payload, payload_len);
-    const uartruntime_core_tx_result_t mapped =
-        runtime_map_normal_send_result(runtime, result);
-    if (mapped != UARTRUNTIME_CORE_TX_ACCEPTED) {
-        return mapped;
-    }
-
-    if (runtime_flush_tx(runtime, RUNTIME_FLUSH_WAIT, &wrote) !=
-        RUNTIME_FLUSH_DRAINED) {
-        return UARTRUNTIME_CORE_TX_INVARIANT_FAULT;
-    }
-    return UARTRUNTIME_CORE_TX_ACCEPTED;
 }
 
 uartruntime_core_tx_result_t uartruntime_core_send_try(

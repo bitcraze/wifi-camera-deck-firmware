@@ -12,18 +12,27 @@ transport = Path("src/uarttransport/uarttransport.c").read_text()
 assert "uartruntime_core_step" not in runtime
 assert "vTaskDelay" not in runtime
 assert "qcc74x_uart_put_block" not in runtime
-assert ".write_packet_wait = runtime_write_packet_wait" in runtime
 assert ".write_packet_try = runtime_write_packet_try" in runtime
+assert ".transmit_ready = runtime_transmit_ready" in runtime
 assert "xSemaphoreCreateMutexStatic" in runtime
-assert "uartruntime_core_send_wait" in runtime
 assert "uartruntime_core_send_try" in runtime
+assert "uarttransport_wait_tx_slot" in runtime
+assert "RUNTIME_FLUSH_WAIT" not in Path(
+    "src/uartruntime/uartruntime_core.c"
+).read_text()
 fault_callback = runtime[
     runtime.index("static void runtime_receive_fault"):
     runtime.index("int32_t uartruntime_init")
 ]
-assert "xSemaphoreTake(s_runtime_mutex, 0u)" in fault_callback
+assert "runtime_try_drain_pending_events()" in fault_callback
 assert "portMAX_DELAY" not in fault_callback
-assert "xQueueSend(s_tx_queue, &queued, portMAX_DELAY)" in transport
+assert "xSemaphoreTake(s_tx_slots, portMAX_DELAY)" in transport
+assert "xQueueSend(s_tx_queue, &queued, 0u)" in transport
+assert "uarttransport_halt(\"Invalid TX packet!\")" in transport
+send_try = transport[transport.index("bool uarttransport_send_try"):]
+assert send_try.index("uarttransport_validate_packet") < send_try.index(
+    "uarttransport_try_tx_slot"
+)
 assert "UART_INTSTS_TX_FIFO" in transport
 tx_task = transport[
     transport.index("static void uarttransport_tx_task"):

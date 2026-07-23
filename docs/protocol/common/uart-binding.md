@@ -69,6 +69,10 @@ until the service explicitly releases it.
 TX uses a bounded queue of complete encoded packets. A blocking submitter waits
 forever for one queue slot. A nonblocking submitter either atomically queues the
 complete packet or reports `BUSY`; it never partially accepts a packet.
+Blocking Link admission reserves transport capacity before entering the
+serialized Link state, so waiting for queue space cannot delay RX dispatch.
+Only one blocking reservation may be outstanding, and the queue retains enough
+unreserved capacity for all Link Management and service-response state.
 
 Normal-service admission sits one layer above that token-blind queue. It first
 proves and reserves one Frame-Slot Credit. With no credit it reports
@@ -89,5 +93,6 @@ Frame-Slot Credit, so normal traffic cannot prevent establishment, boot notice,
 or credit updates from being formed. Once admitted, every packet uses one
 bounded ordered transport queue. Management may wait behind already accepted
 packets but cannot be starved because the dedicated TX task drains that queue.
+Freeing a queue slot also triggers a nonblocking retry of deferred Link TX.
 This ordering makes an establishment reply a barrier after any old-session
 packet already accepted by the transport.

@@ -5,21 +5,12 @@
 #include "uartlink.h"
 #include "uartruntime.h"
 
-/*
- * Transfers one complete encoded packet to a lower queue. The implementation
- * may wait forever for capacity and has no runtime failure result.
- */
-typedef void (*uartruntime_write_packet_wait_fn)(void *context,
-                                                 const uint8_t *packet,
-                                                 uint16_t length);
-
 /* Atomically accepts a complete packet or returns busy without side effects. */
 typedef bool (*uartruntime_write_packet_try_fn)(void *context,
                                                 const uint8_t *packet,
                                                 uint16_t length);
 
 typedef struct uartruntime_io_t {
-    uartruntime_write_packet_wait_fn write_packet_wait;
     uartruntime_write_packet_try_fn write_packet_try;
     void *context;
 } uartruntime_io_t;
@@ -56,14 +47,10 @@ void uartruntime_core_receive(uartruntime_core_t *runtime,
                               const uint8_t *bytes,
                               uint16_t length);
 
-/* Blocking admission has only ACCEPTED and NO_CREDIT outcomes. */
-uartruntime_core_tx_result_t uartruntime_core_send_wait(
-    uartruntime_core_t *runtime,
-    uint8_t service,
-    const uint8_t *payload,
-    uint16_t payload_len);
+/* Retries deferred protocol TX without waiting for lower-layer capacity. */
+void uartruntime_core_process(uartruntime_core_t *runtime);
 
-/* Nonblocking admission additionally returns BUSY without consuming credit. */
+/* Nonblocking admission returns BUSY without consuming credit. */
 uartruntime_core_tx_result_t uartruntime_core_send_try(
     uartruntime_core_t *runtime,
     uint8_t service,

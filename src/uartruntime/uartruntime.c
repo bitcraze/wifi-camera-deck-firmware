@@ -22,11 +22,18 @@ static uartruntime_core_t s_runtime_core;
 static uartlink_link_state_t s_last_state;
 static StaticSemaphore_t s_runtime_mutex_storage;
 static SemaphoreHandle_t s_runtime_mutex;
+static StaticSemaphore_t s_blocking_tx_mutex_storage;
+static SemaphoreHandle_t s_blocking_tx_mutex;
 static volatile bool s_rx_fault_pending;
+static volatile bool s_tx_ready_pending;
+static uarttransport_tx_slot_t *s_reserved_tx_slot;
 
 _Static_assert(UARTTRANSPORT_MAX_PACKET_BYTES >=
                    (UARTRUNTIME_MAX_PAYLOAD_BYTES + UARTLINK_FRAME_OVERHEAD),
                "UART transport packet capacity must fit the profile MTU");
+_Static_assert(UARTTRANSPORT_TX_QUEUE_SLOTS >=
+                   (UARTLINK_LINK_MANAGEMENT_RESERVE + 2u),
+               "TX queue must preserve Link progress during one reservation");
 
 _Noreturn static void runtime_halt(const char *message)
 {
@@ -35,19 +42,16 @@ _Noreturn static void runtime_halt(const char *message)
     while (1) {}
 }
 
-static void runtime_write_packet_wait(void *context,
-                                      const uint8_t *packet,
-                                      uint16_t length)
-{
-    (void)context;
-    uarttransport_send_wait(packet, length);
-}
-
 static bool runtime_write_packet_try(void *context,
                                      const uint8_t *packet,
                                      uint16_t length)
 {
     (void)context;
+    if (s_reserved_tx_slot != NULL) {
+        uarttransport_send_tx_slot(s_reserved_tx_slot, packet, length);
+        s_reserved_tx_slot = NULL;
+        return true;
+    }
     return uarttransport_send_try(packet, length);
 }
 
@@ -75,16 +79,66 @@ static void runtime_unlock(void)
     }
 }
 
-static void runtime_apply_pending_rx_fault(void)
+static void runtime_lock_blocking_tx(void)
 {
-    taskENTER_CRITICAL();
-    const bool pending = s_rx_fault_pending;
-    s_rx_fault_pending = false;
-    taskEXIT_CRITICAL();
-
-    if (pending) {
-        uartruntime_core_note_rx_overflow(&s_runtime_core);
+    if (xSemaphoreTake(s_blocking_tx_mutex, portMAX_DELAY) != pdTRUE) {
+        runtime_halt("Failed to serialize blocking TX admission!");
     }
+}
+
+static void runtime_unlock_blocking_tx(void)
+{
+    if (xSemaphoreGive(s_blocking_tx_mutex) != pdTRUE) {
+        runtime_halt("Failed to release blocking TX admission!");
+    }
+}
+
+static void runtime_drain_pending_events_locked(void)
+{
+    while (1) {
+        taskENTER_CRITICAL();
+        const bool rx_fault_pending = s_rx_fault_pending;
+        const bool tx_ready_pending = s_tx_ready_pending;
+        s_rx_fault_pending = false;
+        s_tx_ready_pending = false;
+        taskEXIT_CRITICAL();
+
+        if (!rx_fault_pending && !tx_ready_pending) {
+            return;
+        }
+        if (rx_fault_pending) {
+            uartruntime_core_note_rx_overflow(&s_runtime_core);
+        }
+        if (tx_ready_pending) {
+            uartruntime_core_process(&s_runtime_core);
+        }
+    }
+}
+
+static void runtime_try_drain_pending_events(void)
+{
+    while (s_runtime_mutex != NULL &&
+           xSemaphoreTake(s_runtime_mutex, 0u) == pdTRUE) {
+        runtime_drain_pending_events_locked();
+        runtime_report_state_change();
+        runtime_unlock();
+
+        taskENTER_CRITICAL();
+        const bool pending = s_rx_fault_pending || s_tx_ready_pending;
+        taskEXIT_CRITICAL();
+        if (!pending) {
+            return;
+        }
+    }
+}
+
+static void runtime_transmit_ready(void *context)
+{
+    (void)context;
+    taskENTER_CRITICAL();
+    s_tx_ready_pending = true;
+    taskEXIT_CRITICAL();
+    runtime_try_drain_pending_events();
 }
 
 static uartruntime_tx_result_t runtime_map_core_tx_result(
@@ -110,11 +164,12 @@ static void runtime_receive(void *context,
 {
     (void)context;
     runtime_lock_wait();
-    runtime_apply_pending_rx_fault();
+    runtime_drain_pending_events_locked();
     uartruntime_core_receive(&s_runtime_core, bytes, length);
-    runtime_apply_pending_rx_fault();
+    runtime_drain_pending_events_locked();
     runtime_report_state_change();
     runtime_unlock();
+    runtime_try_drain_pending_events();
 }
 
 static void runtime_receive_fault(void *context,
@@ -126,11 +181,7 @@ static void runtime_receive_fault(void *context,
     taskENTER_CRITICAL();
     s_rx_fault_pending = true;
     taskEXIT_CRITICAL();
-
-    if (xSemaphoreTake(s_runtime_mutex, 0u) == pdTRUE) {
-        runtime_apply_pending_rx_fault();
-        runtime_unlock();
-    }
+    runtime_try_drain_pending_events();
 }
 
 int32_t uartruntime_init(void)
@@ -138,7 +189,6 @@ int32_t uartruntime_init(void)
     board_connector_uart1_gpio_init();
 
     const uartruntime_io_t io = {
-        .write_packet_wait = runtime_write_packet_wait,
         .write_packet_try = runtime_write_packet_try,
         .context = NULL,
     };
@@ -152,6 +202,7 @@ int32_t uartruntime_init(void)
         .baudrate = UART_BAUDRATE,
         .receive = runtime_receive,
         .receive_fault = runtime_receive_fault,
+        .transmit_ready = runtime_transmit_ready,
         .context = NULL,
     };
     const int32_t transport_result = uarttransport_init(&transport_config);
@@ -161,6 +212,8 @@ int32_t uartruntime_init(void)
 
     s_last_state = uartruntime_core_get_state(&s_runtime_core);
     s_rx_fault_pending = false;
+    s_tx_ready_pending = false;
+    s_reserved_tx_slot = NULL;
     return 0;
 }
 
@@ -175,6 +228,11 @@ void uartruntime_start(void)
     s_runtime_mutex = xSemaphoreCreateMutexStatic(&s_runtime_mutex_storage);
     if (s_runtime_mutex == NULL) {
         runtime_halt("Failed to create runtime mutex!");
+    }
+    s_blocking_tx_mutex = xSemaphoreCreateMutexStatic(
+        &s_blocking_tx_mutex_storage);
+    if (s_blocking_tx_mutex == NULL) {
+        runtime_halt("Failed to create blocking TX mutex!");
     }
     uarttransport_start();
 }
@@ -192,26 +250,55 @@ uartruntime_tx_result_t uartruntime_send_wait(uint8_t service,
                                               const uint8_t *payload,
                                               uint16_t payload_len)
 {
+    if (!runtime_send_arguments_are_valid(service, payload, payload_len)) {
+        runtime_halt("Invalid blocking TX arguments!");
+    }
+    if (s_runtime_mutex == NULL || s_blocking_tx_mutex == NULL) {
+        runtime_halt("Blocking TX used before runtime start!");
+    }
     configASSERT(runtime_send_arguments_are_valid(service,
                                                   payload,
                                                   payload_len));
     configASSERT(s_runtime_mutex != NULL);
-    runtime_lock_wait();
-    runtime_apply_pending_rx_fault();
-    const uartruntime_core_tx_result_t core_result =
-        uartruntime_core_send_wait(
-            &s_runtime_core, service, payload, payload_len);
-    const uartruntime_tx_result_t result =
-        runtime_map_core_tx_result(core_result, true);
-    runtime_apply_pending_rx_fault();
-    runtime_unlock();
-    return result;
+    uarttransport_tx_slot_t slot = {0};
+    runtime_lock_blocking_tx();
+
+    while (1) {
+        runtime_lock_wait();
+        runtime_drain_pending_events_locked();
+        s_reserved_tx_slot = slot.reserved ? &slot : NULL;
+        const uartruntime_core_tx_result_t core_result =
+            uartruntime_core_send_try(
+                &s_runtime_core, service, payload, payload_len);
+        s_reserved_tx_slot = NULL;
+        runtime_drain_pending_events_locked();
+        runtime_report_state_change();
+        runtime_unlock();
+
+        if (slot.reserved) {
+            uarttransport_release_tx_slot(&slot);
+        }
+        runtime_try_drain_pending_events();
+        if (core_result != UARTRUNTIME_CORE_TX_BUSY) {
+            const uartruntime_tx_result_t result =
+                runtime_map_core_tx_result(core_result, true);
+            runtime_unlock_blocking_tx();
+            return result;
+        }
+        uarttransport_wait_tx_slot(&slot);
+    }
 }
 
 uartruntime_tx_result_t uartruntime_send_try(uint8_t service,
                                              const uint8_t *payload,
                                              uint16_t payload_len)
 {
+    if (!runtime_send_arguments_are_valid(service, payload, payload_len)) {
+        runtime_halt("Invalid nonblocking TX arguments!");
+    }
+    if (s_runtime_mutex == NULL) {
+        runtime_halt("Nonblocking TX used before runtime start!");
+    }
     configASSERT(runtime_send_arguments_are_valid(service,
                                                   payload,
                                                   payload_len));
@@ -220,13 +307,15 @@ uartruntime_tx_result_t uartruntime_send_try(uint8_t service,
         return UARTRUNTIME_TX_BUSY;
     }
 
-    runtime_apply_pending_rx_fault();
+    runtime_drain_pending_events_locked();
     const uartruntime_core_tx_result_t core_result =
         uartruntime_core_send_try(
             &s_runtime_core, service, payload, payload_len);
     const uartruntime_tx_result_t result =
         runtime_map_core_tx_result(core_result, false);
-    runtime_apply_pending_rx_fault();
+    runtime_drain_pending_events_locked();
+    runtime_report_state_change();
     runtime_unlock();
+    runtime_try_drain_pending_events();
     return result;
 }
