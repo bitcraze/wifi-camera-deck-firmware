@@ -16,8 +16,8 @@ Camera Deck.
 
 The firmware treats this configuration as static application data. Invalid
 catalog or Link configuration fails Target initialization, propagates through
-the UART runtime, is logged in `main`, and fail-stops before the runtime task is
-started.
+the UART runtime, is logged in `main`, and fail-stops before the dedicated UART
+tasks and interrupts are started.
 
 ## Service Catalog
 
@@ -33,8 +33,19 @@ queried.
 
 The Control service is usable immediately after Link Establishment, subject to
 Frame-Slot Credit. Normal-service credit starts at zero after every accepted
-establishment. The Target retries advertising its one Control RX slot while
-Active until the update is queued successfully.
+establishment. The Target advertises its one Control RX slot in direct response
+to establishment, after the reply has been accepted by the UART TX queue.
+
+Control RX is dispatched synchronously on the dedicated UART RX task. The
+callback must not block and the packet payload is borrowed only for the call.
+Control retains its single RX slot while a response is pending and releases it
+after the response has been accepted for ordered transmission.
+
+Task-originated normal-service TX uses the UART runtime interface. Its blocking
+form returns only accepted or no credit; its nonblocking form may also return
+busy when immediate admission is unavailable. Busy admission has no packet or
+credit side effect. Invalid service handles and payloads are caller contract
+violations rather than runtime send results.
 
 ## Startup and recovery
 

@@ -29,6 +29,14 @@ This document can also be used by coding agents.
    - `_init()` — initializes data structures; no RTOS resources created. Must be independent of other modules.
    - `_start()` — creates tasks and enables interrupts.
 
+A hardware module may own separate TX and RX tasks behind that lifecycle
+interface. Interrupt-driven tasks block on queues or notifications and must not
+use a shared periodic polling loop.
+
+The UART runtime serializes Link state internally. Other tasks submit complete
+service payloads through blocking or nonblocking functions; they do not access
+the Link endpoint, UART queue, peripheral, or interrupt state directly.
+
 ## Inter-module dependencies
 
 1. A unit must not include internal headers of another module.

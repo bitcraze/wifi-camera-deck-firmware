@@ -4,15 +4,9 @@
 
 #include "controlservice.h"
 
-#define UARTRUNTIME_CONTROL_HANDLE 1u
-
-/*
- * Keep this catalog aligned with runtime_dispatch_rx(): every catalog service
- * must have an RX handler and an explicit receive-credit release policy here.
- */
 static const uartlink_service_descriptor_t s_uart_services[] = {
     {
-        .handle = UARTRUNTIME_CONTROL_HANDLE,
+        .handle = UARTRUNTIME_CONTROL_SERVICE_HANDLE,
         .major = CONTROLSERVICE_VERSION_MAJOR,
         .minor = CONTROLSERVICE_VERSION_MINOR,
         .contract_id_len = 16u,
@@ -25,7 +19,8 @@ static const uartlink_service_descriptor_t s_uart_services[] = {
 
 static void runtime_clear_control_session_state(uartruntime_core_t *runtime)
 {
-    memset(runtime->pending_control_response, 0, sizeof(runtime->pending_control_response));
+    memset(runtime->pending_control_response, 0,
+           sizeof(runtime->pending_control_response));
     runtime->pending_control_response_len = 0u;
     runtime->control_response_pending = false;
     runtime->control_response_waiting_for_tx_ack = false;
@@ -34,16 +29,13 @@ static void runtime_clear_control_session_state(uartruntime_core_t *runtime)
 
 static void runtime_sync_link_session(uartruntime_core_t *runtime)
 {
-    const uint16_t session_generation =
+    const uint16_t generation =
         uartlink_get_session_generation(&runtime->endpoint);
-
-    if (runtime->observed_link_session_generation ==
-        session_generation) {
+    if (runtime->observed_link_session_generation == generation) {
         return;
     }
 
-    runtime->observed_link_session_generation = session_generation;
-    runtime->rx_overflow_fault_pending = false;
+    runtime->observed_link_session_generation = generation;
     runtime_clear_control_session_state(runtime);
 }
 
@@ -51,27 +43,28 @@ static void runtime_maybe_open_control_credit(uartruntime_core_t *runtime)
 {
     if (runtime->control_response_pending ||
         runtime->control_response_waiting_for_tx_ack ||
-        runtime->control_credit_replenish_pending) {
-        return;
-    }
-
-    if (uartlink_get_state(&runtime->endpoint) != UARTLINK_LINK_ACTIVE ||
-        uartlink_get_active_link_version(&runtime->endpoint) != UARTLINK_LINK_VERSION_1) {
-        return;
-    }
-
-    if (uartlink_get_rx_advertised_credit(&runtime->endpoint,
-                                           UARTRUNTIME_CONTROL_HANDLE) > 0u) {
+        runtime->control_credit_replenish_pending ||
+        uartlink_get_state(&runtime->endpoint) != UARTLINK_LINK_ACTIVE ||
+        uartlink_get_active_link_version(&runtime->endpoint) !=
+            UARTLINK_LINK_VERSION_1 ||
+        uartlink_get_rx_advertised_credit(&runtime->endpoint,
+                                           UARTRUNTIME_CONTROL_SERVICE_HANDLE) > 0u) {
         return;
     }
 
     runtime->control_credit_open_attempts++;
-    if (uartlink_send_credit_update(&runtime->endpoint,
-                                    UARTRUNTIME_CONTROL_HANDLE,
-                                    CONTROLSERVICE_RX_CREDIT) == UARTLINK_OK) {
+    const int32_t result = uartlink_send_credit_update(
+        &runtime->endpoint,
+        UARTRUNTIME_CONTROL_SERVICE_HANDLE,
+        CONTROLSERVICE_RX_CREDIT);
+    if (result == UARTLINK_OK) {
         runtime->control_credit_open_successes++;
-    } else {
-        runtime->control_credit_open_failures++;
+        return;
+    }
+
+    /* A full management reserve is retried by the next bounded event pass. */
+    if (result != UARTLINK_ERR_TRANSACTION_BUSY) {
+        uartlink_force_fault(&runtime->endpoint);
     }
 }
 
@@ -81,9 +74,12 @@ static void runtime_maybe_replenish_control_credit(uartruntime_core_t *runtime)
         return;
     }
 
-    if (uartlink_release_rx_slot(&runtime->endpoint,
-                                 UARTRUNTIME_CONTROL_HANDLE) == UARTLINK_OK) {
+    const int32_t result = uartlink_release_rx_slot(
+        &runtime->endpoint, UARTRUNTIME_CONTROL_SERVICE_HANDLE);
+    if (result == UARTLINK_OK) {
         runtime->control_credit_replenish_pending = false;
+    } else if (result != UARTLINK_ERR_TRANSACTION_BUSY) {
+        uartlink_force_fault(&runtime->endpoint);
     }
 }
 
@@ -94,37 +90,26 @@ static void runtime_maybe_send_pending_control_response(
         return;
     }
 
-    if (uartlink_send_normal_frame(&runtime->endpoint,
-                                   UARTRUNTIME_CONTROL_HANDLE,
-                                   runtime->pending_control_response,
-                                   runtime->pending_control_response_len) == UARTLINK_OK) {
+    const int32_t result = uartlink_send_normal_frame(
+        &runtime->endpoint,
+        UARTRUNTIME_CONTROL_SERVICE_HANDLE,
+        runtime->pending_control_response,
+        runtime->pending_control_response_len);
+    if (result == UARTLINK_OK) {
         runtime->control_response_pending = false;
         runtime->pending_control_response_len = 0u;
         runtime->control_response_waiting_for_tx_ack = true;
     }
 }
 
-static void runtime_dispatch_rx(uartruntime_core_t *runtime)
+static uartlink_rx_action_t runtime_control_rx_callback(
+    void *context,
+    const uint8_t *request,
+    uint16_t request_len)
 {
-    uint8_t service = 0u;
-    uint8_t request[UARTLINK_NORMAL_MAX_PAYLOAD];
+    uartruntime_core_t *runtime = context;
     uint8_t response[UARTLINK_NORMAL_MAX_PAYLOAD];
-    uint16_t request_len = 0u;
     uint16_t response_len = 0u;
-
-    if (runtime->control_response_pending ||
-        runtime->control_response_waiting_for_tx_ack) {
-        return;
-    }
-
-    if (uartlink_take_rx(&runtime->endpoint,
-                         &service,
-                         request,
-                         sizeof(request),
-                         &request_len) != UARTLINK_OK ||
-        service != UARTRUNTIME_CONTROL_HANDLE) {
-        return;
-    }
 
     if (controlservice_handle_request_message(request,
                                               request_len,
@@ -135,45 +120,135 @@ static void runtime_dispatch_rx(uartruntime_core_t *runtime)
         memcpy(runtime->pending_control_response, response, response_len);
         runtime->pending_control_response_len = response_len;
         runtime->control_response_pending = true;
-    } else {
+        return UARTLINK_RX_RETAIN;
+    }
+    return UARTLINK_RX_RELEASE;
+}
+
+static void runtime_note_tx_accepted(uartruntime_core_t *runtime,
+                                     const uartlink_tx_info_t *info,
+                                     uint16_t packet_len)
+{
+    runtime->tx_bytes += (uint32_t)packet_len;
+
+    if (runtime->control_response_waiting_for_tx_ack &&
+        info->kind == UARTLINK_TX_KIND_NORMAL_SERVICE &&
+        info->service == UARTRUNTIME_CONTROL_SERVICE_HANDLE) {
+        runtime->control_response_waiting_for_tx_ack = false;
         runtime->control_credit_replenish_pending = true;
     }
 }
 
-static void runtime_observe_tx_faults(uartruntime_core_t *runtime)
+typedef enum runtime_flush_policy_t {
+    RUNTIME_FLUSH_WAIT,
+    RUNTIME_FLUSH_TRY_LEAVE_PENDING,
+    RUNTIME_FLUSH_TRY_CANCEL_NORMAL,
+} runtime_flush_policy_t;
+
+typedef enum runtime_flush_result_t {
+    RUNTIME_FLUSH_DRAINED,
+    RUNTIME_FLUSH_BUSY,
+    RUNTIME_FLUSH_INVARIANT_FAULT,
+} runtime_flush_result_t;
+
+static runtime_flush_result_t runtime_enter_invariant_fault(
+    uartruntime_core_t *runtime)
 {
-    if (runtime->io.get_tx_faults == NULL) {
-        return;
-    }
-
-    const uint32_t tx_faults =
-        runtime->io.get_tx_faults(runtime->io.context);
-    if (tx_faults == runtime->observed_tx_faults) {
-        return;
-    }
-
-    runtime->write_failures += tx_faults - runtime->observed_tx_faults;
-    runtime->observed_tx_faults = tx_faults;
     uartlink_force_fault(&runtime->endpoint);
-    runtime_clear_control_session_state(runtime);
+    return RUNTIME_FLUSH_INVARIANT_FAULT;
+}
+
+static runtime_flush_result_t runtime_flush_tx(
+    uartruntime_core_t *runtime,
+    runtime_flush_policy_t policy,
+    bool *wrote_packet)
+{
+    uint8_t packet[UARTLINK_FRAME_MAX_ENCODED_SIZE];
+    *wrote_packet = false;
+
+    while (1) {
+        size_t packet_len = 0u;
+        uartlink_tx_info_t info;
+        const int32_t take_result = uartlink_take_tx(
+            &runtime->endpoint,
+            packet,
+            sizeof(packet),
+            &packet_len,
+            &info);
+        if (take_result != UARTLINK_OK) {
+            return runtime_enter_invariant_fault(runtime);
+        }
+        if (packet_len == 0u) {
+            return RUNTIME_FLUSH_DRAINED;
+        }
+        if (packet_len > UINT16_MAX) {
+            return runtime_enter_invariant_fault(runtime);
+        }
+        const uint16_t transport_len = (uint16_t)packet_len;
+
+        if (policy == RUNTIME_FLUSH_WAIT) {
+            runtime->io.write_packet_wait(runtime->io.context,
+                                          packet,
+                                          transport_len);
+        } else if (!runtime->io.write_packet_try(runtime->io.context,
+                                                  packet,
+                                                  transport_len)) {
+            if (policy == RUNTIME_FLUSH_TRY_CANCEL_NORMAL) {
+                if (info.kind != UARTLINK_TX_KIND_NORMAL_SERVICE ||
+                    uartlink_cancel_normal_tx(&runtime->endpoint) !=
+                        UARTLINK_OK) {
+                    return runtime_enter_invariant_fault(runtime);
+                }
+            }
+            return RUNTIME_FLUSH_BUSY;
+        }
+
+        if (uartlink_ack_tx(&runtime->endpoint) != UARTLINK_OK) {
+            return runtime_enter_invariant_fault(runtime);
+        }
+        runtime_note_tx_accepted(runtime, &info, transport_len);
+        *wrote_packet = true;
+    }
+}
+
+static void runtime_process_events(uartruntime_core_t *runtime)
+{
+    /*
+     * Each pass consumes bounded state: one RX slot, one pending response, or
+     * queued TX packets. Four passes cover Control request/response/credit.
+     */
+    for (uint8_t pass = 0u; pass < 4u; pass++) {
+        runtime_sync_link_session(runtime);
+        runtime_maybe_send_pending_control_response(runtime);
+        runtime_maybe_replenish_control_credit(runtime);
+        runtime_maybe_open_control_credit(runtime);
+        bool wrote = false;
+        const runtime_flush_result_t flush_result = runtime_flush_tx(
+            runtime, RUNTIME_FLUSH_WAIT, &wrote);
+        if (flush_result == RUNTIME_FLUSH_INVARIANT_FAULT) {
+            return;
+        }
+        if (!wrote && !runtime->control_credit_replenish_pending) {
+            break;
+        }
+    }
 }
 
 int32_t uartruntime_core_init(uartruntime_core_t *runtime,
                               const uartruntime_io_t *io)
 {
-    if (runtime == NULL) {
+    if (runtime == NULL || io == NULL || io->write_packet_wait == NULL ||
+        io->write_packet_try == NULL) {
         return UARTLINK_ERR_BAD_ARGUMENT;
     }
 
     memset(runtime, 0, sizeof(*runtime));
-    if (io != NULL) {
-        runtime->io = *io;
-    }
+    runtime->io = *io;
 
     const uartlink_target_config_t config = {
         .min_link_version = UARTLINK_LINK_VERSION_1,
         .max_link_version = UARTLINK_LINK_VERSION_1,
-        .link_mtu = 64u,
+        .link_mtu = UARTRUNTIME_MAX_PAYLOAD_BYTES,
         .catalog = s_uart_services,
         .service_states = runtime->service_states,
         .service_count = (uint8_t)(sizeof(s_uart_services) /
@@ -183,185 +258,196 @@ int32_t uartruntime_core_init(uartruntime_core_t *runtime,
     if (result != UARTLINK_OK) {
         return result;
     }
+
+    const int32_t callback_result = uartlink_set_rx_callback(
+        &runtime->endpoint,
+        UARTRUNTIME_CONTROL_SERVICE_HANDLE,
+        runtime_control_rx_callback,
+        runtime);
+    if (callback_result != UARTLINK_OK) {
+        return callback_result;
+    }
+
     runtime->observed_link_session_generation =
         uartlink_get_session_generation(&runtime->endpoint);
     return UARTLINK_OK;
 }
 
-void uartruntime_core_step(uartruntime_core_t *runtime)
+void uartruntime_core_receive(uartruntime_core_t *runtime,
+                              const uint8_t *bytes,
+                              uint16_t length)
 {
-    uint8_t byte;
-    uint8_t tx[UARTLINK_FRAME_MAX_ENCODED_SIZE];
-    size_t tx_len = 0;
-    uartlink_tx_info_t tx_info;
+    if (runtime == NULL || (length > 0u && bytes == NULL)) {
+        return;
+    }
 
+    for (uint16_t i = 0u; i < length; i++) {
+        runtime->rx_bytes++;
+        (void)uartlink_receive_byte(&runtime->endpoint, bytes[i]);
+        runtime_process_events(runtime);
+    }
+}
+
+static uartruntime_core_tx_result_t runtime_map_normal_send_result(
+    uartruntime_core_t *runtime,
+    int32_t result)
+{
+    if (result == UARTLINK_OK) {
+        return UARTRUNTIME_CORE_TX_ACCEPTED;
+    }
+    if (result == UARTLINK_ERR_NO_CREDIT ||
+        result == UARTLINK_ERR_NOT_ACTIVE ||
+        result == UARTLINK_ERR_LINK_FAULT) {
+        return UARTRUNTIME_CORE_TX_NO_CREDIT;
+    }
+    (void)runtime_enter_invariant_fault(runtime);
+    return UARTRUNTIME_CORE_TX_INVARIANT_FAULT;
+}
+
+uartruntime_core_tx_result_t uartruntime_core_send_wait(
+    uartruntime_core_t *runtime,
+    uint8_t service,
+    const uint8_t *payload,
+    uint16_t payload_len)
+{
+    if (runtime == NULL) {
+        return UARTRUNTIME_CORE_TX_INVARIANT_FAULT;
+    }
+    if (service != UARTRUNTIME_CONTROL_SERVICE_HANDLE ||
+        payload_len > UARTRUNTIME_MAX_PAYLOAD_BYTES ||
+        (payload_len > 0u && payload == NULL)) {
+        (void)runtime_enter_invariant_fault(runtime);
+        return UARTRUNTIME_CORE_TX_INVARIANT_FAULT;
+    }
+    if (uartlink_get_tx_credit(&runtime->endpoint, service) == 0u) {
+        return UARTRUNTIME_CORE_TX_NO_CREDIT;
+    }
+
+    bool wrote = false;
+    if (runtime_flush_tx(runtime, RUNTIME_FLUSH_WAIT, &wrote) !=
+        RUNTIME_FLUSH_DRAINED) {
+        return UARTRUNTIME_CORE_TX_INVARIANT_FAULT;
+    }
+    const int32_t result = uartlink_send_normal_frame(
+        &runtime->endpoint, service, payload, payload_len);
+    const uartruntime_core_tx_result_t mapped =
+        runtime_map_normal_send_result(runtime, result);
+    if (mapped != UARTRUNTIME_CORE_TX_ACCEPTED) {
+        return mapped;
+    }
+
+    if (runtime_flush_tx(runtime, RUNTIME_FLUSH_WAIT, &wrote) !=
+        RUNTIME_FLUSH_DRAINED) {
+        return UARTRUNTIME_CORE_TX_INVARIANT_FAULT;
+    }
+    return UARTRUNTIME_CORE_TX_ACCEPTED;
+}
+
+uartruntime_core_tx_result_t uartruntime_core_send_try(
+    uartruntime_core_t *runtime,
+    uint8_t service,
+    const uint8_t *payload,
+    uint16_t payload_len)
+{
+    if (runtime == NULL) {
+        return UARTRUNTIME_CORE_TX_INVARIANT_FAULT;
+    }
+    if (service != UARTRUNTIME_CONTROL_SERVICE_HANDLE ||
+        payload_len > UARTRUNTIME_MAX_PAYLOAD_BYTES ||
+        (payload_len > 0u && payload == NULL)) {
+        (void)runtime_enter_invariant_fault(runtime);
+        return UARTRUNTIME_CORE_TX_INVARIANT_FAULT;
+    }
+    if (uartlink_get_tx_credit(&runtime->endpoint, service) == 0u) {
+        return UARTRUNTIME_CORE_TX_NO_CREDIT;
+    }
+    bool wrote = false;
+    const runtime_flush_result_t preflush_result = runtime_flush_tx(
+        runtime, RUNTIME_FLUSH_TRY_LEAVE_PENDING, &wrote);
+    if (preflush_result == RUNTIME_FLUSH_BUSY) {
+        return UARTRUNTIME_CORE_TX_BUSY;
+    }
+    if (preflush_result == RUNTIME_FLUSH_INVARIANT_FAULT) {
+        return UARTRUNTIME_CORE_TX_INVARIANT_FAULT;
+    }
+
+    const int32_t send_result = uartlink_send_normal_frame(
+        &runtime->endpoint, service, payload, payload_len);
+    const uartruntime_core_tx_result_t mapped =
+        runtime_map_normal_send_result(runtime, send_result);
+    if (mapped != UARTRUNTIME_CORE_TX_ACCEPTED) {
+        return mapped;
+    }
+
+    const runtime_flush_result_t flush_result = runtime_flush_tx(
+        runtime, RUNTIME_FLUSH_TRY_CANCEL_NORMAL, &wrote);
+    if (flush_result == RUNTIME_FLUSH_BUSY) {
+        return UARTRUNTIME_CORE_TX_BUSY;
+    }
+    if (flush_result == RUNTIME_FLUSH_INVARIANT_FAULT) {
+        return UARTRUNTIME_CORE_TX_INVARIANT_FAULT;
+    }
+    return UARTRUNTIME_CORE_TX_ACCEPTED;
+}
+
+void uartruntime_core_note_rx_overflow(uartruntime_core_t *runtime)
+{
     if (runtime == NULL) {
         return;
     }
 
-    runtime_observe_tx_faults(runtime);
-
-    if (runtime->io.get_rx_overflows != NULL) {
-        const uint32_t rx_overflows =
-            runtime->io.get_rx_overflows(runtime->io.context);
-        if (rx_overflows != runtime->rx_overflows) {
-            runtime->rx_overflows = rx_overflows;
-            runtime->rx_overflow_fault_pending = true;
-        }
-    }
-
-    if (runtime->rx_overflow_fault_pending &&
-        uartlink_get_state(&runtime->endpoint) == UARTLINK_LINK_ACTIVE) {
-        uartlink_force_fault(&runtime->endpoint);
-        runtime->rx_overflow_fault_pending = false;
-    }
-
-    if (runtime->io.read_byte != NULL) {
-        while (runtime->io.read_byte(runtime->io.context, &byte)) {
-            runtime->rx_bytes++;
-            (void)uartlink_receive_byte(&runtime->endpoint, byte);
-        }
-    }
-
-    runtime_sync_link_session(runtime);
-
-    if (runtime->rx_overflow_fault_pending &&
-        uartlink_get_state(&runtime->endpoint) == UARTLINK_LINK_ACTIVE) {
-        uartlink_force_fault(&runtime->endpoint);
-        runtime->rx_overflow_fault_pending = false;
-    }
-
-    runtime_dispatch_rx(runtime);
-    runtime_maybe_send_pending_control_response(runtime);
-    runtime_maybe_replenish_control_credit(runtime);
-    runtime_maybe_open_control_credit(runtime);
-
-    if (runtime->io.write_bytes == NULL) {
-        return;
-    }
-
-    runtime_observe_tx_faults(runtime);
-    if (uartlink_take_tx(&runtime->endpoint, tx, sizeof(tx), &tx_len, &tx_info) != UARTLINK_OK ||
-        tx_len == 0u) {
-        return;
-    }
-
-    if (!runtime->io.write_bytes(runtime->io.context, tx, tx_len)) {
-        runtime->write_failures++;
+    runtime->rx_overflows++;
+    if (uartlink_get_state(&runtime->endpoint) == UARTLINK_LINK_ACTIVE) {
         uartlink_force_fault(&runtime->endpoint);
         runtime_clear_control_session_state(runtime);
-        return;
-    }
-
-    if (uartlink_ack_tx(&runtime->endpoint) == UARTLINK_OK) {
-        runtime->tx_bytes += (uint32_t)tx_len;
-        if (runtime->control_response_waiting_for_tx_ack &&
-            tx_info.kind == UARTLINK_TX_KIND_NORMAL_SERVICE &&
-            tx_info.service == UARTRUNTIME_CONTROL_HANDLE) {
-            runtime->control_response_waiting_for_tx_ack = false;
-            runtime->control_credit_replenish_pending = true;
-            runtime_maybe_replenish_control_credit(runtime);
-        }
     }
 }
 
 uartlink_link_state_t uartruntime_core_get_state(
     const uartruntime_core_t *runtime)
 {
-    if (runtime == NULL) {
-        return UARTLINK_LINK_FAULT;
-    }
-
-    return uartlink_get_state(&runtime->endpoint);
+    return runtime == NULL ? UARTLINK_LINK_FAULT :
+                             uartlink_get_state(&runtime->endpoint);
 }
 
 const uartlink_link_counters_t *uartruntime_core_get_counters(
     const uartruntime_core_t *runtime)
 {
-    if (runtime == NULL) {
-        return NULL;
-    }
-
-    return uartlink_get_counters(&runtime->endpoint);
+    return runtime == NULL ? NULL : uartlink_get_counters(&runtime->endpoint);
 }
 
-uint32_t uartruntime_core_get_rx_bytes(
-    const uartruntime_core_t *runtime)
+uint32_t uartruntime_core_get_rx_bytes(const uartruntime_core_t *runtime)
 {
-    if (runtime == NULL) {
-        return 0u;
-    }
-
-    return runtime->rx_bytes;
+    return runtime == NULL ? 0u : runtime->rx_bytes;
 }
 
-uint32_t uartruntime_core_get_tx_bytes(
-    const uartruntime_core_t *runtime)
+uint32_t uartruntime_core_get_tx_bytes(const uartruntime_core_t *runtime)
 {
-    if (runtime == NULL) {
-        return 0u;
-    }
-
-    return runtime->tx_bytes;
-}
-
-uint32_t uartruntime_core_get_write_failures(
-    const uartruntime_core_t *runtime)
-{
-    if (runtime == NULL) {
-        return 0u;
-    }
-
-    return runtime->write_failures;
+    return runtime == NULL ? 0u : runtime->tx_bytes;
 }
 
 uint32_t uartruntime_core_get_rx_overflows(
     const uartruntime_core_t *runtime)
 {
-    if (runtime == NULL) {
-        return 0u;
-    }
-
-    return runtime->rx_overflows;
+    return runtime == NULL ? 0u : runtime->rx_overflows;
 }
 
 uint32_t uartruntime_core_get_control_credit_open_attempts(
     const uartruntime_core_t *runtime)
 {
-    if (runtime == NULL) {
-        return 0u;
-    }
-
-    return runtime->control_credit_open_attempts;
+    return runtime == NULL ? 0u : runtime->control_credit_open_attempts;
 }
 
 uint32_t uartruntime_core_get_control_credit_open_successes(
     const uartruntime_core_t *runtime)
 {
-    if (runtime == NULL) {
-        return 0u;
-    }
-
-    return runtime->control_credit_open_successes;
-}
-
-uint32_t uartruntime_core_get_control_credit_open_failures(
-    const uartruntime_core_t *runtime)
-{
-    if (runtime == NULL) {
-        return 0u;
-    }
-
-    return runtime->control_credit_open_failures;
+    return runtime == NULL ? 0u : runtime->control_credit_open_successes;
 }
 
 uint8_t uartruntime_core_get_control_rx_advertised_credit(
     const uartruntime_core_t *runtime)
 {
-    if (runtime == NULL) {
-        return 0u;
-    }
-
-    return uartlink_get_rx_advertised_credit(&runtime->endpoint,
-                                             UARTRUNTIME_CONTROL_HANDLE);
+    return runtime == NULL ? 0u :
+        uartlink_get_rx_advertised_credit(&runtime->endpoint,
+                                           UARTRUNTIME_CONTROL_SERVICE_HANDLE);
 }
