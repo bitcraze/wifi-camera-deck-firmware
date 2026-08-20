@@ -8,7 +8,7 @@ This document applies to application software.
 - Types use `snake_case_t`; functions use `snake_case`; macros and enum constants use `UPPER_SNAKE_CASE`.
 - Variables use `snake_case`. File-scope statics are prefixed `s_`; globals are prefixed `g_`. Struct members use plain `snake_case`.
 - Public functions follow `<module>_<verb>_<object>` (e.g. `camera_get_queue`, `camera_get_total_frames`). Use `get`/`set` for retrieval and configuration.
-  - `<module>_init` and `<module>_start` are exempt from the verb-object suffix.
+  - Initialization functions named `<module>_init` or `<module>_init_<qualifier>` and functions named `<module>_start` are exempt from the verb-object suffix.
   - SDK callouts are exempt.
 
 ## Files
