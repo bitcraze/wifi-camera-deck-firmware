@@ -29,7 +29,6 @@ typedef struct uartruntime_core_t {
     uartruntime_io_t io;
     consoleservice_spool_t *console_spool;
     uint8_t pending_console_payload[UARTLINK_NORMAL_MAX_PAYLOAD];
-    uint16_t pending_console_payload_len;
     uint64_t pending_console_end_position;
     bool console_waiting_for_tx_ack;
     bool console_pending_is_loss_marker;

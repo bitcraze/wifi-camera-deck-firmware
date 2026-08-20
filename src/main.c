@@ -1,20 +1,21 @@
-#include "board.h"
-#include "camera.h"
-#include "wifi.h"
-#include "mjpegstreamer.h"
-#include "uartruntime.h"
 #include "FreeRTOS.h"
 #include "task.h"
-#include "led.h"
+
+#include "board.h"
+#include "camera.h"
 #include "consoleservice.h"
+#include "led.h"
+#include "mjpegstreamer.h"
+#include "uartruntime.h"
+#include "wifi.h"
 
 int main(void)
 {
-    consoleservice_init_early();
+    consoleservice_init();
 
     /* Initialize board */
     board_init();
-    if (!consoleservice_promote_to_psram()) {
+    if (!consoleservice_promote_spool_to_psram()) {
         printf("[CONSOLE] PSRAM history allocation failed; retaining 4 KiB history\r\n");
     }
     board_dvp_gpio_init();

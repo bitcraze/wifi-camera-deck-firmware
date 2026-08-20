@@ -31,7 +31,6 @@ static const uartlink_service_descriptor_t s_uart_services[] = {
 
 static void runtime_clear_console_session_state(uartruntime_core_t *runtime)
 {
-    runtime->pending_console_payload_len = 0u;
     runtime->pending_console_end_position = 0u;
     runtime->console_waiting_for_tx_ack = false;
     runtime->console_pending_is_loss_marker = false;
@@ -77,27 +76,24 @@ static void runtime_maybe_send_console(uartruntime_core_t *runtime)
     if (payload_limit > sizeof(runtime->pending_console_payload)) {
         payload_limit = sizeof(runtime->pending_console_payload);
     }
-    const uintptr_t lock_state = consoleservice_spool_lock();
-    length = consoleservice_spool_peek(runtime->console_spool,
+    const uintptr_t lock_state = consoleservice_lock_spool();
+    length = consoleservice_peek_spool(runtime->console_spool,
                                        runtime->pending_console_payload,
                                        payload_limit,
                                        &is_loss_marker);
     runtime->pending_console_end_position =
         runtime->console_spool->send_position + (is_loss_marker ? 0u : length);
-    consoleservice_spool_unlock(lock_state);
+    consoleservice_unlock_spool(lock_state);
     if (length == 0u) {
         return;
     }
 
-    runtime->pending_console_payload_len = (uint16_t)length;
     runtime->console_pending_is_loss_marker = is_loss_marker;
     if (uartlink_send_normal_frame(&runtime->endpoint,
                                    UARTRUNTIME_CONSOLE_HANDLE,
                                    runtime->pending_console_payload,
                                    (uint16_t)length) == UARTLINK_OK) {
         runtime->console_waiting_for_tx_ack = true;
-    } else {
-        runtime->pending_console_payload_len = 0u;
     }
 }
 
@@ -202,15 +198,15 @@ static void runtime_note_tx_accepted(uartruntime_core_t *runtime,
         if (runtime->console_waiting_for_tx_ack &&
             info->kind == UARTLINK_TX_KIND_NORMAL_SERVICE &&
             info->service == UARTRUNTIME_CONSOLE_HANDLE) {
-            const uintptr_t lock_state = consoleservice_spool_lock();
+            const uintptr_t lock_state = consoleservice_lock_spool();
             if (runtime->console_pending_is_loss_marker) {
-                consoleservice_spool_commit(runtime->console_spool, 0u, true);
+                consoleservice_commit_spool(runtime->console_spool, 0u, true);
             } else {
-                consoleservice_spool_commit_to(
+                consoleservice_commit_spool_to_position(
                     runtime->console_spool,
                     runtime->pending_console_end_position);
             }
-            consoleservice_spool_unlock(lock_state);
+            consoleservice_unlock_spool(lock_state);
             runtime_clear_console_session_state(runtime);
         }
 }

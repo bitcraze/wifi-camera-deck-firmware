@@ -19,7 +19,9 @@ This document applies to application software.
 
 ## Types
 
-- Use fixed-width types (`uint8_t`, `int32_t`, etc. from `<stdint.h>`) for application values. Use `size_t` for object sizes, array capacities, and standard C or SDK interfaces where it is the natural type. SDK-defined types (e.g. `BaseType_t`, `QueueHandle_t`) are also allowed.
+- Use fixed-width integer types (`uint8_t`, `int32_t`, etc. from `<stdint.h>`) when the numeric range or representation is part of a contract. This includes wire-format fields, persistent representations, hardware registers, and bounded counters.
+- Use `size_t` for object sizes, buffer capacities, lengths, and array indices.
+- SDK-defined types (e.g. `BaseType_t`, `QueueHandle_t`) are used at SDK boundaries.
 
 ## Formatting
 
@@ -43,7 +45,7 @@ This document applies to application software.
 
 ## Functions
 
-- Functions declared in neither the module's public header nor one of its internal headers must be `static`. Functions shared by multiple units of the same module are declared in an internal header.
+- All functions not exported in the module's public header must be `static`.
 
 ## Pointers
 
@@ -57,13 +59,15 @@ This document applies to application software.
 
 ## Error handling
 
-All initialization failures (task creation, queue creation, mutex creation, etc.) must halt with `while (1) {}`. The task creation pattern extends to all critical init:
+Initialization failures that prevent required firmware operation (task creation, queue creation, mutex creation, etc.) must halt with `while (1) {}`. The task creation pattern extends to all critical init:
 ```c
 if (xTaskCreate(my_task, "my_task", STACK_SIZE, NULL, TASK_PRIORITY_MY_MODULE, NULL) != pdPASS) {
     printf("Failed to create my_task!\r\n");
     while (1) {}
 }
 ```
+
+An explicitly documented best-effort initialization may instead continue in its defined degraded mode. For example, if Console Service PSRAM promotion cannot allocate its larger spool, the service retains its functional 4 KiB on-chip spool.
 
 Runtime error handling is TBD.
 

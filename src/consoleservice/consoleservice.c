@@ -17,7 +17,7 @@ static size_t retained(const consoleservice_spool_t *spool)
     return count > spool->capacity ? spool->capacity : (size_t)count;
 }
 
-void consoleservice_spool_init(consoleservice_spool_t *spool,
+void consoleservice_init_spool(consoleservice_spool_t *spool,
                                uint8_t *storage,
                                size_t capacity)
 {
@@ -29,7 +29,7 @@ void consoleservice_spool_init(consoleservice_spool_t *spool,
     spool->capacity = capacity;
 }
 
-void consoleservice_spool_write(consoleservice_spool_t *spool,
+void consoleservice_write_spool(consoleservice_spool_t *spool,
                                 const uint8_t *bytes,
                                 size_t length)
 {
@@ -52,7 +52,7 @@ void consoleservice_spool_write(consoleservice_spool_t *spool,
     }
 }
 
-bool consoleservice_spool_migrate(consoleservice_spool_t *spool,
+bool consoleservice_migrate_spool(consoleservice_spool_t *spool,
                                   uint8_t *storage,
                                   size_t capacity)
 {
@@ -70,7 +70,7 @@ bool consoleservice_spool_migrate(consoleservice_spool_t *spool,
     return true;
 }
 
-size_t consoleservice_spool_peek(const consoleservice_spool_t *spool,
+size_t consoleservice_peek_spool(const consoleservice_spool_t *spool,
                                  uint8_t *bytes,
                                  size_t capacity,
                                  bool *is_loss_marker)
@@ -101,7 +101,7 @@ size_t consoleservice_spool_peek(const consoleservice_spool_t *spool,
     return length;
 }
 
-void consoleservice_spool_commit(consoleservice_spool_t *spool,
+void consoleservice_commit_spool(consoleservice_spool_t *spool,
                                  size_t length,
                                  bool is_loss_marker)
 {
@@ -120,8 +120,8 @@ void consoleservice_spool_commit(consoleservice_spool_t *spool,
     }
 }
 
-void consoleservice_spool_commit_to(consoleservice_spool_t *spool,
-                                    uint64_t send_position)
+void consoleservice_commit_spool_to_position(consoleservice_spool_t *spool,
+                                             uint64_t send_position)
 {
     if (spool == NULL) {
         return;
@@ -137,17 +137,17 @@ void consoleservice_spool_commit_to(consoleservice_spool_t *spool,
     }
 }
 
-size_t consoleservice_spool_pending(const consoleservice_spool_t *spool)
+size_t consoleservice_get_spool_pending_size(const consoleservice_spool_t *spool)
 {
     return spool == NULL ? 0u : retained(spool);
 }
 
-uint64_t consoleservice_spool_lost_bytes(const consoleservice_spool_t *spool)
+uint64_t consoleservice_get_spool_lost_bytes(const consoleservice_spool_t *spool)
 {
     return spool == NULL ? 0u : spool->lost_bytes;
 }
 
-uintptr_t consoleservice_spool_lock(void)
+uintptr_t consoleservice_lock_spool(void)
 {
 #if defined(__riscv)
     return qcc74x_irq_save();
@@ -156,7 +156,7 @@ uintptr_t consoleservice_spool_lock(void)
 #endif
 }
 
-void consoleservice_spool_unlock(uintptr_t state)
+void consoleservice_unlock_spool(uintptr_t state)
 {
 #if defined(__riscv)
     qcc74x_irq_restore(state);
@@ -165,21 +165,21 @@ void consoleservice_spool_unlock(uintptr_t state)
 #endif
 }
 
-void consoleservice_init_early(void)
+void consoleservice_init(void)
 {
-    consoleservice_spool_init(&s_spool, s_early_storage, sizeof(s_early_storage));
+    consoleservice_init_spool(&s_spool, s_early_storage, sizeof(s_early_storage));
 }
 
-bool consoleservice_promote_to_psram(void)
+bool consoleservice_promote_spool_to_psram(void)
 {
     uint8_t *storage = malloc(CONSOLESERVICE_PSRAM_CAPACITY);
     if (storage == NULL) {
         return false;
     }
-    const uintptr_t lock_state = consoleservice_spool_lock();
-    const bool migrated = consoleservice_spool_migrate(
+    const uintptr_t lock_state = consoleservice_lock_spool();
+    const bool migrated = consoleservice_migrate_spool(
         &s_spool, storage, CONSOLESERVICE_PSRAM_CAPACITY);
-    consoleservice_spool_unlock(lock_state);
+    consoleservice_unlock_spool(lock_state);
     if (!migrated) {
         free(storage);
         return false;
@@ -195,7 +195,7 @@ consoleservice_spool_t *consoleservice_get_spool(void)
 /* Strong override for the weak SDK console sink added by our SDK patch. */
 void qcc74x_console_write(const uint8_t *bytes, size_t length)
 {
-    const uintptr_t lock_state = consoleservice_spool_lock();
-    consoleservice_spool_write(&s_spool, bytes, length);
-    consoleservice_spool_unlock(lock_state);
+    const uintptr_t lock_state = consoleservice_lock_spool();
+    consoleservice_write_spool(&s_spool, bytes, length);
+    consoleservice_unlock_spool(lock_state);
 }
