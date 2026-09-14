@@ -16,15 +16,24 @@ To update or create SDK patches, use SDK development mode so the tooling leaves 
 just clean-sdk
 # edit files under deps/QCCSDK-QCC74x
 SDK_DEV_MODE=1 just build
-git -C deps/QCCSDK-QCC74x diff "$(cat config/qccsdk_version)" > patches/qccsdk/0001-ov3660-image-sensor.patch
+git -C deps/QCCSDK-QCC74x diff "$(cat config/qccsdk_version)" > patches/qccsdk/0001-camera-deck-image-sensors.patch
 ```
 
 Verify the updated patch from a clean SDK checkout with `just clean-sdk build`.
 
 ## Current patches
 
-### `0001-ov3660-image-sensor.patch`
+### `0001-camera-deck-image-sensors.patch`
 
-Registers the project-local OV3660 sensor configuration with the SDK common image-sensor scanner used by the firmware.
+Registers the project-local sensor configurations with the SDK common image-sensor scanner used by the firmware:
 
-The OV3660 register table lives in `bsp/common/image_sensor/ov3660.h` and is exposed to the SDK build through the project include path. Board-specific Camera Deck GPIO configuration lives in the project-local BSP under `bsp/camera_deck/` and must not be patched into SDK devboard BSPs.
+| Sensor | Configured mode | Register table |
+| --- | --- | --- |
+| OV3660 | 640x480 YUV422 YUYV, ~61 fps | `bsp/common/image_sensor/ov3660.h` |
+| NT99141 | 640x360 YUV422 YUYV, ~40 fps | `bsp/common/image_sensor/nt99141.h` |
+
+The register tables live in the project tree and are exposed to the SDK build through the project include path, so the patch itself stays limited to the `#include` lines and the `sensor_list[]` entries. Board-specific Camera Deck GPIO configuration lives in the project-local BSP under `bsp/camera_deck/` and must not be patched into SDK devboard BSPs.
+
+New sensors are appended to `sensor_list[]` so that probe order for already-supported sensors does not change.
+
+The scanner writes `init_list` as one uninterrupted I2C burst and has no way to express a delay between register writes, so a sensor table added here must not require one.

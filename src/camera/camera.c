@@ -18,7 +18,16 @@
 #define printf(...) ((void)0)
 #endif
 
-#define BLOCK_NUM             2
+/* The CAM block hands the MJPEG encoder ROW_NUM lines at a time, so the frame
+ * height must be a whole number of those chunks: 360 / (8 * BLOCK_NUM) has to
+ * be an integer, which allows BLOCK_NUM 1, 3, 5, 9, 15 or 45.
+ *
+ * BLOCK_NUM also sets how much slack the pipeline has. qcc74x_mjpeg_init()
+ * writes rows / 8 as the encoder's input block count, so BLOCK_NUM is exactly
+ * that number of buffers: at 1 there is no ping-pong at all and the CAM
+ * overwrites lines the encoder is still reading. 1280x720 ran at 2; this mode
+ * runs at twice the frame rate, so it takes 5 (360 = 9 * 40). */
+#define BLOCK_NUM             5
 #define ROW_NUM               (8 * BLOCK_NUM)
 #define CAM_FRAME_COUNT_USE   5
 #define DEFAULT_MJPEG_QUALITY 60
