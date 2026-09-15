@@ -35,7 +35,10 @@
 #define BLOCK_NUM             5
 #define ROW_NUM               (8 * BLOCK_NUM)
 #define CAM_FRAME_COUNT_USE   5
-#define DEFAULT_MJPEG_QUALITY 60
+/* 40 rather than 60: at 1280x720 and 30 fps, quality 60 frames (~58 KB) hit
+ * the ~11 Mbit/s ceiling of the UDP send path and delivered fps fell to 22-25.
+ * Quality 40 frames (~45 KB) stream at the full 30 fps. Measured on hardware. */
+#define DEFAULT_MJPEG_QUALITY 40
 
 static struct qcc74x_device_s *i2c0;
 static struct qcc74x_device_s *cam0;

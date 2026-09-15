@@ -47,11 +47,13 @@
  * the new setting is 1.5x the proven one, which has been measured at ~20 fps
  * in this mode, so expect ~30 fps.
  *
- * This is the first time the 74 MHz DVP clock is run with this sensor on this
- * board. The OV3660 configurations have driven the CAM block at 96 to 108 MHz,
- * so the CAM side is not expected to be the limit. If the frame is torn or the
- * CAM overruns, drop back to 0x1E/0x20/0x04 for ~25 fps before blaming the
- * geometry.
+ * Measured on hardware: 29 to 30 fps delivered over UDP at MJPEG quality 40
+ * (~45 KB frames). At quality 60 (~58 KB frames) the same build delivered
+ * only 22 to 25 fps, with fps moving inversely with frame size: the UDP send
+ * path tops out near 11 Mbit/s of payload, so the streamer, not the sensor,
+ * was the limit there. camera.c defaults to quality 40 for that reason.
+ * If the frame is torn or the CAM overruns, drop back to 0x1E/0x20/0x04 for
+ * ~25 fps before blaming the geometry.
  *
  * The fps = pixel rate / (HTS * VTS) relation still holds, so at this PLL:
  *
