@@ -30,7 +30,7 @@ Registers the project-local sensor configurations with the SDK common image-sens
 | Sensor | Configured mode | Register table |
 | --- | --- | --- |
 | OV3660 | 640x480 YUV422 YUYV, ~61 fps | `bsp/common/image_sensor/ov3660.h` |
-| NT99141 | 640x360 YUV422 YUYV, ~40 fps | `bsp/common/image_sensor/nt99141.h` |
+| NT99141 | 1280x720 YUV422 YUYV, ~20 fps | `bsp/common/image_sensor/nt99141.h` |
 
 The register tables live in the project tree and are exposed to the SDK build through the project include path, so the patch itself stays limited to the `#include` lines and the `sensor_list[]` entries. Board-specific Camera Deck GPIO configuration lives in the project-local BSP under `bsp/camera_deck/` and must not be patched into SDK devboard BSPs.
 

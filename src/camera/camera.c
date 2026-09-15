@@ -19,14 +19,18 @@
 #endif
 
 /* The CAM block hands the MJPEG encoder ROW_NUM lines at a time, so the frame
- * height must be a whole number of those chunks: 360 / (8 * BLOCK_NUM) has to
- * be an integer, which allows BLOCK_NUM 1, 3, 5, 9, 15 or 45.
+ * height must be a whole number of those chunks: 720 / (8 * BLOCK_NUM) has to
+ * be an integer, which allows BLOCK_NUM 1, 2, 3, 5, 6, 9, 10, 15, 18, 30, 45
+ * or 90.
  *
  * BLOCK_NUM also sets how much slack the pipeline has. qcc74x_mjpeg_init()
  * writes rows / 8 as the encoder's input block count, so BLOCK_NUM is exactly
  * that number of buffers: at 1 there is no ping-pong at all and the CAM
- * overwrites lines the encoder is still reading. 1280x720 ran at 2; this mode
- * runs at twice the frame rate, so it takes 5 (360 = 9 * 40). */
+ * overwrites lines the encoder is still reading. 1280x720 at 20 fps first ran
+ * at 2. The 640x360 mode at 40 fps needed 5, and its line rate (360 * 40 =
+ * 14400 lines/s) is the same as this mode's (720 * 20), so 5 is kept: the
+ * slack in line times is identical, only the lines are twice as long
+ * (720 = 18 * 40; dvp_buffer is 1280 * 2 * 40 = 100 KB of PSRAM). */
 #define BLOCK_NUM             5
 #define ROW_NUM               (8 * BLOCK_NUM)
 #define CAM_FRAME_COUNT_USE   5

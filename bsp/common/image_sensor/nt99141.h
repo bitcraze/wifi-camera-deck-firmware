@@ -5,52 +5,52 @@
 
 /* Novatek NT99141: 1 MP (1280x720) HD sensor, 8-bit parallel DVP output.
  *
- * Configured here for 640x360 YUV422 YUYV at ~40 fps, which the Camera Deck
- * feeds straight into the QCC743 CAM + MJPEG hardware encoder.
+ * Configured here for the full 1280x720 YUV422 YUYV readout at ~20 fps, which
+ * the Camera Deck feeds straight into the QCC743 CAM + MJPEG hardware encoder.
  *
- * 640x360 is the sensor's own 2x2-skipped output. The array is 16:9 and has no
- * 4:3 readout, so this is the VGA-class mode that keeps the full field of view;
- * a true 640x480 would have to crop or scale the frame and give up FOV.
+ * This is the sensor's native 1:1 readout: no skipping, no binning, scaler
+ * off. Every output pixel is one photosite and the frame is the whole array,
+ * so it is the reference mode for judging image quality. The 640x360 mode this
+ * replaces was a 2x2-skipped readout of the same window (0x3023 = 0x6C with
+ * HTS 1020 / VTS 600 at ~40 fps); it kept the field of view but discarded
+ * three quarters of the photosites, which is one candidate for the grain seen
+ * in that mode.
  *
  * Register data is taken from the sunxi-vfe NT99141 V4L2 driver
  * (sensor_default_regs + sensor_720P_regs_20fps), which targets a 24 MHz
  * sensor master clock. That matches the Camera Deck, where board.c sets
  * GLB_Set_CAM_CLK(ENABLE, GLB_CAM_CLK_WIFIPLL_96M, 3) = 96 MHz / 4 = 24 MHz.
- * The skip geometry - 0x3023, the output size and HTS - comes from the
- * esp32-camera sensor_framesize_VGA_xyskip table, which skips the same full
- * 1280x720 window down to 640x360.
  *
  * Clocking
  * --------
  * HTS (0x300A/0x300B) and VTS (0x300C/0x300D) count sensor pixels, not DVP
- * byte clocks, so for YUV422 the DVP byte clock runs at twice the pixel rate.
- * Both totals are counted after skipping, so they shrink with the output size
- * while the pixel rate stays where the PLL puts it:
+ * byte clocks, so for YUV422 the DVP byte clock runs at twice the pixel rate:
  *
- *   pixel rate = HTS * VTS * fps = 1020 * 600 * 40 = 24.5 Mpixel/s
+ *   pixel rate = HTS * VTS * fps = 1660 * 738 * 20 = 24.5 Mpixel/s
  *   DVP clock  = 2 * 24.5 MHz    = 49 MHz
  *
- * That is the same 24.5 Mpixel/s the 720p mode ran at, so the PLL triplet and
- * the 49 MHz DVP clock are unchanged from what this board has already been
- * running; only the readout geometry and the frame totals move. The frame rate
- * is then set by VTS alone:
+ * The PLL triplet and the 49 MHz DVP clock are the ones this board has run
+ * in both the 720p and the 640x360 modes. The frame rate is set by VTS:
  *
- *   fps = 24.5e6 / (1020 * VTS)
+ *   fps = 24.5e6 / (1660 * VTS)
  *
- *   VTS 0x0188 (392) -> ~61 fps  (the esp32-camera value; little AE headroom)
- *   VTS 0x0258 (600) -> ~40 fps  (used)
- *   VTS 0x0320 (800) -> ~30 fps
+ *   VTS 0x02E2 (738) -> ~20 fps  (used; the sunxi 720P_20fps value)
+ *   VTS 0x0320 (800) -> ~18.5 fps
  *
- * 49 MHz is close to the 48 MHz the OV3660 configuration already runs at on
- * this board. If a mode ever needs more pixel rate than VTS can give back, the
- * other sunxi PLL triplets at 0x3028/0x3029/0x302A for a 24 MHz XCLK are:
+ * VTS cannot go below the 720 active lines plus a few blanking lines, so at
+ * this pixel rate 20 fps is the ceiling for the full readout. The datasheet
+ * rates the sensor for 40 Mpixel/s and an 80 MHz PCLK, and quotes 30 fps at
+ * 720p; that needs a faster PLL. The sunxi PLL triplets at 0x3028/0x3029/
+ * 0x302A for a 24 MHz XCLK are:
  *
  *   0x12, 0x12, 0x00 -> 19.0 Mpixel/s (38 MHz DVP)
  *   0x30, 0x32, 0x00 -> 24.5 Mpixel/s (49 MHz DVP)  (used)
- *   0x1E, 0x20, 0x04 -> 31.0 Mpixel/s (62 MHz DVP)
- *   0x24, 0x20, 0x04 -> 37.0 Mpixel/s (74 MHz DVP)
+ *   0x1E, 0x20, 0x04 -> 31.0 Mpixel/s (62 MHz DVP)  -> ~25 fps at VTS 738
+ *   0x24, 0x20, 0x04 -> 37.0 Mpixel/s (74 MHz DVP)  -> ~30 fps at VTS 738
  *
- * Only 49 MHz has ever been run on this board; the faster two are untested.
+ * Only 49 MHz has been run on this board with this sensor; the faster two are
+ * untested. The OV3660 configurations have driven this CAM block at a 96 to
+ * 108 MHz DVP clock, so the CAM side is not expected to be the limit.
  *
  * Output format
  * -------------
@@ -139,24 +139,23 @@ static struct image_sensor_command_s nt99141_init_list[] = {
     /* Commit the shadowed registers */
     {0x3060, 0x01},
 
-    /* ---------- 640x360 YUV422 YUYV @ ~40 fps ---------- */
+    /* ---------- 1280x720 YUV422 YUYV @ ~20 fps ---------- */
     /* Pin the frame rate. The defaults above leave auto frame rate enabled
      * (0x320A = 0xB2), which lets the sensor stretch VTS in low light and drop
-     * well below the 40 fps this mode is timed for. */
+     * below the 20 fps this mode is timed for. */
     {0x320A, 0x00},
 
-    /* Per-mode AE weighting and anti-flicker tables. Carried over unchanged
-     * from the 720p timing: these step counts derive from the line time, which
-     * skipping shortens from HTS 1660 to HTS 1020, so the 50/60 Hz banding
-     * steps may need re-tuning if banding shows up under mains lighting. */
+    /* Per-mode AE limits and anti-flicker tables, from the sunxi 720p table.
+     * These step counts are in line times and were derived for HTS 1660,
+     * which is what this mode uses, so they are consistent here: the flicker
+     * base 0x32C7/0x32C8 = 148 lines is 148 * 1660 / 24.5e6 = 10 ms = 1/100 s. */
     {0x32BF, 0x60}, {0x32C0, 0x63}, {0x32C1, 0x64}, {0x32C2, 0x64}, {0x32C3, 0x00},
     {0x32C4, 0x27}, {0x32C5, 0x20}, {0x32C6, 0x20}, {0x32C7, 0x00}, {0x32C8, 0x94},
     {0x32C9, 0x64}, {0x32CA, 0x84}, {0x32CB, 0x84}, {0x32CC, 0x84}, {0x32CD, 0x83},
     {0x32DB, 0x72},
 
-    /* Scaler: 640x360 out, 1:1 (0x32E4..0x32E7 = 0 disables scaling). The
-     * downsize is done by skipping in the readout, not by the scaler. */
-    {0x32E0, 0x02}, {0x32E1, 0x80}, {0x32E2, 0x01}, {0x32E3, 0x68}, {0x32E4, 0x00},
+    /* Scaler: 1280x720 out, 1:1 (0x32E4..0x32E7 = 0 disables scaling). */
+    {0x32E0, 0x05}, {0x32E1, 0x00}, {0x32E2, 0x02}, {0x32E3, 0xD0}, {0x32E4, 0x00},
     {0x32E5, 0x00}, {0x32E6, 0x00}, {0x32E7, 0x00},
 
     /* Enable ISP blocks; hold AE off while the timing changes */
@@ -165,29 +164,27 @@ static struct image_sensor_command_s nt99141_init_list[] = {
     /* PLL: 24 MHz XCLK -> 24.5 Mpixel/s (49 MHz DVP byte clock) */
     {0x3028, 0x30}, {0x3029, 0x32}, {0x302A, 0x00},
 
-    /* Readout mode; bit0 = vflip, bit1 = hmirror (both off). 0x3023 = 0x6C
-     * turns on 2x skip in both axes, 0x24 is the unskipped 1:1 readout.
+    /* Readout mode; 0x3022 bit0 = vflip, bit1 = hmirror (both off).
+     * 0x3023 = 0x24 is the unskipped 1:1 readout with X binning off (bit 0);
+     * 0x6C is the 2x2 skip the 640x360 mode used.
      *
-     * 0x3022 must be 0x24 here, not the 0x28 the 720p mode used. The two
-     * registers are a pair: every sunxi table that reads out 1:1 (720p, VGA,
-     * XGA) uses 0x28, its subsampled QVGA table drops to 0x24, and the
-     * esp32-camera skip table this geometry comes from also pairs 0x24 with
-     * 0x3023 = 0x6C. Leaving 0x28 set while skipping is an invalid
-     * combination and corrupts the lower part of the frame. */
-    {0x3022, 0x24}, {0x3023, 0x6C},
+     * The two registers are a pair: every sunxi table that reads out 1:1
+     * (720p, VGA, XGA) uses 0x3022 = 0x28, and that pairing is what ran on
+     * this board before. The datasheet describes 0x28 as X_Even_Inc = 2, which
+     * it does not document as a valid value, but 0x28/0x24 is the proven 1:1
+     * combination. Only the skipped modes pair 0x24 with 0x6C. */
+    {0x3022, 0x28}, {0x3023, 0x24},
 
-    /* Readout window: x 4..1283, y 4..723. Unchanged from 720p - skipping
-     * subsamples the full array rather than cropping it, so the field of view
-     * is identical to the 1280x720 mode. */
+    /* Readout window: x 4..1283, y 4..723, the full 1280x720 array. */
     {0x3002, 0x00}, {0x3003, 0x04}, {0x3004, 0x00}, {0x3005, 0x04}, {0x3006, 0x05},
     {0x3007, 0x03}, {0x3008, 0x02}, {0x3009, 0xD3},
 
-    /* Line/frame totals, counted after skipping: HTS = 1020, VTS = 600, so
-     * 24.5e6 / (1020 * 600) = ~40 fps. */
-    {0x300A, 0x03}, {0x300B, 0xFC}, {0x300C, 0x02}, {0x300D, 0x58},
+    /* Line/frame totals: HTS = 1660, VTS = 738, so
+     * 24.5e6 / (1660 * 738) = ~20 fps. */
+    {0x300A, 0x06}, {0x300B, 0x7C}, {0x300C, 0x02}, {0x300D, 0xE2},
 
-    /* Output size: 640x360 */
-    {0x300E, 0x02}, {0x300F, 0x80}, {0x3010, 0x01}, {0x3011, 0x68},
+    /* Output size: 1280x720 */
+    {0x300E, 0x05}, {0x300F, 0x00}, {0x3010, 0x02}, {0x3011, 0xD0},
 
     /* Restore AE */
     {0x32BB, 0x87}, {0x3201, 0x7F},
@@ -206,11 +203,11 @@ static struct image_sensor_config_s nt99141_config = {
     .slave_addr = 0x2A,
     .id_size = 2,
     .reg_size = 2,
-    /* HTS - active width = 1020 - 640, in skipped sensor pixels. Only used to
-     * bias the DVP-to-AXI FIFO threshold in qcc74x_cam_init(). */
+    /* HTS - active width = 1660 - 1280, in sensor pixels. Only used to bias
+     * the DVP-to-AXI FIFO threshold in qcc74x_cam_init(). */
     .h_blank = 380,
-    .resolution_x = 640,
-    .resolution_y = 360,
+    .resolution_x = 1280,
+    .resolution_y = 720,
     /* DVP byte clock, see the clocking note above. */
     .pixel_clock = 49000000,
     /* Chip version: 0x3000 = 0x14, 0x3001 = 0x10. The scanner reads the low
