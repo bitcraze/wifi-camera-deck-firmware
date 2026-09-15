@@ -27,10 +27,11 @@
  * writes rows / 8 as the encoder's input block count, so BLOCK_NUM is exactly
  * that number of buffers: at 1 there is no ping-pong at all and the CAM
  * overwrites lines the encoder is still reading. 1280x720 at 20 fps first ran
- * at 2. The 640x360 mode at 40 fps needed 5, and its line rate (360 * 40 =
- * 14400 lines/s) is the same as this mode's (720 * 20), so 5 is kept: the
- * slack in line times is identical, only the lines are twice as long
- * (720 = 18 * 40; dvp_buffer is 1280 * 2 * 40 = 100 KB of PSRAM). */
+ * at 2 and the 640x360 mode at 40 fps needed 5. This mode runs 720 * 30 =
+ * 21600 lines/s of 1280 pixels, 1.5x the line rate of either, so 5 is kept
+ * as the largest tested value that divides 720 (720 = 18 * 40; dvp_buffer is
+ * 1280 * 2 * 40 = 100 KB of PSRAM). If the encoder falls behind, 6, 9 or 10
+ * are the next legal steps. */
 #define BLOCK_NUM             5
 #define ROW_NUM               (8 * BLOCK_NUM)
 #define CAM_FRAME_COUNT_USE   5
