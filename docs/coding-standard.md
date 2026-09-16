@@ -46,7 +46,7 @@ This document applies to application software.
 
 ## Functions
 
-- All functions not exported in the module's public header must be `static`.
+- Functions declared in neither the module's public header nor one of its internal headers must be `static`. Functions shared by multiple units of the same module are declared in an internal header.
 
 ## Pointers
 

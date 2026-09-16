@@ -39,9 +39,14 @@ void consoleservice_write_spool(consoleservice_spool_t *spool,
     }
 
     for (size_t i = 0u; i < length; i++) {
+        /*
+         * A full ring will overwrite the oldest unsent byte. Advance the read
+         * cursor to exclude that byte even though it was never transmitted.
+         */
         if ((spool->write_position - spool->send_position) >= spool->capacity) {
             spool->send_position++;
             spool->lost_bytes++;
+            /* One marker per episode, until transmission catches up fully. */
             if (!spool->loss_episode) {
                 spool->loss_episode = true;
                 spool->loss_marker_pending = true;
@@ -61,6 +66,7 @@ bool consoleservice_migrate_spool(consoleservice_spool_t *spool,
     }
 
     const size_t count = retained(spool);
+    /* Preserve absolute positions while remapping slots to the new capacity. */
     for (size_t i = 0u; i < count; i++) {
         const uint64_t position = spool->send_position + i;
         storage[position % capacity] = spool->storage[position % spool->capacity];
@@ -83,6 +89,10 @@ size_t consoleservice_peek_spool(const consoleservice_spool_t *spool,
     }
 
     if (spool->loss_marker_pending) {
+        /*
+         * The marker is synthesized outside the ring and precedes retained
+         * data. Leave it pending until local transmission is committed.
+         */
         const size_t length = sizeof(s_loss_marker) - 1u < capacity
                                   ? sizeof(s_loss_marker) - 1u
                                   : capacity;
@@ -109,6 +119,7 @@ void consoleservice_commit_spool(consoleservice_spool_t *spool,
         return;
     }
     if (is_loss_marker) {
+        /* The marker consumes no ring bytes; the loss episode may continue. */
         spool->loss_marker_pending = false;
     } else {
         const size_t pending = retained(spool);
@@ -126,6 +137,7 @@ void consoleservice_commit_spool_to_position(consoleservice_spool_t *spool,
     if (spool == NULL) {
         return;
     }
+    /* Overflow during TX may already have moved the cursor past this chunk. */
     if (send_position > spool->send_position) {
         spool->send_position = send_position < spool->write_position
                                    ? send_position

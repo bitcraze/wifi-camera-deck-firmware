@@ -31,6 +31,7 @@ static const uartlink_service_descriptor_t s_uart_services[] = {
 
 static void runtime_clear_console_session_state(uartruntime_core_t *runtime)
 {
+    /* Only discard the pending-frame bookkeeping; the spool survives sessions. */
     runtime->pending_console_end_position = 0u;
     runtime->console_waiting_for_tx_ack = false;
     runtime->console_pending_is_loss_marker = false;
@@ -76,6 +77,7 @@ static void runtime_maybe_send_console(uartruntime_core_t *runtime)
     if (payload_limit > sizeof(runtime->pending_console_payload)) {
         payload_limit = sizeof(runtime->pending_console_payload);
     }
+    /* Snapshot bytes and their end position together, then allow writers during TX. */
     const uintptr_t lock_state = consoleservice_lock_spool();
     length = consoleservice_peek_spool(runtime->console_spool,
                                        runtime->pending_console_payload,
@@ -195,20 +197,24 @@ static void runtime_note_tx_accepted(uartruntime_core_t *runtime,
         runtime->control_response_waiting_for_tx_ack = false;
         runtime->control_credit_replenish_pending = true;
     }
-        if (runtime->console_waiting_for_tx_ack &&
-            info->kind == UARTLINK_TX_KIND_NORMAL_SERVICE &&
-            info->service == UARTRUNTIME_CONSOLE_HANDLE) {
-            const uintptr_t lock_state = consoleservice_lock_spool();
-            if (runtime->console_pending_is_loss_marker) {
-                consoleservice_commit_spool(runtime->console_spool, 0u, true);
-            } else {
-                consoleservice_commit_spool_to_position(
-                    runtime->console_spool,
-                    runtime->pending_console_end_position);
-            }
-            consoleservice_unlock_spool(lock_state);
-            runtime_clear_console_session_state(runtime);
+    if (runtime->console_waiting_for_tx_ack &&
+        info->kind == UARTLINK_TX_KIND_NORMAL_SERVICE &&
+        info->service == UARTRUNTIME_CONSOLE_HANDLE) {
+        const uintptr_t lock_state = consoleservice_lock_spool();
+        if (runtime->console_pending_is_loss_marker) {
+            consoleservice_commit_spool(runtime->console_spool, 0u, true);
+        } else {
+            /*
+             * Commit the copied chunk's end, not a length added to today's
+             * cursor: overflow may have advanced that cursor during TX.
+             */
+            consoleservice_commit_spool_to_position(
+                runtime->console_spool,
+                runtime->pending_console_end_position);
         }
+        consoleservice_unlock_spool(lock_state);
+        runtime_clear_console_session_state(runtime);
+    }
 }
 
 typedef enum runtime_flush_policy_t {
@@ -443,7 +449,7 @@ void uartruntime_core_note_rx_overflow(uartruntime_core_t *runtime)
     if (uartlink_get_state(&runtime->endpoint) == UARTLINK_LINK_ACTIVE) {
         uartlink_force_fault(&runtime->endpoint);
         runtime_clear_control_session_state(runtime);
-    runtime_clear_console_session_state(runtime);
+        runtime_clear_console_session_state(runtime);
     }
 }
 

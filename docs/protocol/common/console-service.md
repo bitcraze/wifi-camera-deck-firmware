@@ -45,6 +45,9 @@ silently discarding an accepted Console frame.
 
 ## Camera Deck implementation profile
 
+For the module responsibilities, spool state, locking, and transmission
+lifecycle, see the [implementation overview](../../console-implementation.md).
+
 The canonical stdout sink is always active, independently of the optional
 connector UART2 mirror. It starts with a 4 KiB on-chip spool before board and
 PSRAM initialization, then migrates retained bytes and positions into a
