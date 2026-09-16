@@ -19,9 +19,10 @@ This document applies to application software.
 
 ## Types
 
-- Use fixed-width integer types (`uint8_t`, `int32_t`, etc. from `<stdint.h>`) when the numeric range or representation is part of a contract. This includes wire-format fields, persistent representations, hardware registers, and bounded counters.
+- Use fixed-width integer types (`uint8_t`, `int32_t`, etc. from `<stdint.h>`) for integer variables by default, with the exceptions below.
 - Use `size_t` for object sizes, buffer capacities, lengths, and array indices.
-- SDK-defined types (e.g. `BaseType_t`, `QueueHandle_t`) are used at SDK boundaries.
+- Use `bool` for boolean values.
+- Use the types required by standard C and SDK interfaces, including SDK-defined types (e.g. `BaseType_t`, `QueueHandle_t`) and `uintptr_t` for saved interrupt state when required by the SDK.
 
 ## Formatting
 
