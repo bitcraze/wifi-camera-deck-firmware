@@ -71,6 +71,8 @@ void wifi_event_handler(uint32_t code)
             strncpy(conn_param.key, WIFI_PASSWORD, sizeof(conn_param.key));
             conn_param.key_len  = strlen(WIFI_PASSWORD);
             conn_param.use_dhcp = 1;
+            /* Full scan so the best AP is picked, not the first SSID match */
+            conn_param.scan_mode = 1;
 
             printf("[WIFI] Connecting to %s...\r\n", WIFI_SSID);
             wifi_mgmr_sta_connect(&conn_param);
