@@ -1,5 +1,7 @@
 #include "app_config.h"
 
+_Static_assert(TASK_PRIORITY_UART_CONSOLE < TASK_PRIORITY_UART_TX,
+               "Console wakeup task must allow UART TX and RX to preempt it");
 _Static_assert(TASK_PRIORITY_UART_TX > TASK_PRIORITY_CAMERA,
                "UART TX priority must be higher than camera priority");
 _Static_assert(TASK_PRIORITY_UART_TX > TASK_PRIORITY_MJPEGSTREAMER,

@@ -7,6 +7,7 @@
 #include "semphr.h"
 #include "task.h"
 
+#include "app_config.h"
 #include "board.h"
 #include "uartlink.h"
 #include "uartruntime_core.h"
@@ -17,6 +18,7 @@
 #endif
 
 #define UART_BAUDRATE 1000000u
+#define UART_CONSOLE_TASK_STACK_WORDS 1024u
 
 static uartruntime_core_t s_runtime_core;
 static uartlink_link_state_t s_last_state;
@@ -184,6 +186,33 @@ static void runtime_receive_fault(void *context,
     runtime_try_drain_pending_events();
 }
 
+static void runtime_console_output_ready(void *context)
+{
+    TaskHandle_t task = context;
+    if (xPortIsInsideInterrupt()) {
+        BaseType_t higher_priority_woken = pdFALSE;
+        vTaskNotifyGiveFromISR(task, &higher_priority_woken);
+        portYIELD_FROM_ISR(higher_priority_woken);
+    } else {
+        xTaskNotifyGive(task);
+    }
+}
+
+static void runtime_console_task(void *context)
+{
+    (void)context;
+    while (1) {
+        (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        runtime_lock_wait();
+        runtime_drain_pending_events_locked();
+        uartruntime_core_process(&s_runtime_core);
+        runtime_drain_pending_events_locked();
+        runtime_report_state_change();
+        runtime_unlock();
+        runtime_try_drain_pending_events();
+    }
+}
+
 int32_t uartruntime_init(void)
 {
     board_connector_uart1_gpio_init();
@@ -236,6 +265,17 @@ void uartruntime_start(void)
         runtime_halt("Failed to create blocking TX mutex!");
     }
     uarttransport_start();
+    TaskHandle_t console_task = NULL;
+    if (xTaskCreate(runtime_console_task,
+                    "uart_console",
+                    UART_CONSOLE_TASK_STACK_WORDS,
+                    NULL,
+                    TASK_PRIORITY_UART_CONSOLE,
+                    &console_task) != pdPASS) {
+        runtime_halt("Failed to create console task!");
+    }
+    /* Registration also wakes the task for output captured before startup. */
+    consoleservice_set_output_callback(runtime_console_output_ready, console_task);
 }
 
 static bool runtime_send_arguments_are_valid(uint8_t service,

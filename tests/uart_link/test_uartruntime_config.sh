@@ -22,7 +22,7 @@ assert "RUNTIME_FLUSH_WAIT" not in Path(
 ).read_text()
 fault_callback = runtime[
     runtime.index("static void runtime_receive_fault"):
-    runtime.index("int32_t uartruntime_init")
+    runtime.index("static void runtime_console_output_ready")
 ]
 assert "runtime_try_drain_pending_events()" in fault_callback
 assert "portMAX_DELAY" not in fault_callback

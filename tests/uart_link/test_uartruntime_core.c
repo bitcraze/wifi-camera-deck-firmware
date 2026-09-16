@@ -3,6 +3,8 @@
 #include "uartruntime_core.h"
 #include "uartlink_initiator_fixture.h"
 #include "value.h"
+#include "uartlink_frame.h"
+#include "uartlink_management.h"
 
 #include <string.h>
 
@@ -46,16 +48,22 @@ static uartruntime_io_t fake_io(fake_transport_t *transport)
     };
 }
 
+static void deliver_packet(uartlink_initiator_fixture_t *fixture,
+                           fake_transport_t *transport,
+                           uint16_t packet)
+{
+    for (uint16_t byte = 0u; byte < transport->lengths[packet]; byte++) {
+        TEST_ASSERT_EQ_INT(UARTLINK_OK,
+            uartlink_initiator_fixture_receive_byte(
+                fixture, transport->packets[packet][byte]));
+    }
+}
+
 static void deliver_all(uartlink_initiator_fixture_t *fixture,
                         fake_transport_t *transport)
 {
     for (uint16_t packet = 0u; packet < transport->count; packet++) {
-        for (uint16_t byte = 0u; byte < transport->lengths[packet]; byte++) {
-            TEST_ASSERT_EQ_INT(
-                UARTLINK_OK,
-                uartlink_initiator_fixture_receive_byte(
-                    fixture, transport->packets[packet][byte]));
-        }
+        deliver_packet(fixture, transport, packet);
     }
     memset(transport, 0, sizeof(*transport));
 }
@@ -185,7 +193,28 @@ static void test_receive_defers_tx_while_transport_is_busy(void)
     TEST_ASSERT_TRUE(fixture.active);
 }
 
-static void test_control_callback_response_and_credit_replenishment(void)
+static uint8_t discover_console(uartlink_initiator_fixture_t *fixture,
+                                uartruntime_core_t *runtime,
+                                fake_transport_t *transport)
+{
+    uint8_t frame[UARTLINK_FRAME_MAX_ENCODED_SIZE];
+    size_t frame_len = 0u;
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+        uartlink_initiator_fixture_make_get_service_descriptor(
+            fixture, 1u, frame, sizeof(frame), &frame_len));
+    receive_frame(runtime, frame, frame_len);
+    deliver_all(fixture, transport);
+    const uartlink_service_descriptor_t *console = &fixture->descriptors[1];
+    TEST_ASSERT_EQ_INT(CONSOLESERVICE_CONTRACT_ID_LEN, console->contract_id_len);
+    TEST_ASSERT_BYTES_EQ((const uint8_t *)CONSOLESERVICE_CONTRACT_ID,
+                         console->contract_id, console->contract_id_len);
+    TEST_ASSERT_EQ_INT(CONSOLESERVICE_VERSION_MAJOR, console->major);
+    TEST_ASSERT_EQ_INT(CONSOLESERVICE_VERSION_MINOR, console->minor);
+    TEST_ASSERT_TRUE(uartlink_initiator_fixture_bind_service(fixture, console->handle));
+    return console->handle;
+}
+
+static void test_control_callback_response_and_credit_replenishment(bool with_console)
 {
     uartruntime_core_t runtime;
     fake_transport_t transport = {0};
@@ -194,7 +223,12 @@ static void test_control_callback_response_and_credit_replenishment(void)
     uint8_t frame[UARTLINK_FRAME_MAX_ENCODED_SIZE];
     size_t frame_len = 0u;
 
-    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
+    uint8_t storage[32];
+    consoleservice_spool_t spool;
+    consoleservice_init_spool(&spool, storage, sizeof(storage));
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+        uartruntime_core_init_with_console(&runtime, &io,
+                                           with_console ? &spool : NULL));
     const uint8_t control = establish_and_discover_control(
         &fixture, &runtime, &transport);
 
@@ -204,6 +238,17 @@ static void test_control_callback_response_and_credit_replenishment(void)
             &fixture, control, 1u, frame, sizeof(frame), &frame_len));
     receive_frame(&runtime, frame, frame_len);
     TEST_ASSERT_EQ_INT(0u, transport.count);
+
+    uint8_t console = 0u;
+    if (with_console) {
+        console = discover_console(&fixture, &runtime, &transport);
+        consoleservice_write_spool(&spool, (const uint8_t *)"log", 3u);
+        transport.try_busy = true;
+        TEST_ASSERT_EQ_INT(UARTLINK_OK,
+            uartlink_initiator_fixture_make_credit_update(
+                &fixture, console, 1u, frame, sizeof(frame), &frame_len));
+        receive_frame(&runtime, frame, frame_len);
+    }
 
     const uint8_t request[] = {
         CONTROLSERVICE_OP_GET, 0x2a, 0x13,
@@ -217,12 +262,31 @@ static void test_control_callback_response_and_credit_replenishment(void)
     receive_frame(&runtime, frame, frame_len);
 
     /* The response and absolute credit update are queued without polling. */
-    TEST_ASSERT_EQ_INT(2u, transport.count);
-    deliver_all(&fixture, &transport);
-
+    if (with_console) {
+        TEST_ASSERT_EQ_INT(0u, transport.count);
+        transport.try_busy = false;
+        uartruntime_core_process(&runtime);
+    }
+    TEST_ASSERT_EQ_INT(with_console ? 3u : 2u, transport.count);
     uint8_t service = 0u;
     uint8_t response[8];
     uint16_t response_len = 0u;
+    if (with_console) {
+        /* Consume the older Console packet before the fixture's single RX slot
+         * is needed for Control. Both were admitted without waiting on UART. */
+        deliver_packet(&fixture, &transport, 0u);
+        TEST_ASSERT_TRUE(uartlink_initiator_fixture_take_rx(
+            &fixture, &service, response, sizeof(response), &response_len));
+        TEST_ASSERT_EQ_INT(console, service);
+        TEST_ASSERT_EQ_INT(3u, response_len);
+        TEST_ASSERT_BYTES_EQ((const uint8_t *)"log", response, response_len);
+        TEST_ASSERT_EQ_INT(0u, consoleservice_get_spool_pending_size(&spool));
+        for (uint16_t packet = 1u; packet < transport.count; packet++) {
+            deliver_packet(&fixture, &transport, packet);
+        }
+    } else {
+        deliver_all(&fixture, &transport);
+    }
     TEST_ASSERT_TRUE(uartlink_initiator_fixture_take_rx(
         &fixture, &service, response, sizeof(response), &response_len));
     TEST_ASSERT_EQ_INT(control, service);
@@ -344,12 +408,173 @@ static void test_inactive_rx_overflow_does_not_poison_new_session(void)
     TEST_ASSERT_EQ_INT(1u, uartruntime_core_get_rx_overflows(&runtime));
 }
 
+static void expect_console(uartlink_initiator_fixture_t *fixture,
+                            fake_transport_t *transport,
+                            uint8_t console,
+                            const char *expected)
+{
+    uint8_t payload[UARTLINK_NORMAL_MAX_PAYLOAD];
+    uint8_t service = 0u;
+    uint16_t length = 0u;
+    deliver_all(fixture, transport);
+    TEST_ASSERT_TRUE(uartlink_initiator_fixture_take_rx(
+        fixture, &service, payload, sizeof(payload), &length));
+    TEST_ASSERT_EQ_INT(console, service);
+    TEST_ASSERT_EQ_INT(strlen(expected), length);
+    TEST_ASSERT_BYTES_EQ((const uint8_t *)expected, payload, length);
+}
+
+static void test_console_retains_without_credit_and_retries_busy_queue(void)
+{
+    uint8_t storage[32];
+    consoleservice_spool_t spool;
+    uartruntime_core_t runtime;
+    fake_transport_t transport = {0};
+    const uartruntime_io_t io = fake_io(&transport);
+    uartlink_initiator_fixture_t fixture;
+    consoleservice_init_spool(&spool, storage, sizeof(storage));
+    consoleservice_write_spool(&spool, (const uint8_t *)"hello", 5u);
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+        uartruntime_core_init_with_console(&runtime, &io, &spool));
+    (void)establish_and_discover_control(&fixture, &runtime, &transport);
+    const uint8_t console = discover_console(&fixture, &runtime, &transport);
+    uartruntime_core_process(&runtime);
+    TEST_ASSERT_EQ_INT(5u, consoleservice_get_spool_pending_size(&spool));
+    TEST_ASSERT_EQ_INT(0u, transport.count);
+
+    transport.try_busy = true;
+    grant_target_tx_credit(&fixture, &runtime, console, 1u);
+    uartruntime_core_process(&runtime);
+    TEST_ASSERT_EQ_INT(5u, consoleservice_get_spool_pending_size(&spool));
+    TEST_ASSERT_EQ_INT(0u, transport.count);
+    TEST_ASSERT_EQ_INT(UARTLINK_LINK_ACTIVE, uartruntime_core_get_state(&runtime));
+    transport.try_busy = false;
+    uartruntime_core_process(&runtime);
+    /* Commit on queue acceptance, before delivery to the remote fixture. */
+    TEST_ASSERT_EQ_INT(0u, consoleservice_get_spool_pending_size(&spool));
+    expect_console(&fixture, &transport, console, "hello");
+
+    consoleservice_write_spool(&spool, (const uint8_t *)"later", 5u);
+    uartruntime_core_process(&runtime);
+    TEST_ASSERT_EQ_INT(5u, consoleservice_get_spool_pending_size(&spool));
+    grant_target_tx_credit(&fixture, &runtime, console, 1u);
+    expect_console(&fixture, &transport, console, "later");
+    uartruntime_core_process(&runtime);
+    TEST_ASSERT_EQ_INT(0u, transport.count);
+}
+
+static void test_console_overwrite_while_queue_is_busy_preserves_new_bytes(void)
+{
+    uint8_t storage[8];
+    consoleservice_spool_t spool;
+    uartruntime_core_t runtime;
+    fake_transport_t transport = {0};
+    const uartruntime_io_t io = fake_io(&transport);
+    uartlink_initiator_fixture_t fixture;
+    consoleservice_init_spool(&spool, storage, sizeof(storage));
+    consoleservice_write_spool(&spool, (const uint8_t *)"abcdefgh", 8u);
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+        uartruntime_core_init_with_console(&runtime, &io, &spool));
+    (void)establish_and_discover_control(&fixture, &runtime, &transport);
+    const uint8_t console = discover_console(&fixture, &runtime, &transport);
+    transport.try_busy = true;
+    grant_target_tx_credit(&fixture, &runtime, console, 1u);
+    consoleservice_write_spool(&spool, (const uint8_t *)"ijkl", 4u);
+    transport.try_busy = false;
+    uartruntime_core_process(&runtime);
+    expect_console(&fixture, &transport, console, "abcdefgh");
+    TEST_ASSERT_EQ_INT(4u, consoleservice_get_spool_pending_size(&spool));
+    TEST_ASSERT_EQ_INT(4u, consoleservice_get_spool_lost_bytes(&spool));
+    grant_target_tx_credit(&fixture, &runtime, console, 1u);
+    expect_console(&fixture, &transport, console, "\r\n[console data lost]\r\n");
+    grant_target_tx_credit(&fixture, &runtime, console, 1u);
+    expect_console(&fixture, &transport, console, "ijkl");
+    TEST_ASSERT_EQ_INT(0u, consoleservice_get_spool_pending_size(&spool));
+}
+
+static void test_console_session_reset_retains_only_unaccepted_data(void)
+{
+    uint8_t storage[32];
+    consoleservice_spool_t spool;
+    uartruntime_core_t runtime;
+    fake_transport_t transport = {0};
+    const uartruntime_io_t io = fake_io(&transport);
+    uartlink_initiator_fixture_t fixture;
+    consoleservice_init_spool(&spool, storage, sizeof(storage));
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+        uartruntime_core_init_with_console(&runtime, &io, &spool));
+    (void)establish_and_discover_control(&fixture, &runtime, &transport);
+    uint8_t console = discover_console(&fixture, &runtime, &transport);
+    consoleservice_write_spool(&spool, (const uint8_t *)"old", 3u);
+    grant_target_tx_credit(&fixture, &runtime, console, 1u);
+    expect_console(&fixture, &transport, console, "old");
+    consoleservice_write_spool(&spool, (const uint8_t *)"retained", 8u);
+    transport.try_busy = true;
+    grant_target_tx_credit(&fixture, &runtime, console, 1u);
+    TEST_ASSERT_EQ_INT(8u, consoleservice_get_spool_pending_size(&spool));
+    uint8_t frame[UARTLINK_FRAME_MAX_ENCODED_SIZE];
+    size_t frame_len = 0u;
+    uartlink_initiator_fixture_init(&fixture);
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+        uartlink_initiator_fixture_make_establish(
+            &fixture, frame, sizeof(frame), &frame_len));
+    receive_frame(&runtime, frame, frame_len);
+    transport.try_busy = false;
+    uartruntime_core_process(&runtime);
+    TEST_ASSERT_EQ_INT(2u, transport.count);
+    deliver_all(&fixture, &transport);
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+        uartlink_initiator_fixture_make_get_service_count(
+            &fixture, frame, sizeof(frame), &frame_len));
+    receive_frame(&runtime, frame, frame_len);
+    deliver_all(&fixture, &transport);
+    console = discover_console(&fixture, &runtime, &transport);
+    grant_target_tx_credit(&fixture, &runtime, console, 1u);
+    expect_console(&fixture, &transport, console, "retained");
+}
+
+static void test_console_event_work_is_bounded(void)
+{
+    uint8_t storage[512];
+    uint8_t bytes[512] = {0};
+    consoleservice_spool_t spool;
+    uartruntime_core_t runtime;
+    fake_transport_t transport = {0};
+    const uartruntime_io_t io = fake_io(&transport);
+    uartlink_initiator_fixture_t fixture;
+    consoleservice_init_spool(&spool, storage, sizeof(storage));
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+        uartruntime_core_init_with_console(&runtime, &io, &spool));
+    (void)establish_and_discover_control(&fixture, &runtime, &transport);
+    const uint8_t console = discover_console(&fixture, &runtime, &transport);
+    /* The fixture models one RX slot; encode a larger receiver window here. */
+    uint8_t frame[UARTLINK_FRAME_MAX_ENCODED_SIZE];
+    size_t frame_len = 0u;
+    const uint8_t credit[] = { UARTLINK_LINK_OP_CREDIT_UPDATE, 0u, console, 8u };
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+        uartlink_encode_frame(UARTLINK_SERVICE_LINK_MANAGEMENT,
+            credit, sizeof(credit), frame, sizeof(frame), &frame_len));
+    receive_frame(&runtime, frame, frame_len);
+    consoleservice_write_spool(&spool, bytes, sizeof(bytes));
+    uartruntime_core_process(&runtime);
+    TEST_ASSERT_EQ_INT(4u, transport.count);
+    TEST_ASSERT_EQ_INT(256u, consoleservice_get_spool_pending_size(&spool));
+    uartruntime_core_process(&runtime);
+    TEST_ASSERT_EQ_INT(8u, transport.count);
+    TEST_ASSERT_EQ_INT(0u, consoleservice_get_spool_pending_size(&spool));
+}
+
 int main(void)
 {
+    test_console_retains_without_credit_and_retries_busy_queue();
+    test_console_overwrite_while_queue_is_busy_preserves_new_bytes();
+    test_console_session_reset_retains_only_unaccepted_data();
+    test_console_event_work_is_bounded();
     test_init_requires_a_nonblocking_transport_sink();
     test_receive_is_event_driven_and_opens_control_credit();
     test_receive_defers_tx_while_transport_is_busy();
-    test_control_callback_response_and_credit_replenishment();
+    test_control_callback_response_and_credit_replenishment(false);
+    test_control_callback_response_and_credit_replenishment(true);
     test_try_send_busy_does_not_consume_credit_or_accept_packet();
     test_unexpected_try_send_error_is_an_invariant_fault();
     test_active_rx_overflow_faults_link();

@@ -12,6 +12,9 @@
 #define CONSOLESERVICE_EARLY_CAPACITY 4096u
 #define CONSOLESERVICE_PSRAM_CAPACITY (256u * 1024u)
 
+/* Runs in the writer's task or ISR context; must only signal, never block. */
+typedef void (*consoleservice_output_ready_fn)(void *context);
+
 /*
  * Retained, unsent console bytes. Positions count bytes over the firmware boot;
  * position % capacity selects a storage slot. Link resets do not reset the spool.
@@ -22,11 +25,11 @@ typedef struct consoleservice_spool_t {
     uint8_t *storage;
     /* Number of bytes available in storage. */
     size_t capacity;
-    /* Oldest retained byte: advances on successful TX or overwrite by a writer. */
+    /* Oldest retained byte: advances on transport acceptance or overwrite by a writer. */
     uint64_t send_position;
     /* Position at which the next console byte will be written. */
     uint64_t write_position;
-    /* Cumulative bytes overwritten before being committed as transmitted. */
+    /* Cumulative bytes overwritten before being accepted by the transport. */
     uint64_t lost_bytes;
     /* Suppresses further markers until all retained output has been drained. */
     bool loss_episode;
@@ -68,7 +71,7 @@ size_t consoleservice_peek_spool(const consoleservice_spool_t *spool,
                                  size_t capacity,
                                  bool *is_loss_marker);
 /*
- * Marks a peeked item as locally transmitted. A marker commit clears the whole
+ * Marks a peeked item as accepted by the local transport. A marker commit clears the whole
  * pending marker and ignores length. A data commit consumes up to length bytes;
  * use this only if send_position cannot have changed since the peek. Otherwise
  * commit the saved absolute end position with commit_spool_to_position().
@@ -77,7 +80,7 @@ void consoleservice_commit_spool(consoleservice_spool_t *spool,
                                  size_t length,
                                  bool is_loss_marker);
 /*
- * Commits data through the saved exclusive end position of a transmitted chunk.
+ * Commits data through the saved exclusive end position of a transport-accepted chunk.
  * Never moves the cursor backward if overflow has already advanced it, and
  * never advances beyond write_position. Does not acknowledge a loss marker.
  */
@@ -107,6 +110,13 @@ void consoleservice_init(void);
 bool consoleservice_promote_spool_to_psram(void);
 /* Borrowed boot-lifetime spool; callers must lock before accessing its state. */
 consoleservice_spool_t *consoleservice_get_spool(void);
+
+/*
+ * Register once when the consumer is ready. Signals immediately after installing
+ * the callback so early output cannot be stranded. Context lives for the boot.
+ */
+void consoleservice_set_output_callback(consoleservice_output_ready_fn callback,
+                                        void *context);
 
 /* Strong SDK console sink override; locks internally for task and ISR writers. */
 void qcc74x_console_write(const uint8_t *bytes, size_t length);

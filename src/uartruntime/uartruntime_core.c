@@ -11,21 +11,15 @@ static const uartlink_service_descriptor_t s_uart_services[] = {
         .handle = UARTRUNTIME_CONTROL_SERVICE_HANDLE,
         .major = CONTROLSERVICE_VERSION_MAJOR,
         .minor = CONTROLSERVICE_VERSION_MINOR,
-        .contract_id_len = 16u,
-        .contract_id = {
-            'b', 'i', 't', 'c', 'r', 'a', 'z', 'e',
-            '.', 'c', 'o', 'n', 't', 'r', 'o', 'l',
-        },
+        .contract_id_len = CONTROLSERVICE_CONTRACT_ID_LEN,
+        .contract_id = CONTROLSERVICE_CONTRACT_ID,
     },
     {
         .handle = UARTRUNTIME_CONSOLE_HANDLE,
         .major = CONSOLESERVICE_VERSION_MAJOR,
         .minor = CONSOLESERVICE_VERSION_MINOR,
-        .contract_id_len = 16u,
-        .contract_id = {
-            'b', 'i', 't', 'c', 'r', 'a', 'z', 'e',
-            '.', 'c', 'o', 'n', 's', 'o', 'l', 'e',
-        },
+        .contract_id_len = CONSOLESERVICE_CONTRACT_ID_LEN,
+        .contract_id = CONSOLESERVICE_CONTRACT_ID,
     },
 };
 
@@ -288,7 +282,8 @@ static void runtime_process_events(uartruntime_core_t *runtime)
 {
     /*
      * Each pass consumes bounded state: one RX slot, one pending response, or
-     * queued TX packets. Four passes cover Control request/response/credit.
+     * queued TX packets. Four passes cover Control request/response/credit
+     * and bound Console work. Queue-capacity events continue a console backlog.
      */
     for (uint8_t pass = 0u; pass < 4u; pass++) {
         runtime_sync_link_session(runtime);

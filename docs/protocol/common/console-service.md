@@ -28,8 +28,8 @@ contract.
 The producer retains console output in a bounded circular spool. It has a
 monotonic write position and send position whose lifetime is the Target
 firmware boot, not a Link session. Re-establishment therefore resumes with the
-oldest byte not yet confirmed as locally transmitted; it never replays bytes
-already sent in an earlier Link session.
+oldest byte not yet accepted by the local transport; it never replays bytes
+already accepted in an earlier Link session.
 
 When the spool is full, new output overwrites the oldest unsent bytes. This is
 the service's only intentional drop point. One synthesized
@@ -37,8 +37,11 @@ the service's only intentional drop point. One synthesized
 episode. Further overwrites do not generate more markers until the sender has
 fully caught up, which prevents marker oscillation during slow start.
 
-The sender advances its send position only after the complete encoded UART
-frame has successfully finished local transmission. Frame-Slot Credit controls
+The sender advances its send position only after the complete encoded frame
+is copied into the local transport queue, transferring ownership atomically.
+A full queue leaves the item retained for retry. Acceptance does not confirm
+physical transmission or remote receipt. A later UART hardware failure halts
+the system; accepted bytes are not restored to the spool. Frame-Slot Credit controls
 whether another frame may be formed. Loss or congestion in a downstream
 transport is propagated by withholding Console receive credit rather than by
 silently discarding an accepted Console frame.

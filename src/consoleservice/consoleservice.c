@@ -10,6 +10,8 @@
 static const uint8_t s_loss_marker[] = "\r\n[console data lost]\r\n";
 static uint8_t s_early_storage[CONSOLESERVICE_EARLY_CAPACITY];
 static consoleservice_spool_t s_spool;
+static consoleservice_output_ready_fn s_output_ready;
+static void *s_output_context;
 
 static size_t retained(const consoleservice_spool_t *spool)
 {
@@ -91,7 +93,7 @@ size_t consoleservice_peek_spool(const consoleservice_spool_t *spool,
     if (spool->loss_marker_pending) {
         /*
          * The marker is synthesized outside the ring and precedes retained
-         * data. Leave it pending until local transmission is committed.
+         * data. Leave it pending until transport acceptance is committed.
          */
         const size_t length = sizeof(s_loss_marker) - 1u < capacity
                                   ? sizeof(s_loss_marker) - 1u
@@ -204,10 +206,27 @@ consoleservice_spool_t *consoleservice_get_spool(void)
     return &s_spool;
 }
 
+void consoleservice_set_output_callback(consoleservice_output_ready_fn callback,
+                                        void *context)
+{
+    const uintptr_t lock_state = consoleservice_lock_spool();
+    s_output_ready = callback;
+    s_output_context = context;
+    consoleservice_unlock_spool(lock_state);
+    if (callback != NULL) {
+        callback(context);
+    }
+}
+
 /* Strong override for the weak SDK console sink added by our SDK patch. */
 void qcc74x_console_write(const uint8_t *bytes, size_t length)
 {
     const uintptr_t lock_state = consoleservice_lock_spool();
     consoleservice_write_spool(&s_spool, bytes, length);
+    const consoleservice_output_ready_fn callback = s_output_ready;
+    void *context = s_output_context;
     consoleservice_unlock_spool(lock_state);
+    if (callback != NULL && bytes != NULL && length > 0u) {
+        callback(context);
+    }
 }

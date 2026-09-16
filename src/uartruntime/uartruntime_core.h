@@ -48,11 +48,11 @@ typedef struct uartruntime_core_t {
 int32_t uartruntime_core_init(uartruntime_core_t *runtime,
                               const uartruntime_io_t *io);
 
-/* Called from the dedicated UART RX task with an ordered byte span. */
 int32_t uartruntime_core_init_with_console(uartruntime_core_t *runtime,
                                            const uartruntime_io_t *io,
                                            consoleservice_spool_t *console_spool);
 
+/* Called from the dedicated UART RX task with an ordered byte span. */
 void uartruntime_core_receive(uartruntime_core_t *runtime,
                               const uint8_t *bytes,
                               uint16_t length);
