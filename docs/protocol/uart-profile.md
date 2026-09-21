@@ -31,9 +31,10 @@ Descriptor during every Link session before binding Control. The Camera Deck
 does not activate services and does not record which descriptors the Initiator
 queried.
 
-Crazyflie likewise discovers `bitcraze.console` by contract and compatible
-major version. Console is Target-to-Initiator and starts with zero transmit
-credit. The Initiator grants its single receive slot only when the downstream
+Crazyflie discovers `bitcraze.console` by its service identifier and a compatible
+major version. Console output travels from the Camera Deck to the Crazyflie.
+It starts with zero credit: the deck must wait for permission to send a frame.
+Crazyflie grants credit for its one receive slot only when the downstream
 consumer is enabled and ready. See [Console Service](common/console-service.md).
 
 The Control service is usable immediately after Link Establishment, subject to

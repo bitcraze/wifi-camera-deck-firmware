@@ -16,14 +16,14 @@ int main(void)
     /* Initialize board */
     board_init();
     if (!consoleservice_promote_spool_to_psram()) {
-        printf("[CONSOLE] PSRAM history allocation failed; retaining 4 KiB history\r\n");
+        printf("[CONSOLE] PSRAM allocation failed; using 4 KiB console buffer\r\n");
     }
     board_dvp_gpio_init();
 
     /* Initialize modules */
     printf("\r\nInitializing all modules...\r\n");
     led_init();
-    printf("\r\n[CONSOLE] History stream active; optional UART2 mirror TX on GPIO%u via QCC %s at 2000000 baud\r\n",
+    printf("\r\n[CONSOLE] Stdout capture active; optional UART2 copy TX on GPIO%u via QCC %s at 2000000 baud\r\n",
            (unsigned int)CAMERA_DECK_CONNECTOR_UART2_TX_PIN,
            CAMERA_DECK_CONNECTOR_UART2_DEVICE_NAME);
     printf("\r\nStarting MJPEG Camera Stream with FreeRTOS and WiFi...\r\n");

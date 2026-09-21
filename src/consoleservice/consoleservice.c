@@ -13,7 +13,7 @@ static consoleservice_spool_t s_spool;
 static consoleservice_output_ready_fn s_output_ready;
 static void *s_output_context;
 
-static size_t retained(const consoleservice_spool_t *spool)
+static size_t pending_byte_count(const consoleservice_spool_t *spool)
 {
     const uint64_t count = spool->write_position - spool->send_position;
     return count > spool->capacity ? spool->capacity : (size_t)count;
@@ -42,13 +42,13 @@ void consoleservice_write_spool(consoleservice_spool_t *spool,
 
     for (size_t i = 0u; i < length; i++) {
         /*
-         * A full ring will overwrite the oldest unsent byte. Advance the read
-         * cursor to exclude that byte even though it was never transmitted.
+         * A full spool overwrites the oldest buffered byte. Move send_position
+         * past that byte so the sender cannot read the replacement out of order.
          */
         if ((spool->write_position - spool->send_position) >= spool->capacity) {
             spool->send_position++;
             spool->lost_bytes++;
-            /* One marker per episode, until transmission catches up fully. */
+            /* Report loss once, until all buffered output enters the send queue. */
             if (!spool->loss_episode) {
                 spool->loss_episode = true;
                 spool->loss_marker_pending = true;
@@ -63,11 +63,11 @@ bool consoleservice_migrate_spool(consoleservice_spool_t *spool,
                                   uint8_t *storage,
                                   size_t capacity)
 {
-    if (spool == NULL || storage == NULL || capacity < retained(spool)) {
+    if (spool == NULL || storage == NULL || capacity < pending_byte_count(spool)) {
         return false;
     }
 
-    const size_t count = retained(spool);
+    const size_t count = pending_byte_count(spool);
     /* Preserve absolute positions while remapping slots to the new capacity. */
     for (size_t i = 0u; i < count; i++) {
         const uint64_t position = spool->send_position + i;
@@ -92,8 +92,8 @@ size_t consoleservice_peek_spool(const consoleservice_spool_t *spool,
 
     if (spool->loss_marker_pending) {
         /*
-         * The marker is synthesized outside the ring and precedes retained
-         * data. Leave it pending until transport acceptance is committed.
+         * Generate the marker before copying more buffered data. Keep the
+         * flag set until the send queue accepts the marker.
          */
         const size_t length = sizeof(s_loss_marker) - 1u < capacity
                                   ? sizeof(s_loss_marker) - 1u
@@ -105,7 +105,7 @@ size_t consoleservice_peek_spool(const consoleservice_spool_t *spool,
         return length;
     }
 
-    const size_t pending = retained(spool);
+    const size_t pending = pending_byte_count(spool);
     const size_t length = pending < capacity ? pending : capacity;
     for (size_t i = 0u; i < length; i++) {
         bytes[i] = spool->storage[(spool->send_position + i) % spool->capacity];
@@ -121,10 +121,10 @@ void consoleservice_commit_spool(consoleservice_spool_t *spool,
         return;
     }
     if (is_loss_marker) {
-        /* The marker consumes no ring bytes; the loss episode may continue. */
+        /* The marker occupies no spool storage; the loss episode may continue. */
         spool->loss_marker_pending = false;
     } else {
-        const size_t pending = retained(spool);
+        const size_t pending = pending_byte_count(spool);
         spool->send_position += length < pending ? length : pending;
     }
     if (spool->send_position == spool->write_position &&
@@ -139,7 +139,7 @@ void consoleservice_commit_spool_to_position(consoleservice_spool_t *spool,
     if (spool == NULL) {
         return;
     }
-    /* Overflow during TX may already have moved the cursor past this chunk. */
+    /* Writes while the frame waited for queue space may have overwritten this chunk. */
     if (send_position > spool->send_position) {
         spool->send_position = send_position < spool->write_position
                                    ? send_position
@@ -153,7 +153,7 @@ void consoleservice_commit_spool_to_position(consoleservice_spool_t *spool,
 
 size_t consoleservice_get_spool_pending_size(const consoleservice_spool_t *spool)
 {
-    return spool == NULL ? 0u : retained(spool);
+    return spool == NULL ? 0u : pending_byte_count(spool);
 }
 
 uint64_t consoleservice_get_spool_lost_bytes(const consoleservice_spool_t *spool)

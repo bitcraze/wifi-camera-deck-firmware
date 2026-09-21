@@ -1,61 +1,57 @@
 # Console Service 1.0
 
-The Console Service carries an ordered, best-effort console byte stream over a
-Common Link normal-service frame. Its Service Contract is
-`bitcraze.console`, version 1.0. The numeric handle is discovered from the
-session catalog and must not be treated as a well-known value.
+The Console Service sends console output from a device (the Common Link
+**Target**) to its connected host (the **Initiator**). It buffers output while
+the connection is unavailable or the receiver cannot accept more data. Buffer
+space is limited, so the service cannot guarantee complete output since startup.
 
-## Wire contract
+The service identifier is `bitcraze.console`, version 1.0. The Initiator must
+discover its numeric handle from the service catalog for each Link session.
+It must not assume a fixed handle.
 
-Version 1.0 is Target-to-Initiator only. Every normal frame payload is the next
-contiguous chunk of the stream:
+## Data format
 
-```text
-Console payload = 0..negotiated Link MTU bytes
-```
+Version 1.0 sends data only from Target to Initiator. Each Common Link
+normal-service frame contains the next chunk of console bytes, with no extra
+Console header. Its payload can contain zero bytes up to the maximum payload
+size negotiated by the Link.
 
-The stream is canonically UTF-8, but the service transports bytes rather than
-code points. A UTF-8 code point may span frames and invalid UTF-8 may be
-present. Receivers that display the stream must therefore use an incremental,
-loss-tolerant decoder. Frame boundaries do not imply lines or records.
+Output uses UTF-8, but a frame can split a character and the stream can contain
+invalid UTF-8. Display software must keep incomplete characters between frames
+and tolerate invalid sequences. A frame boundary does not mark a line ending.
 
-The service does not define CRTP packet sizes, source IDs, or enable commands.
-Those belong to an adapter above Common Link and must not constrain this wire
-contract.
+CRTP packet sizes, source identifiers, and commands to enable a viewer belong
+to adapters outside this service. They do not change the Console payload.
 
-## Retention and loss
+## Buffering and sending
 
-The producer retains console output in a bounded circular spool. It has a
-monotonic write position and send position whose lifetime is the Target
-firmware boot, not a Link session. Re-establishment therefore resumes with the
-oldest byte not yet accepted by the local transport; it never replays bytes
-already accepted in an earlier Link session.
+The Target keeps output in a buffer until its local transport accepts it.
+This is what **retained output** means in this specification. Acceptance occurs
+when the transport takes a complete encoded frame into its send queue. It does
+not confirm physical transmission or receipt by the Initiator.
 
-When the spool is full, new output overwrites the oldest unsent bytes. This is
-the service's only intentional drop point. One synthesized
-`[console data lost]` marker precedes retained data for a continuous overflow
-episode. Further overwrites do not generate more markers until the sender has
-fully caught up, which prevents marker oscillation during slow start.
+If the queue is full, the Target keeps the data for retry. After acceptance,
+the Target releases those bytes from its console buffer. Reconnecting resumes
+with the oldest bytes still buffered; it does not replay accepted bytes.
+Restarting the Target clears the buffer. Restarting or disconnecting only the
+Initiator does not.
 
-The sender advances its send position only after the complete encoded frame
-is copied into the local transport queue, transferring ownership atomically.
-A full queue leaves the item retained for retry. Acceptance does not confirm
-physical transmission or remote receipt. A later UART hardware failure halts
-the system; accepted bytes are not restored to the spool. Frame-Slot Credit controls
-whether another frame may be formed. Loss or congestion in a downstream
-transport is propagated by withholding Console receive credit rather than by
-silently discarding an accepted Console frame.
+Common Link **Frame-Slot Credit** is the receiver's permission to send frames.
+The Target must have Console credit before it forms a frame. If a downstream
+consumer cannot accept output, the Initiator must withhold Console receive
+credit instead of silently discarding accepted frames.
 
-## Camera Deck implementation profile
+## Buffer overflow
 
-For the module responsibilities, spool state, locking, and transmission
-lifecycle, see the [implementation overview](../../console-implementation.md).
+When the buffer is full, new output replaces the oldest buffered bytes. This
+is the service's only intentional discard point.
 
-The canonical stdout sink is always active, independently of the optional
-connector UART2 mirror. It starts with a 4 KiB on-chip spool before board and
-PSRAM initialization, then migrates retained bytes and positions into a
-256 KiB PSRAM spool. If PSRAM allocation fails, the early spool remains active.
+The sender inserts one `[console data lost]` marker before the remaining
+buffered output. Further overwrites do not produce another marker until the
+local transport has accepted the marker and all remaining buffered bytes. This interval is
+called a **loss episode**. A frame prepared before the overflow can precede
+the marker.
 
-The history is best effort rather than a guarantee of complete output since
-startup. Resetting the Camera Deck clears it. Resetting or disconnecting only
-the Initiator does not.
+Buffer sizes, startup capture, and hardware failure handling depend on the
+device. See the [Camera Deck implementation](../../console-implementation.md)
+for those details.

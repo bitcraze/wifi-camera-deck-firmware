@@ -29,7 +29,9 @@ typedef struct uartruntime_core_t {
     uartruntime_io_t io;
     consoleservice_spool_t *console_spool;
     uint8_t pending_console_payload[UARTLINK_NORMAL_MAX_PAYLOAD];
+    /* Position immediately after the copied data; used when the queue accepts it. */
     uint64_t pending_console_end_position;
+    /* Waiting for local send-queue acceptance, not an acknowledgment from the peer. */
     bool console_waiting_for_tx_ack;
     bool console_pending_is_loss_marker;
     uint32_t rx_bytes;

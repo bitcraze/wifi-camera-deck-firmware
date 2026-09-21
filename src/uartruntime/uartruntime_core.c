@@ -25,7 +25,7 @@ static const uartlink_service_descriptor_t s_uart_services[] = {
 
 static void runtime_clear_console_session_state(uartruntime_core_t *runtime)
 {
-    /* Only discard the pending-frame bookkeeping; the spool survives sessions. */
+    /* Clear the frame waiting for queue space. Keep the buffered console bytes. */
     runtime->pending_console_end_position = 0u;
     runtime->console_waiting_for_tx_ack = false;
     runtime->console_pending_is_loss_marker = false;
@@ -71,7 +71,7 @@ static void runtime_maybe_send_console(uartruntime_core_t *runtime)
     if (payload_limit > sizeof(runtime->pending_console_payload)) {
         payload_limit = sizeof(runtime->pending_console_payload);
     }
-    /* Snapshot bytes and their end position together, then allow writers during TX. */
+    /* Copy bytes and their end position under one lock, then allow new writes. */
     const uintptr_t lock_state = consoleservice_lock_spool();
     length = consoleservice_peek_spool(runtime->console_spool,
                                        runtime->pending_console_payload,
@@ -199,8 +199,8 @@ static void runtime_note_tx_accepted(uartruntime_core_t *runtime,
             consoleservice_commit_spool(runtime->console_spool, 0u, true);
         } else {
             /*
-             * Commit the copied chunk's end, not a length added to today's
-             * cursor: overflow may have advanced that cursor during TX.
+             * Release bytes up to the copied chunk's end. Adding its length
+             * could skip data if overflow moved send_position while waiting.
              */
             consoleservice_commit_spool_to_position(
                 runtime->console_spool,
