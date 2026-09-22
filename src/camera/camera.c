@@ -18,10 +18,27 @@
 #define printf(...) ((void)0)
 #endif
 
-#define BLOCK_NUM             2
+/* The CAM block hands the MJPEG encoder ROW_NUM lines at a time, so the frame
+ * height must be a whole number of those chunks: 720 / (8 * BLOCK_NUM) has to
+ * be an integer, which allows BLOCK_NUM 1, 2, 3, 5, 6, 9, 10, 15, 18, 30, 45
+ * or 90.
+ *
+ * BLOCK_NUM also sets how much slack the pipeline has. qcc74x_mjpeg_init()
+ * writes rows / 8 as the encoder's input block count, so BLOCK_NUM is exactly
+ * that number of buffers: at 1 there is no ping-pong at all and the CAM
+ * overwrites lines the encoder is still reading. 1280x720 at 20 fps first ran
+ * at 2 and the 640x360 mode at 40 fps needed 5. This mode runs 720 * 30 =
+ * 21600 lines/s of 1280 pixels, 1.5x the line rate of either, so 5 is kept
+ * as the largest tested value that divides 720 (720 = 18 * 40; dvp_buffer is
+ * 1280 * 2 * 40 = 100 KB of PSRAM). If the encoder falls behind, 6, 9 or 10
+ * are the next legal steps. */
+#define BLOCK_NUM             5
 #define ROW_NUM               (8 * BLOCK_NUM)
 #define CAM_FRAME_COUNT_USE   5
-#define DEFAULT_MJPEG_QUALITY 60
+/* 40 rather than 60: at 1280x720 and 30 fps, quality 60 frames (~58 KB) hit
+ * the ~11 Mbit/s ceiling of the UDP send path and delivered fps fell to 22-25.
+ * Quality 40 frames (~45 KB) stream at the full 30 fps. Measured on hardware. */
+#define DEFAULT_MJPEG_QUALITY 40
 
 static struct qcc74x_device_s *i2c0;
 static struct qcc74x_device_s *cam0;
