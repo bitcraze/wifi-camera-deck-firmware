@@ -424,7 +424,7 @@ static void expect_console(uartlink_initiator_fixture_t *fixture,
     TEST_ASSERT_BYTES_EQ((const uint8_t *)expected, payload, length);
 }
 
-static void test_console_retains_without_credit_and_retries_busy_queue(void)
+static void test_console_waits_for_credit_and_retries_busy_queue(void)
 {
     uint8_t storage[32];
     consoleservice_spool_t spool;
@@ -492,7 +492,7 @@ static void test_console_overwrite_while_queue_is_busy_preserves_new_bytes(void)
     TEST_ASSERT_EQ_INT(0u, consoleservice_get_spool_pending_size(&spool));
 }
 
-static void test_console_session_reset_retains_only_unaccepted_data(void)
+static void test_console_session_reset_resends_only_unaccepted_data(void)
 {
     uint8_t storage[32];
     consoleservice_spool_t spool;
@@ -508,7 +508,7 @@ static void test_console_session_reset_retains_only_unaccepted_data(void)
     consoleservice_write_spool(&spool, (const uint8_t *)"old", 3u);
     grant_target_tx_credit(&fixture, &runtime, console, 1u);
     expect_console(&fixture, &transport, console, "old");
-    consoleservice_write_spool(&spool, (const uint8_t *)"retained", 8u);
+    consoleservice_write_spool(&spool, (const uint8_t *)"buffered", 8u);
     transport.try_busy = true;
     grant_target_tx_credit(&fixture, &runtime, console, 1u);
     TEST_ASSERT_EQ_INT(8u, consoleservice_get_spool_pending_size(&spool));
@@ -530,7 +530,7 @@ static void test_console_session_reset_retains_only_unaccepted_data(void)
     deliver_all(&fixture, &transport);
     console = discover_console(&fixture, &runtime, &transport);
     grant_target_tx_credit(&fixture, &runtime, console, 1u);
-    expect_console(&fixture, &transport, console, "retained");
+    expect_console(&fixture, &transport, console, "buffered");
 }
 
 static void test_console_event_work_is_bounded(void)
@@ -566,9 +566,9 @@ static void test_console_event_work_is_bounded(void)
 
 int main(void)
 {
-    test_console_retains_without_credit_and_retries_busy_queue();
+    test_console_waits_for_credit_and_retries_busy_queue();
     test_console_overwrite_while_queue_is_busy_preserves_new_bytes();
-    test_console_session_reset_retains_only_unaccepted_data();
+    test_console_session_reset_resends_only_unaccepted_data();
     test_console_event_work_is_bounded();
     test_init_requires_a_nonblocking_transport_sink();
     test_receive_is_event_driven_and_opens_control_credit();

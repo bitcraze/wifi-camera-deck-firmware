@@ -26,9 +26,9 @@ to adapters outside this service. They do not change the Console payload.
 ## Buffering and sending
 
 The Target keeps output in a buffer until its local transport accepts it.
-This is what **retained output** means in this specification. Acceptance occurs
-when the transport takes a complete encoded frame into its send queue. It does
-not confirm physical transmission or receipt by the Initiator.
+Acceptance occurs when the transport takes a complete encoded frame into its
+send queue. It does not confirm physical transmission or receipt by the
+Initiator.
 
 If the queue is full, the Target keeps the data for retry. After acceptance,
 the Target releases those bytes from its console buffer. Reconnecting resumes
