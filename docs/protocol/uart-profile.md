@@ -22,14 +22,20 @@ tasks and interrupts are started.
 ## Service Catalog
 
 The Camera Deck owns an immutable catalog for the firmware lifetime. It
-currently contains `bitcraze.control`. The Target implementation currently
-allocates handle value `1`, but that value is opaque, session-scoped, and is
-not a profile-known or well-known Control binding.
+currently contains `bitcraze.control` 0.0 and `bitcraze.console` 1.0. The
+Target implementation currently allocates handles 1 and 2 respectively, but
+these values are opaque and must not be treated as profile-known bindings.
 
 Crazyflie must discover the current `bitcraze.control` handle from the Service
 Descriptor during every Link session before binding Control. The Camera Deck
 does not activate services and does not record which descriptors the Initiator
 queried.
+
+Crazyflie discovers `bitcraze.console` by its service identifier and a compatible
+major version. Console output travels from the Camera Deck to the Crazyflie.
+It starts with zero credit: the deck must wait for permission to send a frame.
+Crazyflie grants credit for its one receive slot only when the downstream
+consumer is enabled and ready. See [Console Service](common/console-service.md).
 
 The Control service is usable immediately after Link Establishment, subject to
 Frame-Slot Credit. Normal-service credit starts at zero after every accepted

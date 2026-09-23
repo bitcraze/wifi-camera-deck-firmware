@@ -13,10 +13,6 @@
 #include <string.h>
 #include <stdbool.h>
 
-#ifdef CONFIG_DISABLE_CONSOLE
-#define printf(...) ((void)0)
-#endif
-
 #define UDP_SERVER_PORT 5005
 
 #define MJPEG_SERVER_STACK_SIZE (4096)

@@ -1,67 +1,57 @@
-# Console Service
+# Console Service 1.0
 
-The Console Service carries human-readable console or log output over a common
-UART link normal-service frame. It is intended primarily for development.
+The Console Service sends console output from a device (the Common Link
+**Target**) to its connected host (the **Initiator**). It buffers output while
+the connection is unavailable or the receiver cannot accept more data. Buffer
+space is limited, so the service cannot guarantee complete output since startup.
 
-Console output is not machine-readable Control Data Model state and must not be mixed into the Control Service. Control paths may enable, disable, or configure console behavior in the future, but the console bytes themselves travel through this service.
+The service identifier is `bitcraze.console`, version 1.0. The Initiator must
+discover its numeric handle from the service catalog for each Link session.
+It must not assume a fixed handle.
 
-The Console Service is described by a Service Descriptor using the canonical Service Contract `bitcraze.console`. Its numeric service ID is an opaque local handle for the Active session.
+## Data format
 
-## Scope
+Version 1.0 sends data only from Target to Initiator. Each Common Link
+normal-service frame contains the next chunk of console bytes, with no extra
+Console header. Its payload can contain zero bytes up to the maximum payload
+size negotiated by the Link.
 
-The Console Service owns:
+Output uses UTF-8, but a frame can split a character and the stream can contain
+invalid UTF-8. Display software must keep incomplete characters between frames
+and tolerate invalid sequences. A frame boundary does not mark a line ending.
 
-- human-readable console/log byte chunks,
-- optional stream direction rules,
-- optional development-time console controls that are specific to this stream.
+CRTP packet sizes, source identifiers, and commands to enable a viewer belong
+to adapters outside this service. They do not change the Console payload.
 
-The Console Service does not own:
+## Buffering and sending
 
-- Control Data Model paths,
-- machine-readable status or events,
-- Link Management,
-- CPX/CRTP/IP routing.
+The Target keeps output in a buffer until its local transport accepts it.
+Acceptance occurs when the transport takes a complete encoded frame into its
+send queue. It does not confirm physical transmission or receipt by the
+Initiator.
 
-## Initial model
+If the queue is full, the Target keeps the data for retry. After acceptance,
+the Target releases those bytes from its console buffer. Reconnecting resumes
+with the oldest bytes still buffered; it does not replay accepted bytes.
+Restarting the Target clears the buffer. Restarting or disconnecting only the
+Initiator does not.
 
-For MVP documentation purposes, the Console Service is a simple unstructured stream split into UART frames:
+Common Link **Frame-Slot Credit** is the receiver's permission to send frames.
+The Target must have Console credit before it forms a frame. If a downstream
+consumer cannot accept output, the Initiator must withhold Console receive
+credit instead of silently discarding accepted frames.
 
-```text
-Console Service payload = console bytes
-```
+## Buffer overflow
 
-The service does not define `meta.*`, schema modules, or path/value metadata. The `meta.*` convention applies only to the Control Service.
+When the buffer is full, new output replaces the oldest buffered bytes. This
+is the service's only intentional discard point.
 
-## Backpressure
+The sender inserts one `[console data lost]` marker before the remaining
+buffered output. Further overwrites do not produce another marker until the
+local transport has accepted the marker and all remaining buffered bytes. This interval is
+called a **loss episode**. A frame prepared before the overflow can precede
+the marker.
 
-Console frames are normal-service frames and consume Frame-Slot Credit. If there is no credit, the Console Service must not send.
-
-Because console output is development-oriented and potentially high-volume, the implementation must decide where to apply throttling or dropping before it consumes link capacity. The link layer itself must not silently drop accepted frames.
-
-Recommended MVP behavior:
-
-- console disabled unless explicitly enabled for development, or enabled only in development builds,
-- bounded producer-side buffer,
-- drop or truncate console output before creating a Console Service frame if the producer buffer overflows,
-- expose any console drop counter through Control Service status if useful.
-
-Dropping console text is a Console Service/application policy decision. It is not a link-layer packet drop.
-
-## Direction
-
-Initial expected direction:
-
-```text
-Target -> Initiator: console/log output
-```
-
-A future interactive console could add Initiator-to-Target input, but this is
-not part of the MVP.
-
-## Open details
-
-- Whether console is enabled by default in development builds.
-- Whether console output is line-oriented or arbitrary bytes.
-- Maximum console frame payload policy.
-- Drop/truncation counters and where to expose them.
-- Whether future interactive input is needed.
+Buffer sizes, startup capture, and hardware failure handling depend on the
+device. See the [Camera Deck implementation](../../console-implementation.md)
+for those details.

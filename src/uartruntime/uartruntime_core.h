@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "uartlink.h"
+#include "consoleservice.h"
 #include "uartruntime.h"
 
 /* Atomically accepts a complete packet or returns busy without side effects. */
@@ -24,8 +25,15 @@ typedef enum uartruntime_core_tx_result_t {
 
 typedef struct uartruntime_core_t {
     uartlink_link_endpoint_t endpoint;
-    uartlink_service_state_t service_states[1u];
+    uartlink_service_state_t service_states[2u];
     uartruntime_io_t io;
+    consoleservice_spool_t *console_spool;
+    uint8_t pending_console_payload[UARTLINK_NORMAL_MAX_PAYLOAD];
+    /* Position immediately after the copied data; used when the queue accepts it. */
+    uint64_t pending_console_end_position;
+    /* Waiting for local send-queue acceptance, not an acknowledgment from the peer. */
+    bool console_waiting_for_tx_ack;
+    bool console_pending_is_loss_marker;
     uint32_t rx_bytes;
     uint32_t tx_bytes;
     uint32_t rx_overflows;
@@ -41,6 +49,10 @@ typedef struct uartruntime_core_t {
 
 int32_t uartruntime_core_init(uartruntime_core_t *runtime,
                               const uartruntime_io_t *io);
+
+int32_t uartruntime_core_init_with_console(uartruntime_core_t *runtime,
+                                           const uartruntime_io_t *io,
+                                           consoleservice_spool_t *console_spool);
 
 /* Called from the dedicated UART RX task with an ordered byte span. */
 void uartruntime_core_receive(uartruntime_core_t *runtime,

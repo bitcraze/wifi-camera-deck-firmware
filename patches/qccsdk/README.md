@@ -37,3 +37,9 @@ The register tables live in the project tree and are exposed to the SDK build th
 New sensors are appended to `sensor_list[]` so that probe order for already-supported sensors does not change.
 
 The scanner writes `init_list` as one uninterrupted I2C burst and has no way to express a delay between register writes, so a sensor table added here must not require one.
+
+### `0002-console-output-hook.patch`
+
+Adds a weak byte-output hook to the SDK libc console path. The Camera Deck
+overrides it to retain stdout independently of the optional connector UART2
+mirror. The hook also works while no UART console device is configured.

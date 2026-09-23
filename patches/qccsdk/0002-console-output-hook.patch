@@ -1,0 +1,193 @@
+diff --git a/components/libc/printf.c b/components/libc/printf.c
+index f2737cc4..35f23699 100644
+--- a/components/libc/printf.c
++++ b/components/libc/printf.c
+@@ -10,17 +10,29 @@
+ 
+ struct qcc74x_device_s *console = NULL;
+ 
+-int putchar(int c)
++__attribute__((weak)) void qcc74x_console_write(const uint8_t *bytes, size_t length)
+ {
++    (void)bytes;
++    (void)length;
++}
++
++static void console_write(const uint8_t *bytes, size_t length)
++{
++    qcc74x_console_write(bytes, length);
+     if (console == NULL) {
+-        return EOF;
++        return;
+     }
+-
+ #ifdef CONFIG_CONSOLE_WO
+-    qcc74x_wo_uart_putchar(console, (uint8_t)c);
++    qcc74x_wo_uart_put(console, (uint8_t *)bytes, length);
+ #else
+-    qcc74x_uart_putchar(console, (uint8_t)c);
++    qcc74x_uart_put(console, (uint8_t *)bytes, length);
+ #endif
++}
++
++int putchar(int c)
++{
++    const uint8_t byte = (uint8_t)c;
++    console_write(&byte, 1u);
+ 
+     return c;
+ }
+@@ -35,15 +47,7 @@ int puts(const char *c)
+ 
+     len = strlen(c);
+ 
+-    if (console == NULL) {
+-        return 0;
+-    }
+-
+-#ifdef CONFIG_CONSOLE_WO
+-    qcc74x_wo_uart_put(console, (uint8_t *)c, len);
+-#else
+-    qcc74x_uart_put(console, (uint8_t *)c, len);
+-#endif
++    console_write((const uint8_t *)c, len);
+ 
+     return len;
+ }
+@@ -58,15 +62,7 @@ int putstring(const char *c)
+ 
+     len = strlen(c);
+ 
+-    if (console == NULL) {
+-        return 0;
+-    }
+-
+-#ifdef CONFIG_CONSOLE_WO
+-    qcc74x_wo_uart_put(console, (uint8_t *)c, len);
+-#else
+-    qcc74x_uart_put(console, (uint8_t *)c, len);
+-#endif
++    console_write((const uint8_t *)c, len);
+ 
+     return len;
+ }
+@@ -78,10 +74,6 @@ int printf(const char *fmt, ...)
+     int len;
+     va_list ap;
+ 
+-    if (console == NULL) {
+-        return 0;
+-    }
+-
+     va_start(ap, fmt);
+     len = vsnprintf(print_buf, sizeof(print_buf), fmt, ap);
+     va_end(ap);
+@@ -94,11 +86,7 @@ int printf(const char *fmt, ...)
+     }
+ #endif 
+ 
+-#ifdef CONFIG_CONSOLE_WO
+-    qcc74x_wo_uart_put(console, (uint8_t *)print_buf, len);
+-#else
+-    qcc74x_uart_put(console, (uint8_t *)print_buf, len);
+-#endif
++    console_write((const uint8_t *)print_buf, len);
+ 
+     return len;
+ }
+@@ -109,10 +97,6 @@ int printf(const char *fmt, ...)
+     int len;
+     va_list ap;
+ 
+-    if (console == NULL) {
+-        return 0;
+-    }
+-
+     va_start(ap, fmt);
+     
+ #if CONFIG_ATMOUDLE
+diff --git a/components/libc/vprintf.c b/components/libc/vprintf.c
+index 822e839f..9334a601 100644
+--- a/components/libc/vprintf.c
++++ b/components/libc/vprintf.c
+@@ -6,7 +6,22 @@
+ #include "stdarg.h"
+ 
+ extern struct qcc74x_device_s *console;
++extern void qcc74x_console_write(const uint8_t *bytes, size_t length);
++
+ 
+ #if defined(CONFIG_VSNPRINTF_NANO) && CONFIG_VSNPRINTF_NANO
++static void console_write(const uint8_t *bytes, size_t length)
++{
++    qcc74x_console_write(bytes, length);
++    if (console == NULL) {
++        return;
++    }
++#ifdef CONFIG_CONSOLE_WO
++    qcc74x_wo_uart_put(console, (uint8_t *)bytes, length);
++#else
++    qcc74x_uart_put(console, (uint8_t *)bytes, length);
++#endif
++}
++
+ int vprintf(const char *fmt, va_list ap)
+ {
+@@ -13,19 +28,11 @@ int vprintf(const char *fmt, va_list ap)
+     char print_buf[512];
+     int len;
+ 
+-    if (console == NULL) {
+-        return 0;
+-    }
+-
+     len = vsnprintf(print_buf, sizeof(print_buf), fmt, ap);
+ 
+     len = (len > sizeof(print_buf)) ? sizeof(print_buf) : len;
+ 
+-#ifdef CONFIG_CONSOLE_WO
+-    qcc74x_wo_uart_put(console, (uint8_t *)print_buf, len);
+-#else
+-    qcc74x_uart_put(console, (uint8_t *)print_buf, len);
+-#endif
++    console_write((const uint8_t *)print_buf, len);
+ 
+     return len;
+ }
+@@ -35,10 +42,6 @@ int vprintf(const char *fmt, va_list ap)
+ {
+     int len;
+ 
+-    if (console == NULL) {
+-        return 0;
+-    }
+-
+     len = console_vsnprintf(fmt, ap);
+ 
+     return len;
+diff --git a/components/libc/vsnprintf.c b/components/libc/vsnprintf.c
+index 503d9e54..7735fb29 100644
+--- a/components/libc/vsnprintf.c
++++ b/components/libc/vsnprintf.c
+@@ -225,8 +225,14 @@ static inline void out_buffer(char character, void* buffer, size_t idx, size_t m
+ 
+ // uart device output
+ extern struct qcc74x_device_s *console;
++extern void qcc74x_console_write(const uint8_t *bytes, size_t length);
+ static inline void out_console(char character, void* buffer, size_t idx, size_t maxlen)
+ {
++  const uint8_t byte = (uint8_t)character;
++  qcc74x_console_write(&byte, 1u);
++  if (console == NULL) {
++    return;
++  }
+ #ifdef CONFIG_CONSOLE_WO
+   qcc74x_wo_uart_putchar(console, character);
+ #else
+@@ -1095,4 +1101,4 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
+ int console_vsnprintf(const char *fmt, va_list args)
+ {
+   return __vsnprintf(out_console, NULL, 0, fmt, args);
+-}
+\ No newline at end of file
++}

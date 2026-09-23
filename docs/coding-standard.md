@@ -8,7 +8,7 @@ This document applies to application software.
 - Types use `snake_case_t`; functions use `snake_case`; macros and enum constants use `UPPER_SNAKE_CASE`.
 - Variables use `snake_case`. File-scope statics are prefixed `s_`; globals are prefixed `g_`. Struct members use plain `snake_case`.
 - Public functions follow `<module>_<verb>_<object>` (e.g. `camera_get_queue`, `camera_get_total_frames`). Use `get`/`set` for retrieval and configuration.
-  - `<module>_init` and `<module>_start` are exempt from the verb-object suffix.
+  - Initialization functions named `<module>_init` or `<module>_init_<qualifier>` and functions named `<module>_start` are exempt from the verb-object suffix.
   - SDK callouts are exempt.
 
 ## Files
@@ -19,7 +19,10 @@ This document applies to application software.
 
 ## Types
 
-- Use fixed-width types (`uint8_t`, `int32_t`, etc. from `<stdint.h>`) for application values. Use `size_t` for object sizes, array capacities, and standard C or SDK interfaces where it is the natural type. SDK-defined types (e.g. `BaseType_t`, `QueueHandle_t`) are also allowed.
+- Use fixed-width integer types (`uint8_t`, `int32_t`, etc. from `<stdint.h>`) for integer variables by default, with the exceptions below.
+- Use `size_t` for object sizes, buffer capacities, lengths, and array indices.
+- Use `bool` for boolean values.
+- Use the types required by standard C and SDK interfaces, including SDK-defined types (e.g. `BaseType_t`, `QueueHandle_t`) and `uintptr_t` for saved interrupt state when required by the SDK.
 
 ## Formatting
 
@@ -57,13 +60,15 @@ This document applies to application software.
 
 ## Error handling
 
-All initialization failures (task creation, queue creation, mutex creation, etc.) must halt with `while (1) {}`. The task creation pattern extends to all critical init:
+Initialization failures that prevent required firmware operation (task creation, queue creation, mutex creation, etc.) must halt with `while (1) {}`. The task creation pattern extends to all critical init:
 ```c
 if (xTaskCreate(my_task, "my_task", STACK_SIZE, NULL, TASK_PRIORITY_MY_MODULE, NULL) != pdPASS) {
     printf("Failed to create my_task!\r\n");
     while (1) {}
 }
 ```
+
+An explicitly documented best-effort initialization may instead continue in its defined degraded mode. For example, if Console Service PSRAM promotion cannot allocate its larger spool, the service retains its functional 4 KiB on-chip spool.
 
 Runtime error handling is TBD.
 

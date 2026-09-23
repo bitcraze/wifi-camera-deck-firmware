@@ -16,10 +16,6 @@
 #include <string.h>
 #include <stdbool.h>
 
-#ifdef CONFIG_DISABLE_CONSOLE
-#define printf(...) ((void)0)
-#endif
-
 #define WIFI_SSID     CAMERA_DECK_WIFI_SSID
 #define WIFI_PASSWORD CAMERA_DECK_WIFI_PASSWORD
 
