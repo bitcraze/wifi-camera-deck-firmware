@@ -36,7 +36,7 @@ This layer knows nothing about which paths exist. It only turns bytes into a
 
 ## 3. Value encoding and decoding
 
-Values are converted between the wire TLV format and a typed C value:
+Values are converted between the wire Type Length Value (TLV) format and a typed C value:
 
 ```c
 typedef struct {
@@ -294,6 +294,11 @@ the linker merges the input sections into one output section and their names
 are lost.
 
 ## Future improvements
+
+### Generic function
+
+Can we find a generic function for set and get, so that it is easy to
+register a static variable?
 
 ### Variable convenience macro
 
