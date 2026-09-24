@@ -309,6 +309,8 @@ argument value TLV. Other trailing bytes are malformed.
 `ERROR.detail` is UTF-8 diagnostic text without a NUL terminator. It is not a
 stable machine-readable API and may be empty.
 
+### Error codes
+
 V1 error codes:
 
 ```text
