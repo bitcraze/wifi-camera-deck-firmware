@@ -73,9 +73,6 @@ The registry is a set of entries, one per exposed path. Each entry defines:
 - **get_fn**: a get function, or `NULL`
 - **set_fn**: a set function, or `NULL`
 
-TODO: type is used to guarantuee correct type - not for converting. There might be 
-a need for self in the function call to check type.
-
 ```c
 typedef uint8_t (*controlservice_get_fn)(controlservice_value_t *out);
 typedef uint8_t (*controlservice_set_fn)(const controlservice_value_t *in);
@@ -134,33 +131,7 @@ entry, backed by functions.
 The error codes used by the handlers are the v1 error codes defined in
 [Error codes](common/control-service.md#error-codes).
 
-## 7. Get and set functions
-
-All entries are backed by functions, also when reading or writing a value is
-only a memory copy. This gives the handlers a single code path, and leaves
-concurrency to the module that owns the value. For example, changing a value
-might have no effect unless it is acted on - this is something that the
-set function could do or queue.
-
-Rules:
-
-- The return value is `0` on success, otherwise a `CONTROLSERVICE_ERROR_*`
-  code.
-- The get function receives `out` with `out->type` already set to the entry's
-  type. It only fills in the value (and `len` for string and bytes).
-- The set function receives a value that already has the entry's type. It only
-  has to check the range and meaning. TODO: When?
-- Functions run in the UART runtime's receive context while the runtime lock
-  is held. They must be short and non-blocking, and must not call
-  `uartruntime_send_wait()` or anything else that waits for the UART runtime.
-  Work that takes time is handed over to the owning task, for example by
-  storing the new value atomically or posting it to a queue. TODO: This is guideline
-- The value is read or written from the runtime context while its owner may
-  be using it. On the 32-bit QCC743, Aligned values up to 32 bits can be 
-  accessed directly; 64-bit, string and bytes values need a lock or another way
-  to access them atomically. TODO: This is guideline
-
-## 8. Registration
+## 7. Registration
 
 Entries are registered with section-based registration. Each entry is placed
 in its own linker section, and the linker collects the sections into one
@@ -292,6 +263,73 @@ ASSERT((__controlservice_end - __controlservice_start) % 16 == 0,
 The optional build step works on the object files, not the final ELF, because
 the linker merges the input sections into one output section and their names
 are lost.
+
+## API for the control service
+
+This section covers how a developer should register entries for use
+with the control service.
+
+### How to register an entry
+
+1. Include `controlservice.h` in the source file that owns the value.
+2. Write a get function, a set function, or both, following the guidelines
+   below. They can be `static`.
+3. Register the path with `SL_CONTROL_FN` at file scope. Pass `NULL` for a
+   function that is not used.
+
+```c
+#include "controlservice.h"
+
+static uint8_t mjpeg_quality = 80;
+
+static uint8_t get_mjpeg_quality(controlservice_value_t *out)
+{
+    out->u8 = mjpeg_quality;
+    return 0;
+}
+
+static uint8_t set_mjpeg_quality(const controlservice_value_t *in)
+{
+    if (in->u8 < 1 || in->u8 > 100) {
+        return CONTROLSERVICE_ERROR_INVALID_VALUE;
+    }
+    mjpeg_quality = in->u8;
+    return 0;
+}
+
+SL_CONTROL_FN("stream.mjpeg_quality", U8, get_mjpeg_quality, set_mjpeg_quality);
+```
+
+No other file needs to change. The linker adds the entry to the table, and
+the startup self-check reports a bad or duplicate path.
+
+### Guidelines for implementing get and set functions
+
+This section is not the design of the control service, but 
+
+All entries are backed by functions, also when reading or writing a value is
+only a memory copy. This gives the handlers a single code path, and leaves
+concurrency to the module that owns the value. For example, changing a value
+might have no effect unless it is acted on - this is something that the
+set function could do or queue.
+
+Rules:
+
+- The return value is `0` on success, otherwise a `CONTROLSERVICE_ERROR_*`
+  code.
+- The get function receives `out` with `out->type` already set to the entry's
+  type. It only fills in the value (and `len` for string and bytes).
+- The set function receives a value that already has the entry's type. It only
+  has to check the range and meaning.
+- Functions run in the UART runtime's receive context while the runtime lock
+  is held. They must be short and non-blocking, and must not call
+  `uartruntime_send_wait()` or anything else that waits for the UART runtime.
+  Work that takes time is handed over to the owning task, for example by
+  storing the new value atomically or posting it to a queue.
+- The value is read or written from the runtime context while its owner may
+  be using it. On the 32-bit QCC743, Aligned values up to 32 bits can be 
+  accessed directly; 64-bit, string and bytes values need a lock or another way
+  to access them atomically.
 
 ## Future improvements
 
