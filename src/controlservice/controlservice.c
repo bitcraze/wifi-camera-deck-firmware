@@ -28,25 +28,44 @@ static bool is_segment_body(uint8_t ch)
     return is_segment_start(ch) || ch == (uint8_t)'_';
 }
 
+/**
+ * @brief Parse a length-prefixed path at *cursor in message.
+ *
+ * The encoding is one length byte followed by that many path bytes. The
+ * path must be one or more dot-separated segments, each starting with
+ * [a-z0-9] and continuing with [a-z0-9_] (e.g. "meta.schema_modules").
+ *
+ * @param message     Buffer holding the encoded message.
+ * @param message_len Total length of message in bytes.
+ * @param cursor      In: offset of the length byte.
+ *                    Out: offset just past the path on success; may be
+ *                    partially advanced on failure.
+ * @param path        Out: points to the path bytes inside message (not
+ *                    copied, not NUL-terminated).
+ * @param path_len    Out: length of the path in bytes.
+ *
+ * @return true if a well-formed path was found, false if the message is
+ *         truncated or the path is empty or malformed.
+ */
 static bool parse_path(const uint8_t *message,
                        uint16_t message_len,
-                       uint16_t *offset,
+                       uint16_t *cursor,
                        const uint8_t **path,
                        uint8_t *path_len)
 {
     bool segment_start = true;
 
-    if (*offset >= message_len) {
+    if (*cursor >= message_len) {
         return false;
     }
 
-    *path_len = message[*offset];
-    *offset = (uint16_t)(*offset + 1u);
-    if (*path_len == 0u || *path_len > message_len - *offset) {
+    *path_len = message[*cursor];
+    *cursor = (uint16_t)(*cursor + 1u);
+    if (*path_len == 0u || *path_len > message_len - *cursor) {
         return false;
     }
 
-    *path = &message[*offset];
+    *path = &message[*cursor];
     for (uint8_t i = 0u; i < *path_len; i++) {
         const uint8_t ch = (*path)[i];
 
@@ -66,23 +85,44 @@ static bool parse_path(const uint8_t *message,
         return false;
     }
 
-    *offset = (uint16_t)(*offset + *path_len);
+    *cursor = (uint16_t)(*cursor + *path_len);
     return true;
 }
 
-static bool validate_value(const uint8_t *message, uint16_t message_len, uint16_t *offset)
+/**
+ * @brief Validate a type-length-value encoded value at *cursor in message.
+ *
+ * The encoding is one type byte, one length byte, then that many payload
+ * bytes. The length must match the type: 0 for null, 1 for bool (false or
+ * true only), u8 and i8, 2 for u16 and i16, 4 for u32, i32 and ipv4, and
+ * 8 for u64 and i64. String payloads may be any length but must not
+ * contain NUL bytes. Bytes payloads may be any length and content.
+ *
+ * The value is only checked, not decoded or copied.
+ *
+ * @param message     Buffer holding the encoded message.
+ * @param message_len Total length of message in bytes.
+ * @param cursor      In: offset of the type byte (must be <= message_len).
+ *                    Out: offset just past the payload on success; may be
+ *                    partially advanced on failure.
+ *
+ * @return true if a well-formed value was found, false if the message is
+ *         truncated, the type is unknown, or the length or payload is
+ *         invalid for the type.
+ */
+static bool is_value_valid(const uint8_t *message, uint16_t message_len, uint16_t *cursor)
 {
     uint8_t type;
     uint8_t len;
 
-    if ((uint16_t)(message_len - *offset) < 2u) {
+    if ((uint16_t)(message_len - *cursor) < 2u) {
         return false;
     }
 
-    type = message[*offset];
-    len = message[(uint16_t)(*offset + 1u)];
-    *offset = (uint16_t)(*offset + 2u);
-    if (len > message_len - *offset) {
+    type = message[*cursor];
+    len = message[(uint16_t)(*cursor + 1u)];
+    *cursor = (uint16_t)(*cursor + 2u);
+    if (len > message_len - *cursor) {
         return false;
     }
 
@@ -94,8 +134,8 @@ static bool validate_value(const uint8_t *message, uint16_t message_len, uint16_
         break;
     case CONTROLSERVICE_VALUE_TYPE_BOOL:
         if (len != 1u ||
-            (message[*offset] != CONTROLSERVICE_VALUE_BOOL_FALSE &&
-             message[*offset] != CONTROLSERVICE_VALUE_BOOL_TRUE)) {
+            (message[*cursor] != CONTROLSERVICE_VALUE_BOOL_FALSE &&
+             message[*cursor] != CONTROLSERVICE_VALUE_BOOL_TRUE)) {
             return false;
         }
         break;
@@ -126,7 +166,7 @@ static bool validate_value(const uint8_t *message, uint16_t message_len, uint16_
         break;
     case CONTROLSERVICE_VALUE_TYPE_STRING:
         for (uint8_t i = 0u; i < len; i++) {
-            if (message[(uint16_t)(*offset + i)] == 0u) {
+            if (message[(uint16_t)(*cursor + i)] == 0u) {
                 return false;
             }
         }
@@ -137,7 +177,7 @@ static bool validate_value(const uint8_t *message, uint16_t message_len, uint16_
         return false;
     }
 
-    *offset = (uint16_t)(*offset + len);
+    *cursor = (uint16_t)(*cursor + len);
     return true;
 }
 
@@ -145,6 +185,11 @@ static bool path_is_schema_modules(const uint8_t *path, uint8_t path_len)
 {
     return path_len == sizeof(s_schema_modules_path) &&
            memcmp(path, s_schema_modules_path, sizeof(s_schema_modules_path)) == 0;
+}
+
+static bool has_trailing_bytes(uint16_t message_len, uint16_t cursor)
+{
+    return cursor != message_len;
 }
 
 static bool write_error(uint8_t request_id,
@@ -189,11 +234,12 @@ bool controlservice_handle_request_message(const uint8_t *request,
                                            size_t response_capacity,
                                            uint16_t *response_len)
 {
-    uint16_t offset = 2u;
+    uint16_t cursor = 2u;
     const uint8_t *path = NULL;
     uint8_t path_len = 0u;
     uint8_t kind = 0u;
     uint8_t request_id = 0u;
+    bool is_path_well_formed = false;
 
     if (response_len == NULL) {
         return false;
@@ -210,8 +256,9 @@ bool controlservice_handle_request_message(const uint8_t *request,
 
     switch (kind) {
     case CONTROLSERVICE_OP_GET:
-        if (!parse_path(request, request_len, &offset, &path, &path_len) ||
-            offset != request_len) {
+        is_path_well_formed = parse_path(request, request_len, &cursor, &path, &path_len);
+        if (!is_path_well_formed ||
+            has_trailing_bytes(request_len, cursor)) {
             return write_error(request_id,
                                CONTROLSERVICE_ERROR_MALFORMED_MESSAGE,
                                response,
@@ -233,9 +280,10 @@ bool controlservice_handle_request_message(const uint8_t *request,
                            response_len);
 
     case CONTROLSERVICE_OP_SET:
-        if (!parse_path(request, request_len, &offset, &path, &path_len) ||
-            !validate_value(request, request_len, &offset) ||
-            offset != request_len) {
+        is_path_well_formed = parse_path(request, request_len, &cursor, &path, &path_len);
+        if (!is_path_well_formed ||
+            !is_value_valid(request, request_len, &cursor) ||
+            has_trailing_bytes(request_len, cursor)) {
             return write_error(request_id,
                                CONTROLSERVICE_ERROR_MALFORMED_MESSAGE,
                                response,
@@ -250,21 +298,22 @@ bool controlservice_handle_request_message(const uint8_t *request,
                            response_len);
 
     case CONTROLSERVICE_OP_CMD:
-        if (!parse_path(request, request_len, &offset, &path, &path_len)) {
+        is_path_well_formed = parse_path(request, request_len, &cursor, &path, &path_len);
+        if (!is_path_well_formed) {
             return write_error(request_id,
                                CONTROLSERVICE_ERROR_MALFORMED_MESSAGE,
                                response,
                                response_capacity,
                                response_len);
         }
-        if (offset < request_len && !validate_value(request, request_len, &offset)) {
+        if (has_trailing_bytes(request_len, cursor) && !is_value_valid(request, request_len, &cursor)) {
             return write_error(request_id,
                                CONTROLSERVICE_ERROR_MALFORMED_MESSAGE,
                                response,
                                response_capacity,
                                response_len);
         }
-        if (offset != request_len) {
+        if (has_trailing_bytes(request_len, cursor)) {
             return write_error(request_id,
                                CONTROLSERVICE_ERROR_MALFORMED_MESSAGE,
                                response,
