@@ -30,8 +30,38 @@ pre-contract implementation marker used during bring-up. A peer must not treat
 The current Camera Deck firmware advertises `bitcraze.control` as version `0.0`
 while it implements only a bring-up subset of this document. In particular, a
 `0.0` implementation is not required to provide all stable v1 behavior such as
-full UTF-8 string validation, the complete stable error taxonomy, writable
-paths, command paths, notifications, or full path/value validation.
+full UTF-8 string validation, the complete stable error taxonomy, command
+paths, notifications, or full path/value validation.
+
+Scope of `bitcraze.control` version `0.0`:
+
+IT request operations:
+
+```text
+GET      read a path
+SET      update a writable path
+```
+
+TI response kinds:
+
+```text
+OK        operation completed without a returned value
+VALUE     operation completed with a returned value
+ERROR     operation failed
+```
+
+Paths:
+
+- Only full paths are supported. A request must name the complete path to a
+  single variable.
+- No Schema Modules are implemented or agreed on. `meta.schema_modules` is not
+  provided.
+- There is no table of contents; paths cannot be enumerated or discovered
+  through the Control Service.
+- There are no opaque handles to paths; paths are always identified by their
+  ASCII path string.
+
+`CMD` and `NOTIFY` are not part of `0.0`.
 
 This document preserves the intended stable `bitcraze.control` 1.0 direction;
 features not implemented by a `0.0` peer are future/stable-contract behavior,
@@ -455,3 +485,44 @@ with at least two bytes receives `ERROR unknown_operation` using that Request ID
 Link Faults are reserved for link-contract violations such as corrupted frames,
 oversized frames, service handles absent from the Active Service Catalog, or
 malformed Link Management traffic.
+
+## C API
+
+The C API has to define these parts:
+
+GET:
+path
+type
+getFunction
+
+getFunction has to return the correct type
+
+SET:
+path
+type
+setFunction
+
+setFunction has to return error values in a correct way
+
+Open questions:
+Can we define multiple ways of defining a path? Simple paths which match directly an internal variable, or more advanced which link to get and set functions (appropiate for mjpeg_quality, which needs to call a function to actually update the quality)
+How do we allow a developer to quickly add paramaters to watch or set? -debug service?
+
+Where do we define which schema a namespace implements? - skip schemas for now
+
+It seems to make sense to have a prefix for syslink macros (SL_)
+
+Hypothesis A (crazyflie-like):
+
+SL_CONTROL_NAMESPACE(stream);
+SL_CONTROL(u8, mjpeg_quality, current_mjpeg_quality, rw); // exposed as stream.mjpeg_quality. rw means both read and write access
+
+Hypothesis B (at declaration):
+
+SL_CONTROL_RW(stream) static uint8_t current_mjpeg_quality; // exposed as stream.current_mjpeg_quality
+
+Should we implement:
+SL_DEBUG static uint8_t current_mjpeg_quality; //exposed as camera.current_mjpeg_quality, where "camera" comes from translation unit
+
+Hypothesis C (function links):
+SL_CONTROL()
