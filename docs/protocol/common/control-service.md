@@ -265,18 +265,18 @@ the Control Service message.
 
 ```text
 GET:
-  kind:u8 = 0x01
+  operation:u8 = 0x01
   request_id:u8
   path
 
 SET:
-  kind:u8 = 0x02
+  operation:u8 = 0x02
   request_id:u8
   path
   value
 
 CMD:
-  kind:u8 = 0x03
+  operation:u8 = 0x03
   request_id:u8
   path
   [argument_value]
