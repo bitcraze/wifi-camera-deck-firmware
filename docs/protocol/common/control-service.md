@@ -317,11 +317,16 @@ V1 error codes:
 0x03  unknown_path
 0x04  unsupported_value_type
 0x05  invalid_value
-0x06  read_only
+0x06  operation_not_supported
 0x07  command_rejected
 0x08  busy
 0x09  internal_error
 ```
+
+`unknown_operation` means the operation byte is not a known IT request
+operation. `operation_not_supported` means the path exists but does not support
+the requested operation, for example `SET` on a read-only path, `GET` on a
+write-only path, or `CMD` on a state path.
 
 ## Request ID
 
