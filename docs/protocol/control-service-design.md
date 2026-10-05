@@ -69,7 +69,7 @@ only work with `controlservice_value_t` and do not depend on specific types.
 The registry is a set of entries, one per exposed path. Each entry defines:
 
 - **path**: the full ASCII path string, e.g. `"stream.mjpeg_quality"`
-- **type**: the value type code, e.g. `CONTROLSERVICE_VALUE_TYPE_U8`
+- **type**: the value type code, e.g. `CONTROLSERVICE_VALUE_TYPE_U8` (defined in [value.h](../../src/controlservice/value.h))
 - **get_fn**: a get function, or `NULL`
 - **set_fn**: a set function, or `NULL`
 - **ctx**: a context pointer that is passed to `get_fn` and `set_fn`, or `NULL`
@@ -164,15 +164,15 @@ An entry is registered with a complete path. The macro does not build the
 path from parts:
 
 ```c
-SL_CONTROL("stream.mjpeg_quality", U8, get_fn, set_fn, ctx);
+SL_CONTROL("stream.mjpeg_quality", CONTROLSERVICE_VALUE_TYPE_U8, get_fn, set_fn,
+           ctx);
 ```
 
 Arguments:
 
 - **path**: the complete path as a string literal
-- **type**: the suffix of a `CONTROLSERVICE_VALUE_TYPE_*` constant, e.g. `U8`.
-  The preprocessor cannot change case, so the suffix is written exactly as in
-  the constant name.
+- **type**: the value type code, written as the full constant, e.g.
+  `CONTROLSERVICE_VALUE_TYPE_U8`
 - **get**, **set**: the get and set functions, or `NULL`
 - **ctx**: the context pointer passed to the functions, or `NULL`
 
@@ -200,7 +200,7 @@ Definition:
         __attribute__((used, aligned(4), section(".controlservice." path_))) = { \
         .path     = path_,                                                     \
         .path_len = sizeof(path_) - 1,                                         \
-        .type     = CONTROLSERVICE_VALUE_TYPE_##type_,                         \
+        .type     = type_,                                                     \
         .get_fn   = get,                                                       \
         .set_fn   = set,                                                       \
         .ctx      = ctx_,                                                      \
@@ -259,6 +259,8 @@ order a `memcmp`-based binary search needs. If two translation units register
 the same path, both sections have the same name and end up next to each other
 after sorting.
 
+TODO: Two entries with the same path is not allowed.
+
 ### Checks
 
 Path syntax, uniqueness and table layout cannot be fully checked by the C
@@ -270,7 +272,7 @@ host tests:
 | Path is a string literal | Compile time | String concatenation in `section()` and `sizeof(path_)` fail otherwise |
 | Path is not empty | Compile time | `_Static_assert` in `SL_CONTROL` |
 | Path length fits in `path_len` (`u8`) | Compile time | `_Static_assert` in `SL_CONTROL` |
-| Type code exists | Compile time | `CONTROLSERVICE_VALUE_TYPE_##type_` is an undefined identifier otherwise |
+| Type code exists | Compile time | A misspelled `CONTROLSERVICE_VALUE_TYPE_*` constant is an undefined identifier. Any other integer expression is accepted. |
 | Get and set functions match the signatures | Compile time | Assignment to `controlservice_get_fn` / `controlservice_set_fn` fields |
 | Variable passed to `SL_CONTROL_VAR` or `SL_CONTROL_U8_RANGE` has the C type of the value type | Compile time | `_Generic` check in the macro |
 | Entry size is a multiple of the section alignment, so there are no gaps | Compile time | `_Static_assert(sizeof(controlservice_entry_t) % 4 == 0)` in the registry |
@@ -375,6 +377,8 @@ uint8_t controlservice_u8_range_set(void *ctx, const controlservice_value_t *in)
 }
 ```
 
+TODO: do we have to define a set of functions for each type? (Like here u8)
+
 `SL_CONTROL_U8_RANGE(path, var, min, max)` creates the range struct next to
 the entry:
 
@@ -392,8 +396,8 @@ the entry:
     static const controlservice_u8_range_t controlservice_range_##id = {       \
         .var = &(var_), .min = (min_), .max = (max_),                          \
     };                                                                         \
-    SL_CONTROL(path_, U8, controlservice_u8_range_get,                         \
-               controlservice_u8_range_set,                                    \
+    SL_CONTROL(path_, CONTROLSERVICE_VALUE_TYPE_U8,                            \
+               controlservice_u8_range_get, controlservice_u8_range_set,       \
                (void *)&controlservice_range_##id)
 ```
 
@@ -485,7 +489,8 @@ static uint8_t set_mjpeg_quality(void *ctx, const controlservice_value_t *in)
     return 0;
 }
 
-SL_CONTROL_FN("stream.mjpeg_quality", U8, get_mjpeg_quality, set_mjpeg_quality);
+SL_CONTROL_FN("stream.mjpeg_quality", CONTROLSERVICE_VALUE_TYPE_U8,
+              get_mjpeg_quality, set_mjpeg_quality);
 ```
 
 ##### Guidelines for implementing get and set functions
