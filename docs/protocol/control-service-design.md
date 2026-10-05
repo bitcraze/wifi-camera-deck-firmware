@@ -8,6 +8,27 @@ Schema Modules are out of scope for now. The only exception is that
 `meta.schema_modules` is provided and returns an empty table, see
 [Entries and the registry](#4-entries-and-the-registry).
 
+## Definitions
+
+**Entry**:
+One registered path of the Control Service, with its value type and what can
+be done with it.
+
+**Entry table**:
+All entries, as one array.
+
+**Registry**:
+The part of the Control Service that holds the entry table and finds the entry
+for a path.
+
+**Registration macro**:
+A macro that a programmer writes in application code to make a value available
+as a path of the Control Service.
+
+**Entry macro**:
+The one macro that creates an entry in the entry table. Only the
+registration macros use it.
+
 ## Overview
 
 The Control Service exposes values in the firmware to a client as paths, e.g.
@@ -935,7 +956,7 @@ or the value is computed.
 2. Register the path with `CONTROL_FN`. Pass `NULL` for a function that is
    not used.
 
-A computed value that can only be read. The set function is `NULL`:
+Example: A computed value that can only be read. The set function is `NULL`:
 
 ```c
 static uint8_t get_wifi_connected(void *ctx, controlservice_value_t *out)
@@ -949,7 +970,7 @@ CONTROL_FN("wifi.connected", CONTROLSERVICE_VALUE_TYPE_BOOL,
            get_wifi_connected, NULL);
 ```
 
-A value where the set function checks the new value and then acts on it:
+Example: A value where the set function checks the new value and then acts on it:
 
 ```c
 #define AP_BLINK_PERIOD_MIN_MS 100u
