@@ -54,14 +54,16 @@ Paths:
 
 - Only full paths are supported. A request must name the complete path to a
   single variable.
-- No Schema Modules are implemented or agreed on. `meta.schema_modules` is not
-  provided.
+- No Schema Modules are implemented or agreed on. `meta.schema_modules` is
+  provided and returns an empty table (`count = 0`), so an Initiator can use it
+  to probe the Control Service.
 - There is no table of contents; paths cannot be enumerated or discovered
   through the Control Service.
 - There are no opaque handles to paths; paths are always identified by their
   ASCII path string.
 
-`CMD` and `NOTIFY` are not part of `0.0`.
+`CMD` and `NOTIFY` are not part of `0.0`. A `0.0` Target answers a `CMD`
+request with `ERROR unknown_operation`.
 
 This document preserves the intended stable `bitcraze.control` 1.0 direction;
 features not implemented by a `0.0` peer are future/stable-contract behavior,
