@@ -108,6 +108,18 @@ unit addressed to the Control Service handle to
 the payload. The Control Service fills in a response buffer, and the runtime
 sends it back on the same service handle.
 
+The runtime passes the payload size that was negotiated for the Link as the
+capacity of the response buffer, from `uartlink_get_negotiated_payload()`. It
+does not pass the size of its own buffer, which is larger. A response that the
+Control Service writes then always fits in one Link unit, so the send is never
+refused because of its size.
+
+The Crazyflie negotiates a payload of 64 bytes. A request or a response is
+then at most 64 bytes.
+
+The Control Service only sees a buffer and a capacity. It does not call
+`uartlink` and does not know about the negotiated payload.
+
 ## 2. Control Service message parsing
 
 `controlservice_handle_request_message()` parses the message header:
@@ -291,7 +303,16 @@ it, and only accepts a `VALUE` response with a well-formed table.
    write-only paths.
 3. Set `out.type` to the entry's type and call `get_fn(entry->ctx, &out)`. A
    non-zero return is sent as `ERROR` with that code.
-4. Encode the value and send `VALUE`.
+4. Encode the value. If it does not fit in the response buffer →
+   `ERROR internal_error`.
+5. Send `VALUE`.
+
+An `ERROR` response is 4 bytes, and the smallest payload that a Link can
+negotiate is 31 bytes, so the `ERROR` response always fits. Every request with
+a `request_id` therefore gets a response. This matters because the runtime
+only gives the client new control credit after a response has been sent: a
+response that could not be sent would block the Control Service until the Link
+is established again.
 
 ## 6. SET handler
 
@@ -316,13 +337,40 @@ Entries are registered with section-based registration. Each entry is placed
 in its own linker section, and the linker collects the sections into one
 contiguous table.
 
-- entries are declared next to the code they expose, and the get and set
-  functions can be `static`
-- `SORT_BY_NAME` sorts the entries by path, which allows binary search
-- requires a change to the linker script `bsp/camera_deck/qcc743_flash.ld`, see
-  [Linking](#linking)
-- the table is created by the linker, so a host build needs either its own
-  table or a linker script fragment
+### Why section-based registration
+
+An entry is declared at file scope, next to the code that owns the value. No C
+file defines the entry table. The linker builds it from the entries of all
+modules, as `const` data in flash.
+
+Two other ways to build the entry table were considered:
+
+| Alternative | How it works | Why it was not chosen |
+| --- | --- | --- |
+| A central table | One C file holds an array with all entries | Every new path means an edit in that file. The variables and functions of every module have to be reachable from it, so they cannot be `static`. |
+| Registration at runtime | Each module calls a function at startup to add its entries | The table uses RAM, it needs a fixed maximum size or dynamic memory, and every module needs an init call that runs before the first request. |
+
+What section-based registration gives:
+
+- A path is registered in one line, in the file that owns the value. No other
+  file is edited.
+- The variables and the get and set functions can be `static`.
+- Nothing is registered at runtime. The table uses no RAM and needs no init
+  order between modules.
+- `SORT_BY_NAME` sorts the entries by path, which allows binary search later.
+
+What it costs:
+
+- The linker script has to collect the sections, see [Linking](#linking).
+- The C compiler cannot check that paths are valid and unique across files.
+  A build step does that, see [Checks](#checks).
+- A host build has no entry table from the linker. A host test either defines
+  its own table or is linked with a linker script fragment.
+- The entry macro relies on GCC attributes (`section`, `used`, `aligned`).
+
+The decision is hard to change later. The registration lines are spread over
+every module that exposes a value, and a central table would need all of them
+moved into one file.
 
 ### Entry macro
 
@@ -470,6 +518,7 @@ and host tests:
 | Table size is a multiple of the entry size | Link time | `ASSERT` in the linker script |
 | Path syntax: `segment("." segment)*`, segment `[a-z0-9][a-z0-9_]*` | Build step | A script lists the `.controlservice.*` section names in the compiled application code and validates each path |
 | Paths are unique | Build step | The same script fails if a path occurs more than once |
+| A value that does not fit in the response gives `ERROR internal_error` | Host test | A GET is handled with a response capacity that is smaller than the value |
 | Lookup and handler logic | Host test | The registry is given a pointer and a count, so it can be tested with hand-written tables |
 | Get and set functions for variables return only `0` or `invalid_value` | Host test | Each function is called with values inside and outside its range |
 | Macros produce one sorted table with no gaps | Host test | One test registers paths with the macros and is linked with a linker script fragment |
@@ -809,6 +858,17 @@ registration of a variable with that type.
 - A range struct is 24 bytes of flash on the 32-bit target.
 - Each entry is 4 bytes larger because of `ctx`, also for entries that do not
   use it.
+- A message has to fit in the payload that is negotiated for the Link, see
+  [Link dispatch](#1-link-dispatch). This limits what is worth registering:
+  - A string or bytes value that does not fit in one `VALUE` response cannot
+    be read. A `VALUE` response is 4 bytes plus the value, and a value that
+    does not fit is answered with `ERROR internal_error`, see
+    [GET handler](#5-get-handler).
+  - A request that is longer than the negotiated payload does not arrive. The
+    Link rejects it before the Control Service sees it, so the Control Service
+    has nothing to handle. A GET request is 3 bytes plus the path, and a SET
+    request is 5 bytes plus the path and the value. A path has to be short
+    enough for both to fit.
 
 ## API for the control service
 
