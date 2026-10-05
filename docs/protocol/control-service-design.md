@@ -56,7 +56,7 @@ path is in its entry.
   section named after the path. The linker sorts the sections and collects
   them into one contiguous table in flash. Nothing is registered at runtime,
   and no central list of paths has to be edited.
-- `SL_CONTROL` is the entry macro. It is the only macro that creates an
+- `CONTROL` is the entry macro. It is the only macro that creates an
   entry. Programmers do not use it directly. They use the three
   [registration macros](#8-registration-macros), which call it.
 - What the C compiler cannot check is checked later. The checks are spread
@@ -79,9 +79,9 @@ next one:
 | Layer | What it does | Interface to the next layer |
 | --- | --- | --- |
 | 1. Wire | Parses requests and encodes responses | `controlservice_value_t` |
-| 2. Handlers and registry | Looks up the path, checks the access and the value type, and calls the entry | `controlservice_entry_t` with `get_fn`, `set_fn` and `ctx`, created by the entry macro `SL_CONTROL` |
+| 2. Handlers and registry | Looks up the path, checks the access and the value type, and calls the entry | `controlservice_entry_t` with `get_fn`, `set_fn` and `ctx`, created by the entry macro `CONTROL` |
 | 3. Get and set functions | Read or write one value | The `controlservice_get_fn` and `controlservice_set_fn` signatures |
-| 4. Registration macros | Create the entry for a value | `SL_CONTROL_VAR`, `SL_CONTROL_RANGE` and `SL_CONTROL_FN` |
+| 4. Registration macros | Create the entry for a value | `CONTROL_VAR`, `CONTROL_RANGE` and `CONTROL_FN` |
 
 Layers 3 and 4 are written to be easy to read, not to be generic: the
 functions for variables are written out once per value type. They can be
@@ -95,9 +95,9 @@ A developer picks one of the three registration macros, see
 
 | Macro | Use |
 | --- | --- |
-| `SL_CONTROL_VAR(path, var, access)` | A plain variable. The value type is taken from the C type. `access` is `R`, `W` or `RW`. |
-| `SL_CONTROL_RANGE(path, var, min, max)` | A variable with a range check on SET. The value type is taken from the C type. |
-| `SL_CONTROL_FN(path, type, get, set)` | Get and set functions written for this entry. |
+| `CONTROL_VAR(path, var, access)` | A plain variable. The value type is taken from the C type. `access` is `R`, `W` or `RW`. |
+| `CONTROL_RANGE(path, var, min, max)` | A variable with a range check on SET. The value type is taken from the C type. |
+| `CONTROL_FN(path, type, get, set)` | Get and set functions written for this entry. |
 
 ## 1. Link dispatch
 
@@ -187,7 +187,7 @@ The value type codes are plain constants in
 
 ### Value types in version 0.0
 
-| Value type | `SL_CONTROL_VAR`, `SL_CONTROL_RANGE` | `SL_CONTROL_FN` | On the wire |
+| Value type | `CONTROL_VAR`, `CONTROL_RANGE` | `CONTROL_FN` | On the wire |
 | --- | --- | --- | --- |
 | `BOOL`, `U8`, `I8`, `U16`, `I16`, `U32`, `I32` | Yes | Yes | Decoded and encoded |
 | `U64`, `I64` | No, compile error | Yes, the functions handle the locking | Decoded and encoded |
@@ -272,7 +272,7 @@ see [Checks](#checks) for what that requires.
 `meta.*` paths are registered like any other entry, backed by functions.
 
 `meta.schema_modules` is provided in version `0.0`. It is a read-only entry of
-type `BYTES`, registered with `SL_CONTROL_FN`, and returns an empty schema
+type `BYTES`, registered with `CONTROL_FN`, and returns an empty schema
 module table (`count = 0`). The Crazyflie firmware sends
 `GET meta.schema_modules` as its probe of the Control Service after binding
 it, and only accepts a `VALUE` response with a well-formed table.
@@ -314,7 +314,7 @@ contiguous table.
 
 ### Entry macro
 
-`SL_CONTROL` is the entry macro. It creates one entry in the table. It is the
+`CONTROL` is the entry macro. It creates one entry in the table. It is the
 only macro that does, and it is only used by the
 [registration macros](#8-registration-macros), not by application code.
 
@@ -322,7 +322,7 @@ An entry is created with a complete path. The macro does not build the
 path from parts:
 
 ```c
-SL_CONTROL("stream.mjpeg_quality", CONTROLSERVICE_VALUE_TYPE_U8, get_fn, set_fn,
+CONTROL("stream.mjpeg_quality", CONTROLSERVICE_VALUE_TYPE_U8, get_fn, set_fn,
            ctx);
 ```
 
@@ -337,13 +337,13 @@ Arguments:
 Definition:
 
 ```c
-#define SL_CONTROL(path_, type_, get, set, ctx)                                \
-    SL_CONTROL_(path_, type_, get, set, ctx, __COUNTER__)
+#define CONTROL(path_, type_, get, set, ctx)                                   \
+    CONTROL_(path_, type_, get, set, ctx, __COUNTER__)
 
-#define SL_CONTROL_(path_, type_, get, set, ctx, id)                           \
-    SL_CONTROL__(path_, type_, get, set, ctx, id)
+#define CONTROL_(path_, type_, get, set, ctx, id)                              \
+    CONTROL__(path_, type_, get, set, ctx, id)
 
-#define SL_CONTROL__(path_, type_, get, set, ctx_, id)                         \
+#define CONTROL__(path_, type_, get, set, ctx_, id)                            \
     _Static_assert(sizeof(path_) > 1, "control path is empty");                \
     _Static_assert(sizeof(path_) - 1 <= UINT8_MAX, "control path too long");   \
     static const controlservice_entry_t controlservice_entry_##id              \
@@ -376,7 +376,7 @@ Definition:
   to be registered.
 - A path built from parts, such as a namespace and a name, can be added later
   as a separate registration macro that builds the string literal and calls
-  `SL_CONTROL`.
+  `CONTROL`.
 
 ### Linking
 
@@ -408,7 +408,7 @@ The registry and the handlers do not reference them, so they
 link on the host without a linker script. This makes testing easier.
 
 This only works if the entries follow each other with no gaps. Every entry
-therefore has to have the same size and alignment, and `SL_CONTROL` must be
+therefore has to have the same size and alignment, and `CONTROL` must be
 the only way to place an object in a `.controlservice.*` section.
 
 `SORT_BY_NAME` sorts by section name, which is `.controlservice.` followed by
@@ -428,13 +428,13 @@ and host tests:
 | Check | Where | How |
 | --- | --- | --- |
 | Path is a string literal | Compile time | String concatenation in `section()` and `sizeof(path_)` fail otherwise |
-| Path is not empty | Compile time | `_Static_assert` in `SL_CONTROL` |
-| Path length fits in `path_len` (`u8`) | Compile time | `_Static_assert` in `SL_CONTROL` |
+| Path is not empty | Compile time | `_Static_assert` in `CONTROL` |
+| Path length fits in `path_len` (`u8`) | Compile time | `_Static_assert` in `CONTROL` |
 | Type code exists | Compile time | A misspelled `CONTROLSERVICE_VALUE_TYPE_*` constant is an undefined identifier. Any other integer expression is accepted. |
 | Get and set functions match the signatures | Compile time | Assignment to `controlservice_get_fn` / `controlservice_set_fn` fields |
-| Variable passed to `SL_CONTROL_VAR` or `SL_CONTROL_RANGE` has a supported C type | Compile time | `_Generic` without `default` in `CONTROLSERVICE_TYPE_OF` |
-| Access passed to `SL_CONTROL_VAR` is `R`, `W` or `RW` | Compile time | Any other word is pasted into an identifier that does not exist |
-| Range passed to `SL_CONTROL_RANGE` has `min` not greater than `max` | Compile time | `_Static_assert` in the macro |
+| Variable passed to `CONTROL_VAR` or `CONTROL_RANGE` has a supported C type | Compile time | `_Generic` without `default` in `CONTROLSERVICE_TYPE_OF` |
+| Access passed to `CONTROL_VAR` is `R`, `W` or `RW` | Compile time | Any other word is pasted into an identifier that does not exist |
+| Range passed to `CONTROL_RANGE` has `min` not greater than `max` | Compile time | `_Static_assert` in the macro |
 | Entry size is a multiple of the section alignment, so there are no gaps | Compile time | `_Static_assert(sizeof(controlservice_entry_t) % 4 == 0)` in the registry |
 | Table size is a multiple of the entry size | Link time | `ASSERT` in the linker script |
 | Path syntax: `segment("." segment)*`, segment `[a-z0-9][a-z0-9_]*` | Build step | A script lists the `.controlservice.*` section names in the object files and validates each path |
@@ -477,29 +477,29 @@ code to register a path. There are three:
 
 | Registration macro | Registers |
 | --- | --- |
-| `SL_CONTROL_FN(path, type, get, set)` | Get and set functions that are written for this entry |
-| `SL_CONTROL_VAR(path, var, access)` | A plain variable |
-| `SL_CONTROL_RANGE(path, var, min, max)` | A variable with a range check on SET |
+| `CONTROL_FN(path, type, get, set)` | Get and set functions that are written for this entry |
+| `CONTROL_VAR(path, var, access)` | A plain variable |
+| `CONTROL_RANGE(path, var, min, max)` | A variable with a range check on SET |
 
-Each of them calls the [entry macro](#entry-macro) `SL_CONTROL` to create the
+Each of them calls the [entry macro](#entry-macro) `CONTROL` to create the
 entry. How a programmer uses them is described in
 [API for the control service](#api-for-the-control-service).
 
-### `SL_CONTROL_FN`
+### `CONTROL_FN`
 
-`SL_CONTROL_FN` registers get and set functions that are written for one
+`CONTROL_FN` registers get and set functions that are written for one
 entry. It takes the value type as an argument and sets `ctx` to `NULL`:
 
 ```c
-#define SL_CONTROL_FN(path_, type_, get, set)                                  \
-    SL_CONTROL(path_, type_, get, set, NULL)
+#define CONTROL_FN(path_, type_, get, set)                                     \
+    CONTROL(path_, type_, get, set, NULL)
 ```
 
 `NULL` is passed for a function that the entry does not have.
 
 ### Get and set functions for variables
 
-`SL_CONTROL_VAR` and `SL_CONTROL_RANGE` do not take functions as arguments.
+`CONTROL_VAR` and `CONTROL_RANGE` do not take functions as arguments.
 Many entries only copy a variable, or copy it after a range check. These
 entries do not get functions of their own. The Control Service has one set of
 get and set functions per value type, and each function finds its variable
@@ -591,7 +591,7 @@ for seven value types.
 
 ### Taking the type from the variable
 
-`SL_CONTROL_VAR` and `SL_CONTROL_RANGE` do not take a value type. The type code and the
+`CONTROL_VAR` and `CONTROL_RANGE` do not take a value type. The type code and the
 functions are looked up from the C type of the variable with `_Generic`. Each
 lookup is a table with one line per type:
 
@@ -629,16 +629,16 @@ There are five tables: `CONTROLSERVICE_TYPE_OF`, `CONTROLSERVICE_VAR_GET_FN_OF`,
   does a `const` variable, also with access `R`, since `const uint8_t *` does
   not match `uint8_t *`.
 - Each C type gives exactly one value type. A `uint32_t` is always `U32`. An
-  `IPV4` entry is registered with `SL_CONTROL_FN`.
+  `IPV4` entry is registered with `CONTROL_FN`.
 - Changing the C type of a variable changes the value type that the entry
   reports to clients, with no change at the registration line.
 - An enum variable may fail to compile. The integer type an enum is compatible
   with is chosen by the compiler, and it is not always the type that
   `uint32_t` is defined as. Use a fixed-width integer variable instead.
 
-### `SL_CONTROL_VAR`
+### `CONTROL_VAR`
 
-`SL_CONTROL_VAR(path, var, access)` registers a plain variable. It passes
+`CONTROL_VAR(path, var, access)` registers a plain variable. It passes
 `&(var)` as `ctx`:
 
 ```c
@@ -650,8 +650,8 @@ There are five tables: `CONTROLSERVICE_TYPE_OF`, `CONTROLSERVICE_VAR_GET_FN_OF`,
 #define CONTROLSERVICE_SET_IF_W(fn)  fn
 #define CONTROLSERVICE_SET_IF_RW(fn) fn
 
-#define SL_CONTROL_VAR(path_, var_, access_)                                   \
-    SL_CONTROL(path_, CONTROLSERVICE_TYPE_OF(var_),                            \
+#define CONTROL_VAR(path_, var_, access_)                                      \
+    CONTROL(path_, CONTROLSERVICE_TYPE_OF(var_),                               \
                CONTROLSERVICE_GET_IF_##access_(CONTROLSERVICE_VAR_GET_FN_OF(var_)), \
                CONTROLSERVICE_SET_IF_##access_(CONTROLSERVICE_VAR_SET_FN_OF(var_)), \
                &(var_))
@@ -670,24 +670,24 @@ with `##`. Any other word, such as `RO`, gives an identifier that does not
 exist and fails to compile. The argument is always required, so the access of
 a plain variable is visible at every registration line.
 
-### `SL_CONTROL_RANGE`
+### `CONTROL_RANGE`
 
-`SL_CONTROL_RANGE(path, var, min, max)` registers a variable with a range. It
+`CONTROL_RANGE(path, var, min, max)` registers a variable with a range. It
 creates the range struct next to the entry. The path is always read-write:
 
 ```c
-#define SL_CONTROL_RANGE(path_, var_, min_, max_)                              \
-    SL_CONTROL_RANGE_(path_, var_, min_, max_, __COUNTER__)
+#define CONTROL_RANGE(path_, var_, min_, max_)                                 \
+    CONTROL_RANGE_(path_, var_, min_, max_, __COUNTER__)
 
-#define SL_CONTROL_RANGE_(path_, var_, min_, max_, id)                         \
-    SL_CONTROL_RANGE__(path_, var_, min_, max_, id)
+#define CONTROL_RANGE_(path_, var_, min_, max_, id)                            \
+    CONTROL_RANGE__(path_, var_, min_, max_, id)
 
-#define SL_CONTROL_RANGE__(path_, var_, min_, max_, id)                        \
+#define CONTROL_RANGE__(path_, var_, min_, max_, id)                           \
     _Static_assert((min_) <= (max_), "range min is greater than max");         \
     static const controlservice_range_t controlservice_range_##id = {          \
         .var = &(var_), .min = (min_), .max = (max_),                          \
     };                                                                         \
-    SL_CONTROL(path_, CONTROLSERVICE_TYPE_OF(var_),                            \
+    CONTROL(path_, CONTROLSERVICE_TYPE_OF(var_),                               \
                CONTROLSERVICE_RANGE_GET_FN_OF(var_),                           \
                CONTROLSERVICE_RANGE_SET_FN_OF(var_),                           \
                (void *)&controlservice_range_##id)
@@ -712,11 +712,11 @@ registration of a variable with that type.
 
 - The set functions for variables only store the value. When a new value must
   be acted on, for example by notifying the owning task, write functions for
-  that entry and register them with `SL_CONTROL_FN`.
+  that entry and register them with `CONTROL_FN`.
 - The concurrency rule in the guidelines applies: direct access is only safe
   for aligned values up to 32 bits. `U64` and `I64` variables need a
-  lock, so `SL_CONTROL_VAR` and `SL_CONTROL_RANGE` do not accept them. They
-  are registered with `SL_CONTROL_FN`.
+  lock, so `CONTROL_VAR` and `CONTROL_RANGE` do not accept them. They
+  are registered with `CONTROL_FN`.
 - A limit that does not fit the type of the variable, such as 300 for a
   `uint8_t`, is accepted. The range is then wider than the type can reach.
 - A range struct is 24 bytes of flash on the 32-bit target.
@@ -740,7 +740,7 @@ path fails the build, see [Checks](#checks).
 ```c
 static uint32_t frame_count;
 
-SL_CONTROL_VAR("stream.frame_count", frame_count, R);
+CONTROL_VAR("stream.frame_count", frame_count, R);
 ```
 
 - The last argument is the access: `R` for read-only, `W` for write-only or
@@ -755,7 +755,7 @@ SL_CONTROL_VAR("stream.frame_count", frame_count, R);
 ```c
 static uint8_t max_mjpeg_quality = 60;
 
-SL_CONTROL_RANGE("stream.max_mjpeg_quality", max_mjpeg_quality, 10, 100);
+CONTROL_RANGE("stream.max_mjpeg_quality", max_mjpeg_quality, 10, 100);
 ```
 
 - The variable must be `static` or global, and not `const`.
@@ -771,7 +771,7 @@ or the value is computed.
 
 1. Write a get function, a set function, or both, following the guidelines
    below. They can be `static`, and can ignore `ctx`.
-2. Register the path with `SL_CONTROL_FN`. Pass `NULL` for a function that is
+2. Register the path with `CONTROL_FN`. Pass `NULL` for a function that is
    not used.
 
 ```c
@@ -795,7 +795,7 @@ static uint8_t set_mjpeg_quality(void *ctx, const controlservice_value_t *in)
     return 0;
 }
 
-SL_CONTROL_FN("stream.mjpeg_quality", CONTROLSERVICE_VALUE_TYPE_U8,
+CONTROL_FN("stream.mjpeg_quality", CONTROLSERVICE_VALUE_TYPE_U8,
               get_mjpeg_quality, set_mjpeg_quality);
 ```
 
