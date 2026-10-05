@@ -6,14 +6,14 @@ functions that a path refers to.
 
 Schema Modules are out of scope for now. The only exception is that
 `meta.schema_modules` is provided and returns an empty table, see
-[Path registry and lookup](#4-path-registry-and-lookup).
+[Entries and the registry](#4-entries-and-the-registry).
 
 ## Overview
 
 The Control Service exposes values in the firmware to a client as paths, e.g.
 `stream.mjpeg_quality`. A client reads a value with `GET` and writes it with
 `SET`. The design has two parts: the request path, which every request passes
-through at runtime, and registration, which builds the table of paths at
+through at runtime, and registration, which builds the entry table at
 build time.
 
 ### Request path
@@ -37,8 +37,8 @@ UART Link unit
   does not know which paths exist.
 - [Value encoding and decoding](#3-value-encoding-and-decoding) converts
   between the wire format and `controlservice_value_t`, a typed C value.
-- The [path registry](#4-path-registry-and-lookup) is a table with one entry
-  per path. An entry holds the path, the value type, a get function, a set
+- The [entry table](#4-entries-and-the-registry) has one entry per path, and
+  the registry finds the entry for a path. An entry holds the path, the value type, a get function, a set
   function and a context pointer. Which functions are present gives the
   access: read-only, write-only or read-write.
 - The [GET handler](#5-get-handler) and the [SET handler](#6-set-handler) look
@@ -57,7 +57,7 @@ path is in its entry.
   them into one contiguous table in flash. Nothing is registered at runtime,
   and no central list of paths has to be edited.
 - `CONTROL` is the entry macro. It is the only macro that creates an
-  entry. Programmers do not use it directly. They use the three
+  entry. Programmers do not use it directly. They use the four
   [registration macros](#8-registration-macros), which call it.
 - What the C compiler cannot check is checked later. The checks are spread
   over compile time, a build step, link time and host tests. The build step
@@ -81,7 +81,7 @@ next one:
 | 1. Wire | Parses requests and encodes responses | `controlservice_value_t` |
 | 2. Handlers and registry | Looks up the path, checks the access and the value type, and calls the entry | `controlservice_entry_t` with `get_fn`, `set_fn` and `ctx`, created by the entry macro `CONTROL` |
 | 3. Get and set functions | Read or write one value | The `controlservice_get_fn` and `controlservice_set_fn` signatures |
-| 4. Registration macros | Create the entry for a value | `CONTROL_VAR`, `CONTROL_RANGE` and `CONTROL_FN` |
+| 4. Registration macros | Create the entry for a value | `CONTROL_VAR`, `CONTROL_RANGE`, `CONTROL_FN` and `CONTROL_DEBUG` |
 
 Layers 3 and 4 are written to be easy to read, not to be generic: the
 functions for variables are written out once per value type. They can be
@@ -90,7 +90,7 @@ to any registration line.
 
 ### Registering an entry
 
-A developer picks one of the three registration macros, see
+A developer picks one of the four registration macros, see
 [API for the control service](#api-for-the-control-service):
 
 | Macro | Use |
@@ -98,6 +98,7 @@ A developer picks one of the three registration macros, see
 | `CONTROL_VAR(path, var, access)` | A plain variable. The value type is taken from the C type. `access` is `R`, `W` or `RW`. |
 | `CONTROL_RANGE(path, var, min, max)` | A variable with a range check on SET. The value type is taken from the C type. |
 | `CONTROL_FN(path, type, get, set)` | Get and set functions written for this entry. |
+| `CONTROL_DEBUG(var)` | A variable to watch or change during development. The path is `debug.` followed by the name of the variable. |
 
 ## 1. Link dispatch
 
@@ -198,9 +199,11 @@ The value type codes are plain constants in
 `NULL` value is answered with `ERROR unsupported_value_type` and not with
 `ERROR malformed_message`.
 
-## 4. Path registry and lookup
+## 4. Entries and the registry
 
-The registry is a set of entries, one per exposed path. Each entry defines:
+The entry table is a set of entries, one per exposed path. The registry is the
+part of the Control Service that holds the entry table and finds the entry for
+a path. Each entry defines:
 
 - **path**: the full ASCII path string, e.g. `"stream.mjpeg_quality"`
 - **type**: the value type code, e.g. `CONTROLSERVICE_VALUE_TYPE_U8`, see
@@ -220,8 +223,12 @@ typedef struct {
     controlservice_get_fn get_fn;  // NULL if not readable
     controlservice_set_fn set_fn;  // NULL if not writable
     void *ctx;                     // passed to get_fn and set_fn
-} controlservice_entry_t; //NOTE: Only applies to get and set - different name?
+} controlservice_entry_t;
 ```
+
+An entry is a path, not an operation. `get_fn` and `set_fn` are what can be
+done with the path. Commands will add a function field to the same struct, see
+[Control Service message parsing](#2-control-service-message-parsing).
 
 Access is given by which functions are present: `get_fn` only is read-only,
 `set_fn` only is write-only, and both is read-write.
@@ -253,8 +260,8 @@ void controlservice_registry_init(const controlservice_entry_t *table,
                                   size_t count);
 ```
 
-The firmware passes the table that the linker builds, see
-[Linking](#linking). A host test passes an array that it defines itself. 
+The firmware passes the table that the linker builds, in
+`controlservice_init()`, see [Linking](#linking). A host test passes an array that it defines itself. 
 Lookup and the handlers work on the table that was passed in.
 
 Lookup:
@@ -299,6 +306,10 @@ it, and only accepts a `VALUE` response with a well-formed table.
 The error codes used by the handlers are the v1 error codes defined in
 [Error codes](common/control-service.md#error-codes).
 
+The handlers send the code that a get or set function returns unchanged. They
+do not check that it is one of the codes a function is allowed to return, see
+[Guidelines for implementing get and set functions](#guidelines-for-implementing-get-and-set-functions).
+
 ## 7. Entry table
 
 Entries are registered with section-based registration. Each entry is placed
@@ -308,7 +319,8 @@ contiguous table.
 - entries are declared next to the code they expose, and the get and set
   functions can be `static`
 - `SORT_BY_NAME` sorts the entries by path, which allows binary search
-- requires a change to `bsp/camera_deck/qcc743_flash.ld`
+- requires a change to the linker script `bsp/camera_deck/qcc743_flash.ld`, see
+  [Linking](#linking)
 - the table is created by the linker, so a host build needs either its own
   table or a linker script fragment
 
@@ -392,20 +404,41 @@ __controlservice_end = .;
 `KEEP` and the `used` attribute stop `--gc-sections` and LTO from removing
 entries that nothing references.
 
+The table is only added to `qcc743_flash.ld`, which is the linker script that
+the firmware is built with. The BSP has two more linker scripts,
+`qcc743_chip_psram.ld` (selected by `CONFIG_PSRAM_COPY_CODE`) and
+`qcc743_lp.ld` (selected by `CONFIG_LPAPP`). They do not have the table. A
+build with one of them fails at link time with an undefined reference to
+`__controlservice_start`. The table then has to be added to that script too,
+in a section that stays in flash.
+
 The firmware sees the table as an array and passes it to the registry at
-startup:
+startup. This is done by `controlservice_init()`, which is alone in its own
+unit, `src/controlservice/controlservice_table.c`:
 
 ```c
 extern const controlservice_entry_t __controlservice_start[];
 extern const controlservice_entry_t __controlservice_end[];
 
-controlservice_registry_init(__controlservice_start,
-                             (size_t)(__controlservice_end - __controlservice_start));
+void controlservice_init(void)
+{
+    controlservice_registry_init(
+        __controlservice_start,
+        (size_t)(__controlservice_end - __controlservice_start));
+}
 ```
 
-The two symbols are only referenced by the firmware code that makes this call.
-The registry and the handlers do not reference them, so they
-link on the host without a linker script. This makes testing easier.
+`main.c` calls `controlservice_init()` together with the init functions of the
+other modules, before `uartruntime_start()`, so the table is set before the
+first request can arrive.
+
+`controlservice_table.c` is the only file that references the two symbols, and
+it is only built into the firmware. The registry and the handlers do not
+reference the symbols, so they link on the host without a linker script, and
+the host tests leave this one file out. This makes testing easier.
+
+If `controlservice_init()` is not called, the registry has an empty table and
+every path is answered with `ERROR unknown_path`.
 
 This only works if the entries follow each other with no gaps. Every entry
 therefore has to have the same size and alignment, and `CONTROL` must be
@@ -416,8 +449,6 @@ the path. The table is therefore in the byte order of the paths, which is the
 order a `memcmp`-based binary search needs. If two translation units register
 the same path, both sections have the same name and end up next to each other
 after sorting.
-
-TODO: Two entries with the same path is not allowed.
 
 ### Checks
 
@@ -437,14 +468,25 @@ and host tests:
 | Range passed to `CONTROL_RANGE` has `min` not greater than `max` | Compile time | `_Static_assert` in the macro |
 | Entry size is a multiple of the section alignment, so there are no gaps | Compile time | `_Static_assert(sizeof(controlservice_entry_t) % 4 == 0)` in the registry |
 | Table size is a multiple of the entry size | Link time | `ASSERT` in the linker script |
-| Path syntax: `segment("." segment)*`, segment `[a-z0-9][a-z0-9_]*` | Build step | A script lists the `.controlservice.*` section names in the object files and validates each path |
+| Path syntax: `segment("." segment)*`, segment `[a-z0-9][a-z0-9_]*` | Build step | A script lists the `.controlservice.*` section names in the compiled application code and validates each path |
 | Paths are unique | Build step | The same script fails if a path occurs more than once |
 | Lookup and handler logic | Host test | The registry is given a pointer and a count, so it can be tested with hand-written tables |
+| Get and set functions for variables return only `0` or `invalid_value` | Host test | Each function is called with values inside and outside its range |
 | Macros produce one sorted table with no gaps | Host test | One test registers paths with the macros and is linked with a linker script fragment |
 
-The build step runs as part of the firmware build, not only in `just ci`, so
-it cannot be skipped. A failure fails the build. How the script is hooked into
-the SDK build is not decided.
+The build step is a shell script, `scripts/check-control-paths.sh`. It runs as
+a pre-link command in the project's `CMakeLists.txt`, just before the firmware
+ELF is linked:
+
+- It runs for every firmware build, with `just build` and with plain `make`,
+  so it cannot be skipped.
+- On a failure the link does not run. No ELF and no `.bin` file are produced,
+  so there is no image that `just flash` or `just bootload` could use.
+- The script reads the section names from `libapp.a`, the static library that
+  all application sources are built into, with the `readelf` of the SDK
+  toolchain. It needs no other tools than the shell.
+
+TODO: The pre-link command has not been tried with the CMake setup of the SDK.
 
 There is no self-check of the table at startup. Lookup is a linear search, so
 the faults that the build step cannot see do not give wrong answers:
@@ -466,23 +508,24 @@ ASSERT((__controlservice_end - __controlservice_start) % 20 == 0,
        "controlservice table is not a multiple of the entry size")
 ```
 
-The build step works on the object files, not the final ELF, because
-the linker merges the input sections into one output section and their names
-are lost.
+The build step works on `libapp.a`, not the final ELF, because the linker
+merges the input sections into one output section and their names are lost.
 
 ## 8. Registration macros
 
 The registration macros are the macros that a programmer uses in application
-code to register a path. There are three:
+code to register a path. There are four:
 
 | Registration macro | Registers |
 | --- | --- |
 | `CONTROL_FN(path, type, get, set)` | Get and set functions that are written for this entry |
 | `CONTROL_VAR(path, var, access)` | A plain variable |
 | `CONTROL_RANGE(path, var, min, max)` | A variable with a range check on SET |
+| `CONTROL_DEBUG(var)` | A plain variable for development, under the path `debug.<var>` |
 
-Each of them calls the [entry macro](#entry-macro) `CONTROL` to create the
-entry. How a programmer uses them is described in
+`CONTROL_FN`, `CONTROL_VAR` and `CONTROL_RANGE` call the
+[entry macro](#entry-macro) `CONTROL` to create the entry. `CONTROL_DEBUG`
+calls `CONTROL_VAR`. How a programmer uses them is described in
 [API for the control service](#api-for-the-control-service).
 
 ### `CONTROL_FN`
@@ -697,6 +740,50 @@ The range struct is `const` and stays in flash. The cast to `void *` only
 removes `const` for passing it through `ctx`; the range functions never write
 to the struct.
 
+### `CONTROL_DEBUG`
+
+`CONTROL_DEBUG(var)` registers a plain variable for development. It takes only
+the variable. The path is `debug.` followed by the name of the variable, and
+the access is read-write:
+
+```c
+#define CONTROL_DEBUG(var_) CONTROL_VAR("debug." #var_, var_, RW)
+```
+
+`#var_` turns the name of the variable into a string literal, and the compiler
+joins it with `"debug."`. The result is still a string literal, so it can be
+used as the path of the entry.
+
+```c
+static uint8_t s_fps_divider = 1;
+
+CONTROL_DEBUG(s_fps_divider);   // registers the path debug.s_fps_divider
+```
+
+- Everything that holds for `CONTROL_VAR` holds here: the supported C types,
+  no range check, and no notification of the owner of the variable.
+- The name of the variable is used as it is written, including an `s_` prefix.
+- The name has to be a valid path segment. A name with an upper-case letter
+  fails the path syntax check in the build.
+- Two variables with the same name in different files give the same path,
+  which fails the uniqueness check in the build. One of them is then
+  registered with `CONTROL_VAR` and a path of its own.
+
+#### The `debug` namespace
+
+Paths that only exist for development start with `debug.`:
+
+- A value that is watched or changed while developing is registered under
+  `debug.`, with `CONTROL_DEBUG` or with another registration macro and a path
+  that starts with `debug.`.
+- A path under `debug.` is not part of what a client can rely on. It can be
+  added, renamed or removed in any firmware version.
+- A value that clients are meant to use gets a path in the namespace it
+  belongs to, such as `stream.`, and not under `debug.`.
+
+This is a naming convention. The Control Service handles a `debug.` path like
+any other path.
+
 ### Adding a value type
 
 A new value type for variables needs:
@@ -763,6 +850,20 @@ CONTROL_RANGE("stream.max_mjpeg_quality", max_mjpeg_quality, 10, 100);
 - The path is read-write. There is no access argument.
 - SET with a value outside `min`..`max` fails with `ERROR invalid_value`.
 
+#### A variable for debugging
+
+```c
+static uint8_t s_fps_divider = 1;
+
+CONTROL_DEBUG(s_fps_divider);
+```
+
+- The variable is exposed as `debug.s_fps_divider`, read-write.
+- The same rules apply as for a plain variable.
+- Use this for values that are watched or changed during development. Paths
+  under `debug.` can change or disappear in any firmware version, see
+  [The `debug` namespace](#the-debug-namespace).
+
 #### Functions written for one entry
 
 Write get and set functions for the entry when a variable is not enough, for example
@@ -774,35 +875,67 @@ or the value is computed.
 2. Register the path with `CONTROL_FN`. Pass `NULL` for a function that is
    not used.
 
-```c
-static uint8_t mjpeg_quality = 80;
+A computed value that can only be read. The set function is `NULL`:
 
-static uint8_t get_mjpeg_quality(void *ctx, controlservice_value_t *out)
+```c
+static uint8_t get_wifi_connected(void *ctx, controlservice_value_t *out)
 {
     (void)ctx;
-    out->u8 = mjpeg_quality;
+    out->b = wifi_get_connected();
     return 0;
 }
 
-static uint8_t set_mjpeg_quality(void *ctx, const controlservice_value_t *in)
+CONTROL_FN("wifi.connected", CONTROLSERVICE_VALUE_TYPE_BOOL,
+           get_wifi_connected, NULL);
+```
+
+A value where the set function checks the new value and then acts on it:
+
+```c
+#define AP_BLINK_PERIOD_MIN_MS 100u
+#define AP_BLINK_PERIOD_MAX_MS 10000u
+
+static uint16_t s_ap_blink_period_ms = 500u;
+
+static uint8_t get_ap_blink_period(void *ctx, controlservice_value_t *out)
 {
     (void)ctx;
-    if (in->u8 < 1 || in->u8 > 100) {
+    out->u16 = s_ap_blink_period_ms;
+    return 0;
+}
+
+static uint8_t set_ap_blink_period(void *ctx, const controlservice_value_t *in)
+{
+    (void)ctx;
+    if (in->u16 < AP_BLINK_PERIOD_MIN_MS || in->u16 > AP_BLINK_PERIOD_MAX_MS) {
         return CONTROLSERVICE_ERROR_INVALID_VALUE;
     }
-    mjpeg_quality = in->u8;
-    camera_request_quality_change(); // hypothetical: act on the new value
+    s_ap_blink_period_ms = in->u16;
+    led_set_blink(LED_AP, s_ap_blink_period_ms); /* act on the new value */
     return 0;
 }
 
-CONTROL_FN("stream.mjpeg_quality", CONTROLSERVICE_VALUE_TYPE_U8,
-              get_mjpeg_quality, set_mjpeg_quality);
+CONTROL_FN("led.ap_blink_period_ms", CONTROLSERVICE_VALUE_TYPE_U16,
+           get_ap_blink_period, set_ap_blink_period);
 ```
+
+`wifi_get_connected()` and `led_set_blink()` are existing functions in the
+firmware. Both return at once, as the guidelines below require. The two paths
+are examples and are not registered in version `0.0`.
 
 ##### Guidelines for implementing get and set functions
 
-- The return value is `0` on success, otherwise a `CONTROLSERVICE_ERROR_*`
-  code.
+- The return value is `0` on success, otherwise one of these error codes:
+
+  | Error code | Get function | Set function | Use |
+  | --- | --- | --- | --- |
+  | `CONTROLSERVICE_ERROR_INVALID_VALUE` | No | Yes | The value is not acceptable for this path, for example out of range |
+  | `CONTROLSERVICE_ERROR_BUSY` | Yes | Yes | The value cannot be read or written right now |
+  | `CONTROLSERVICE_ERROR_INTERNAL_ERROR` | Yes | Yes | Something went wrong in the firmware |
+
+  A function must not return any other error code. The other codes describe
+  faults in the request, which the handlers find before they call the function.
+  The handlers send the returned code to the client unchanged.
 - The get function receives `out` with `out->type` already set to the entry's
   type. It only fills in the value (and `len` for string and bytes). For
   string and bytes, `data` must point to storage that is still valid after the
@@ -819,14 +952,3 @@ CONTROL_FN("stream.mjpeg_quality", CONTROLSERVICE_VALUE_TYPE_U8,
   be using it. On the 32-bit QCC743, Aligned values up to 32 bits can be 
   accessed directly; 64-bit, string and bytes values need a lock or another way
   to access them atomically.
-
-## Open questions
-
-- How can a developer quickly add parameters to watch or set, e.g. a debug
-  namespace?
-
-  ```c
-  SL_DEBUG static uint8_t current_mjpeg_quality;
-  // exposed as camera.current_mjpeg_quality, where "camera" comes from the
-  // translation unit
-  ```
