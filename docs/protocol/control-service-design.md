@@ -64,12 +64,60 @@ Decoding validates the value as described in
 little-endian integers. Encoding does the reverse. The GET and SET handlers
 only work with `controlservice_value_t` and do not depend on specific types.
 
+### Value type list
+
+The scalar value types are defined once, in
+[value.h](../../src/controlservice/value.h), as a list with the name, the type
+code, the C type and the `controlservice_value_t` field of each type:
+
+```c
+// name, type code, C type, value field
+#define CONTROLSERVICE_SCALAR_TYPES(X)                                         \
+    X(BOOL, 0x01u, bool,     b)                                                \
+    X(U8,   0x10u, uint8_t,  u8)                                               \
+    X(I8,   0x11u, int8_t,   i8)                                               \
+    X(U16,  0x12u, uint16_t, u16)                                              \
+    X(I16,  0x13u, int16_t,  i16)                                              \
+    X(U32,  0x14u, uint32_t, u32)                                              \
+    X(I32,  0x15u, int32_t,  i32)                                              \
+    X(U64,  0x16u, uint64_t, u64)                                              \
+    X(I64,  0x17u, int64_t,  i64)
+```
+
+`X` is a macro that is applied to every line of the list. The type codes are
+generated this way:
+
+```c
+#define CONTROLSERVICE_ENUM_ENTRY_(name, code, ctype, field)                   \
+    CONTROLSERVICE_VALUE_TYPE_##name = code,
+
+enum {
+    CONTROLSERVICE_VALUE_TYPE_NULL   = 0x00u,
+    CONTROLSERVICE_SCALAR_TYPES(CONTROLSERVICE_ENUM_ENTRY_)
+    CONTROLSERVICE_VALUE_TYPE_STRING = 0x20u,
+    CONTROLSERVICE_VALUE_TYPE_BYTES  = 0x21u,
+    CONTROLSERVICE_VALUE_TYPE_IPV4   = 0x22u,
+};
+```
+
+The same list generates the lookup from a C type to its type code and the
+`case` lines of the generic get and set functions, see
+[Generic get and set functions](#8-generic-get-and-set-functions). A new
+scalar type is one new line in the list.
+
+- A macro cannot create `#define`s, so the type codes are enum constants. They
+  work in `case` labels and static initializers, but not in `#if`.
+- `NULL`, `STRING`, `BYTES` and `IPV4` are not in the list, because they do not
+  have a C type of their own. `IPV4` is stored in four bytes, the same as
+  `U32`, so a C type cannot tell them apart.
+
 ## 4. Path registry and lookup
 
 The registry is a set of entries, one per exposed path. Each entry defines:
 
 - **path**: the full ASCII path string, e.g. `"stream.mjpeg_quality"`
-- **type**: the value type code, e.g. `CONTROLSERVICE_VALUE_TYPE_U8` (defined in [value.h](../../src/controlservice/value.h))
+- **type**: the value type code, e.g. `CONTROLSERVICE_VALUE_TYPE_U8`, see
+  [Value type list](#value-type-list)
 - **get_fn**: a get function, or `NULL`
 - **set_fn**: a set function, or `NULL`
 - **ctx**: a context pointer that is passed to `get_fn` and `set_fn`, or `NULL`
@@ -274,7 +322,8 @@ host tests:
 | Path length fits in `path_len` (`u8`) | Compile time | `_Static_assert` in `SL_CONTROL` |
 | Type code exists | Compile time | A misspelled `CONTROLSERVICE_VALUE_TYPE_*` constant is an undefined identifier. Any other integer expression is accepted. |
 | Get and set functions match the signatures | Compile time | Assignment to `controlservice_get_fn` / `controlservice_set_fn` fields |
-| Variable passed to `SL_CONTROL_VAR` or `SL_CONTROL_U8_RANGE` has the C type of the value type | Compile time | `_Generic` check in the macro |
+| Variable passed to `SL_CONTROL_VAR` has a C type from the value type list | Compile time | `_Generic` without `default` in `CONTROLSERVICE_TYPE_OF` |
+| Variable passed to `SL_CONTROL_U8_RANGE` is a `uint8_t` | Compile time | `_Generic` check in the macro |
 | Entry size is a multiple of the section alignment, so there are no gaps | Compile time | `_Static_assert(sizeof(controlservice_entry_t) % 4 == 0)` in the registry |
 | Table size is a multiple of the entry size | Link time | `ASSERT` in the linker script |
 | Path syntax: `segment("." segment)*`, segment `[a-z0-9][a-z0-9_]*` | Startup | Self-check over the table |
@@ -307,16 +356,17 @@ once and find their data through `ctx`.
 ### Plain variable
 
 `ctx` points to the variable. The functions use the value type to know its C
-type:
+type. The `case` lines are generated from the
+[value type list](#value-type-list):
 
 ```c
+#define CONTROLSERVICE_VAR_GET_CASE_(name, code, ctype, field)                 \
+    case CONTROLSERVICE_VALUE_TYPE_##name: out->field = *(ctype *)ctx; break;
+
 uint8_t controlservice_var_get(void *ctx, controlservice_value_t *out)
 {
     switch (out->type) {
-    case CONTROLSERVICE_VALUE_TYPE_BOOL: out->b   = *(bool *)ctx;     break;
-    case CONTROLSERVICE_VALUE_TYPE_U8:   out->u8  = *(uint8_t *)ctx;  break;
-    case CONTROLSERVICE_VALUE_TYPE_I8:   out->i8  = *(int8_t *)ctx;   break;
-    // ... U16, I16, U32, I32, U64, I64
+    CONTROLSERVICE_SCALAR_TYPES(CONTROLSERVICE_VAR_GET_CASE_)
     default: return CONTROLSERVICE_ERROR_UNSUPPORTED_VALUE_TYPE;
     }
     return 0;
@@ -325,26 +375,37 @@ uint8_t controlservice_var_get(void *ctx, controlservice_value_t *out)
 // controlservice_var_set() is the same, copying in the other direction
 ```
 
-`SL_CONTROL_VAR(path, type, var)` passes `&(var)` as `ctx`, and checks at
-compile time that the variable has the C type of the value type:
+`SL_CONTROL_VAR(path, var)` passes `&(var)` as `ctx`. It does not take a value
+type. The type code is looked up from the C type of the variable, with a
+`_Generic` that is also generated from the value type list:
 
 ```c
-#define CS_CTYPE_BOOL bool
-#define CS_CTYPE_U8   uint8_t
-#define CS_CTYPE_I8   int8_t
-// ... one per supported value type
+#define CONTROLSERVICE_GENERIC_CASE_(name, code, ctype, field)                 \
+    , ctype *: CONTROLSERVICE_VALUE_TYPE_##name
 
-#define SL_CONTROL_VAR(path_, type_, var_)                                     \
-    _Static_assert(_Generic(&(var_), CS_CTYPE_##type_ *: 1, default: 0),       \
-                   "variable type does not match " #type_);                    \
-    SL_CONTROL(path_, type_, controlservice_var_get, controlservice_var_set,   \
-               &(var_))
+#define CONTROLSERVICE_TYPE_OF(var_)                                           \
+    _Generic(&(var_) CONTROLSERVICE_SCALAR_TYPES(CONTROLSERVICE_GENERIC_CASE_))
+
+#define SL_CONTROL_VAR(path_, var_)                                            \
+    SL_CONTROL(path_, CONTROLSERVICE_TYPE_OF(var_), controlservice_var_get,    \
+               controlservice_var_set, &(var_))
 ```
 
-`_Generic` compares the exact type, so `uint8_t` against `I8` or `uint32_t`
-against `U8` fails to compile, and so does a `const` variable, since the set
-function writes to it. Value types without a `CS_CTYPE_*` mapping, such as
-string and bytes, fail to compile as well.
+- The value type and the C type cannot differ, since the value type is not
+  written out.
+- `_Generic` selects a constant, so the result is a constant expression and
+  can be used in the static initializer of the entry.
+- There is no `default` case. A variable with a C type that is not in the
+  list, such as a struct or a `char *`, fails to compile. So does a `const`
+  variable, since `const uint8_t *` does not match `uint8_t *` and the set
+  function writes to the variable.
+- Each C type gives exactly one value type. A `uint32_t` is always `U32`. An
+  `IPV4` entry is registered with `SL_CONTROL_FN` or `SL_CONTROL`.
+- Changing the C type of a variable changes the value type that the entry
+  reports to clients, with no change at the registration line.
+- An enum variable may fail to compile. The integer type an enum is compatible
+  with is chosen by the compiler, and it is not always the type that
+  `uint32_t` is defined as. Use a fixed-width integer variable instead.
 
 Read-only and write-only variants pass `NULL` for the unused function.
 
@@ -435,12 +496,10 @@ self-check reports a bad or duplicate path.
 ```c
 static uint32_t frame_count;
 
-SL_CONTROL_VAR("stream.frame_count", U32, frame_count);
+SL_CONTROL_VAR("stream.frame_count", frame_count);
 ```
 
 - The variable must be `static` or global, and not `const`.
-- Its C type must match the value type exactly, e.g. `uint32_t` for `U32`.
-  Otherwise the code does not compile.
 - Supported value types are `BOOL` and the integer types up to 32 bits.
 - GET and SET read and write the variable directly. There is no range check,
   and the owner of the variable is not notified of a change.
