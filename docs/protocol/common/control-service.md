@@ -107,9 +107,6 @@ CMD invokes command paths
 If a command has observable state, that state is exposed through separate status
 paths, not by reading the command path itself.
 
-Control Service v1 identifies paths on the wire using their ASCII path strings.
-Path handles are not part of v1.
-
 Path fields are encoded as:
 
 ```text
@@ -124,6 +121,15 @@ Rules:
 - Embedded NUL bytes are invalid.
 - Valid path syntax is `segment("." segment)*`.
 - A segment matches `[A-Za-z0-9][A-Za-z0-9_]*`.
+
+A request may also identify a path by an
+opaque handle retrieved from a table of contents, instead of by its ASCII path
+string. The path field itself encodes the path type, that is, whether it
+carries a path string or a handle.
+
+> **TBD:** How the path field encodes the path type is not decided. One
+> suggestion is to use `path_len = 0`, which is invalid for a path string, to
+> mark a handle.
 
 ## Control Service Metadata
 
@@ -160,7 +166,7 @@ Rules:
 - `major` changes for incompatible schema changes.
 - `minor` changes for backwards-compatible additions.
 - Firmware version is separate from schema module identity.
-- Full path-by-path introspection is not part of v1.
+- Full path-by-path introspection is not part of `0.0`.
 
 `meta.schema_modules` returns a `bytes` value containing a path-specific binary
 table:
@@ -265,53 +271,122 @@ V1 message bodies are fixed field sequences. There is no Control-Service-level
 message length field; the enclosing UART frame payload length defines the end of
 the Control Service message.
 
+### GET
+
 ```text
 GET:
   operation:u8 = 0x01
   request_id:u8
   path
+```
 
+```text
++------+------------+----------+--------+
+| 0x01 | request_id | path_len | path   |
++------+------------+----------+--------+
+```
+
+Example, reading `meta.schema_modules` with Request ID `0x07`:
+
+```text
+01    07          13        6d 65 74 61 2e 73 63 ... 65 73
+GET   request_id  path_len  "meta.schema_modules" (19 bytes)
+```
+
+### SET
+
+```text
 SET:
   operation:u8 = 0x02
   request_id:u8
   path
   value
+```
 
+```text
++------+------------+----------+--------+------+-----+------+
+| 0x02 | request_id | path_len | path   | type | len | data |
++------+------------+----------+--------+------+-----+------+
+```
+
+### CMD
+
+```text
 CMD:
   operation:u8 = 0x03
   request_id:u8
   path
   [argument_value]
+```
 
+```text
++------+------------+----------+--------+ - - -+- - -+- - - +
+| 0x03 | request_id | path_len | path   | type | len | data |
++------+------------+----------+--------+ - - -+- - -+- - - +
+                                          optional argument
+```
+
+For `CMD`, bytes remaining after `path` are either absent or exactly one valid
+argument value TLV. Other trailing bytes are malformed.
+
+### OK
+
+```text
 OK:
   kind:u8 = 0x80
   request_id:u8
+```
 
+```text
++------+------------+
+| 0x80 | request_id |
++------+------------+
+```
+
+### VALUE
+
+```text
 VALUE:
   kind:u8 = 0x81
   request_id:u8
   value
+```
 
+```text
++------+------------+------+-----+------+
+| 0x81 | request_id | type | len | data |
++------+------------+------+-----+------+
+```
+
+Example, answering the `GET` example above from a Target with no Schema
+Modules:
+
+```text
+81     07          21     01   00
+VALUE  request_id  bytes  len  count = 0
+```
+
+### ERROR
+
+```text
 ERROR:
   kind:u8 = 0x82
   request_id:u8
   error_code:u8
   detail_len:u8
   detail:detail_len bytes
-
-NOTIFY:
-  kind:u8 = 0xc0
-  path
-  value
 ```
 
-For `CMD`, bytes remaining after `path` are either absent or exactly one valid
-argument value TLV. Other trailing bytes are malformed.
+```text
++------+------------+------------+------------+--------+
+| 0x82 | request_id | error_code | detail_len | detail |
++------+------------+------------+------------+--------+
+```
 
 `ERROR.detail` is UTF-8 diagnostic text without a NUL terminator. It is not a
 stable machine-readable API and may be empty.
 
-### Error codes
+#### Error codes
 
 V1 error codes:
 
@@ -331,6 +406,21 @@ V1 error codes:
 operation. `operation_not_supported` means the path exists but does not support
 the requested operation, for example `SET` on a read-only path, `GET` on a
 write-only path, or `CMD` on a state path.
+
+### NOTIFY
+
+```text
+NOTIFY:
+  kind:u8 = 0xc0
+  path
+  value
+```
+
+```text
++------+----------+--------+------+-----+------+
+| 0xc0 | path_len | path   | type | len | data |
++------+----------+--------+------+-----+------+
+```
 
 ## Request ID
 
