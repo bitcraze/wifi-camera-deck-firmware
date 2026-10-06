@@ -4,6 +4,7 @@
 #include "board.h"
 #include "camera.h"
 #include "consoleservice.h"
+#include "controlservice.h"
 #include "led.h"
 #include "mjpegstreamer.h"
 #include "uartruntime.h"
@@ -31,6 +32,7 @@ int main(void)
     camera_init();
     wifi_init();
     mjpegstreamer_init();
+    controlservice_init();
 
     /* Start modules */
     printf("\r\nStarting all modules...\r\n");

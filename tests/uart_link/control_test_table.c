@@ -1,0 +1,137 @@
+#include "control_test_table.h"
+
+#include <string.h>
+
+uint8_t control_test_u8_rw;
+uint8_t control_test_u8_r;
+uint8_t control_test_u8_w;
+bool control_test_bool_rw;
+int32_t control_test_i32_rw;
+uint8_t control_test_u8_range;
+int16_t control_test_i16_range;
+uint8_t dbg_var;
+
+uint64_t control_test_u64;
+uint8_t control_test_string_len;
+uint8_t control_test_error_code;
+uint8_t control_test_error_value;
+unsigned int control_test_error_get_calls;
+unsigned int control_test_error_set_calls;
+
+static uint8_t s_string[UINT8_MAX];
+
+const controlservice_range_t control_test_u8_range_ctx = {
+    .var = &control_test_u8_range, .min = 10, .max = 100,
+};
+const controlservice_range_t control_test_i16_range_ctx = {
+    .var = &control_test_i16_range, .min = -500, .max = 500,
+};
+
+uint8_t control_test_get_u64(void *ctx, controlservice_value_t *out)
+{
+    (void)ctx;
+    out->u64 = control_test_u64;
+    return 0;
+}
+
+uint8_t control_test_set_u64(void *ctx, const controlservice_value_t *in)
+{
+    (void)ctx;
+    control_test_u64 = in->u64;
+    return 0;
+}
+
+uint8_t control_test_get_string(void *ctx, controlservice_value_t *out)
+{
+    (void)ctx;
+    out->len = control_test_string_len;
+    out->data = s_string;
+    return 0;
+}
+
+uint8_t control_test_get_error(void *ctx, controlservice_value_t *out)
+{
+    (void)ctx;
+    control_test_error_get_calls++;
+    if (control_test_error_code != 0u) {
+        return control_test_error_code;
+    }
+    out->u8 = control_test_error_value;
+    return 0;
+}
+
+uint8_t control_test_set_error(void *ctx, const controlservice_value_t *in)
+{
+    (void)ctx;
+    control_test_error_set_calls++;
+    if (control_test_error_code != 0u) {
+        return control_test_error_code;
+    }
+    control_test_error_value = in->u8;
+    return 0;
+}
+
+#define ENTRY(path_, type_, get, set, ctx_) \
+    { .path = path_, .path_len = sizeof(path_) - 1, .type = type_, \
+      .get_fn = get, .set_fn = set, .ctx = ctx_ }
+
+/* Sorted by path, like the table that the linker builds. */
+const controlservice_entry_t control_test_table[] = {
+    ENTRY("debug.dbg_var", CONTROLSERVICE_VALUE_TYPE_U8,
+          controlservice_var_get_u8, controlservice_var_set_u8, &dbg_var),
+    ENTRY("meta.schema_modules", CONTROLSERVICE_VALUE_TYPE_BYTES,
+          controlservice_meta_get_schema_modules, NULL, NULL),
+    ENTRY("test.bool_rw", CONTROLSERVICE_VALUE_TYPE_BOOL,
+          controlservice_var_get_bool, controlservice_var_set_bool,
+          &control_test_bool_rw),
+    ENTRY("test.error_fn", CONTROLSERVICE_VALUE_TYPE_U8,
+          control_test_get_error, control_test_set_error, NULL),
+    ENTRY("test.i16_range", CONTROLSERVICE_VALUE_TYPE_I16,
+          controlservice_range_get_i16, controlservice_range_set_i16,
+          (void *)&control_test_i16_range_ctx),
+    ENTRY("test.i32_rw", CONTROLSERVICE_VALUE_TYPE_I32,
+          controlservice_var_get_i32, controlservice_var_set_i32,
+          &control_test_i32_rw),
+    ENTRY("test.string_fn", CONTROLSERVICE_VALUE_TYPE_STRING,
+          control_test_get_string, NULL, NULL),
+    ENTRY("test.u64_fn", CONTROLSERVICE_VALUE_TYPE_U64,
+          control_test_get_u64, control_test_set_u64, NULL),
+    ENTRY("test.u8_r", CONTROLSERVICE_VALUE_TYPE_U8,
+          controlservice_var_get_u8, NULL, &control_test_u8_r),
+    ENTRY("test.u8_range", CONTROLSERVICE_VALUE_TYPE_U8,
+          controlservice_range_get_u8, controlservice_range_set_u8,
+          (void *)&control_test_u8_range_ctx),
+    ENTRY("test.u8_rw", CONTROLSERVICE_VALUE_TYPE_U8,
+          controlservice_var_get_u8, controlservice_var_set_u8,
+          &control_test_u8_rw),
+    ENTRY("test.u8_w", CONTROLSERVICE_VALUE_TYPE_U8,
+          NULL, controlservice_var_set_u8, &control_test_u8_w),
+};
+
+const size_t control_test_table_count =
+    sizeof(control_test_table) / sizeof(control_test_table[0]);
+
+void control_test_reset(void)
+{
+    control_test_u8_rw = 1u;
+    control_test_u8_r = 7u;
+    control_test_u8_w = 0u;
+    control_test_bool_rw = false;
+    control_test_i32_rw = 0;
+    control_test_u8_range = 50u;
+    control_test_i16_range = 0;
+    dbg_var = 0u;
+    control_test_u64 = 0u;
+    control_test_string_len = 0u;
+    control_test_error_code = 0u;
+    control_test_error_value = 0u;
+    control_test_error_get_calls = 0u;
+    control_test_error_set_calls = 0u;
+    memset(s_string, 'a', sizeof(s_string));
+}
+
+void control_test_use_table(void)
+{
+    control_test_reset();
+    controlservice_registry_init(control_test_table, control_test_table_count);
+}

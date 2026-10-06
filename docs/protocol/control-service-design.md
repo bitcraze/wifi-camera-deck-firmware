@@ -554,7 +554,15 @@ ELF is linked:
   all application sources are built into, with the `readelf` of the SDK
   toolchain. It needs no other tools than the shell.
 
-TODO: The pre-link command has not been tried with the CMake setup of the SDK.
+The script takes the `readelf` to use and the files to read as arguments, so
+the host tests run it on host-compiled object files.
+
+`src/main.c` is compiled into the ELF directly and is not part of `libapp.a`.
+A path registered in `main.c` is therefore not checked.
+
+Two entries with the same path in one source file share one section. The
+script finds them by the size of the section, which is then larger than a
+section with one entry.
 
 There is no self-check of the table at startup. Lookup is a linear search, so
 the faults that the build step cannot see do not give wrong answers:
@@ -632,7 +640,7 @@ The supported value types are `BOOL` and the integer types up to 32 bits:
 | `U32` | `uint32_t` | `u32` |
 | `I32` | `int32_t` | `i32` |
 
-#### Plain variable
+#### `CONTROL_VAR` - Plain variable
 
 `ctx` points to the variable. The functions for `U8`:
 
@@ -657,7 +665,11 @@ uint8_t controlservice_var_set_u8(void *ctx, const controlservice_value_t *in)
 The other types have the same two functions with their own suffix, C type and
 `controlservice_value_t` field, e.g. `controlservice_var_get_i16()`.
 
-#### Variable with a range
+#### `CONTROL_RANGE` - Variable with a range
+
+When requesting SET on this variable, a range check is applied. If the requested
+value is greater than max, or less than min, an error is thrown. The variable
+automatically gets read and write access.
 
 `ctx` points to a struct that holds the variable and its limits. One struct
 serves all value types:
@@ -829,8 +841,10 @@ CONTROL_DEBUG(s_fps_divider);   // registers the path debug.s_fps_divider
 - Everything that holds for `CONTROL_VAR` holds here: the supported C types,
   no range check, and no notification of the owner of the variable.
 - The name of the variable is used as it is written, including an `s_` prefix.
-- The name has to be a valid path segment. A name with an upper-case letter
-  fails the path syntax check in the build.
+- The name has to be a valid path segment. A name that starts with an
+  underscore, such as `_fps_divider`, fails the path syntax check in the
+  build. Every other variable name is a valid segment, including one with
+  upper-case letters.
 - Two variables with the same name in different files give the same path,
   which fails the uniqueness check in the build. One of them is then
   registered with `CONTROL_VAR` and a path of its own.

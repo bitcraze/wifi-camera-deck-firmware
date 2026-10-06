@@ -1,0 +1,44 @@
+#pragma once
+
+#include "controlservice.h"
+
+/* Test paths of the Control Service host tests. The variables and functions
+ * here back both the hand-written entry table below and the registrations in
+ * test_control_service_macros.c. */
+
+extern uint8_t control_test_u8_rw;
+extern uint8_t control_test_u8_r;
+extern uint8_t control_test_u8_w;
+extern bool control_test_bool_rw;
+extern int32_t control_test_i32_rw;
+extern uint8_t control_test_u8_range;
+extern int16_t control_test_i16_range;
+extern uint8_t dbg_var;
+
+/* Backing state of test.u64_fn. */
+extern uint64_t control_test_u64;
+/* Length of the string that test.string_fn returns. */
+extern uint8_t control_test_string_len;
+/* Error code that the functions of test.error_fn return. 0 is success. */
+extern uint8_t control_test_error_code;
+/* Value of test.error_fn, and how often its functions were called. */
+extern uint8_t control_test_error_value;
+extern unsigned int control_test_error_get_calls;
+extern unsigned int control_test_error_set_calls;
+
+extern const controlservice_range_t control_test_u8_range_ctx;
+extern const controlservice_range_t control_test_i16_range_ctx;
+
+uint8_t control_test_get_u64(void *ctx, controlservice_value_t *out);
+uint8_t control_test_set_u64(void *ctx, const controlservice_value_t *in);
+uint8_t control_test_get_string(void *ctx, controlservice_value_t *out);
+uint8_t control_test_get_error(void *ctx, controlservice_value_t *out);
+uint8_t control_test_set_error(void *ctx, const controlservice_value_t *in);
+
+extern const controlservice_entry_t control_test_table[];
+extern const size_t control_test_table_count;
+
+/* Set every variable above to its start value. */
+void control_test_reset(void);
+/* Reset the variables and give the hand-written table to the registry. */
+void control_test_use_table(void);

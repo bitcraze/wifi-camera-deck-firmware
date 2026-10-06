@@ -1,0 +1,267 @@
+#include "controlservice.h"
+
+/* One get and one set function per value type, written out so that each can
+ * be read and stepped through. They only differ in the type. */
+
+/* Plain variable: ctx points to the variable. */
+
+uint8_t controlservice_var_get_bool(void *ctx, controlservice_value_t *out)
+{
+    const bool *var = ctx;
+
+    out->b = *var;
+    return 0;
+}
+
+uint8_t controlservice_var_set_bool(void *ctx, const controlservice_value_t *in)
+{
+    bool *var = ctx;
+
+    *var = in->b;
+    return 0;
+}
+
+uint8_t controlservice_var_get_u8(void *ctx, controlservice_value_t *out)
+{
+    const uint8_t *var = ctx;
+
+    out->u8 = *var;
+    return 0;
+}
+
+uint8_t controlservice_var_set_u8(void *ctx, const controlservice_value_t *in)
+{
+    uint8_t *var = ctx;
+
+    *var = in->u8;
+    return 0;
+}
+
+uint8_t controlservice_var_get_i8(void *ctx, controlservice_value_t *out)
+{
+    const int8_t *var = ctx;
+
+    out->i8 = *var;
+    return 0;
+}
+
+uint8_t controlservice_var_set_i8(void *ctx, const controlservice_value_t *in)
+{
+    int8_t *var = ctx;
+
+    *var = in->i8;
+    return 0;
+}
+
+uint8_t controlservice_var_get_u16(void *ctx, controlservice_value_t *out)
+{
+    const uint16_t *var = ctx;
+
+    out->u16 = *var;
+    return 0;
+}
+
+uint8_t controlservice_var_set_u16(void *ctx, const controlservice_value_t *in)
+{
+    uint16_t *var = ctx;
+
+    *var = in->u16;
+    return 0;
+}
+
+uint8_t controlservice_var_get_i16(void *ctx, controlservice_value_t *out)
+{
+    const int16_t *var = ctx;
+
+    out->i16 = *var;
+    return 0;
+}
+
+uint8_t controlservice_var_set_i16(void *ctx, const controlservice_value_t *in)
+{
+    int16_t *var = ctx;
+
+    *var = in->i16;
+    return 0;
+}
+
+uint8_t controlservice_var_get_u32(void *ctx, controlservice_value_t *out)
+{
+    const uint32_t *var = ctx;
+
+    out->u32 = *var;
+    return 0;
+}
+
+uint8_t controlservice_var_set_u32(void *ctx, const controlservice_value_t *in)
+{
+    uint32_t *var = ctx;
+
+    *var = in->u32;
+    return 0;
+}
+
+uint8_t controlservice_var_get_i32(void *ctx, controlservice_value_t *out)
+{
+    const int32_t *var = ctx;
+
+    out->i32 = *var;
+    return 0;
+}
+
+uint8_t controlservice_var_set_i32(void *ctx, const controlservice_value_t *in)
+{
+    int32_t *var = ctx;
+
+    *var = in->i32;
+    return 0;
+}
+
+/* Variable with a range: ctx points to a controlservice_range_t. */
+
+uint8_t controlservice_range_get_bool(void *ctx, controlservice_value_t *out)
+{
+    const controlservice_range_t *range = ctx;
+    const bool *var = range->var;
+
+    out->b = *var;
+    return 0;
+}
+
+uint8_t controlservice_range_set_bool(void *ctx, const controlservice_value_t *in)
+{
+    const controlservice_range_t *range = ctx;
+    bool *var = range->var;
+
+    if (in->b < range->min || in->b > range->max) {
+        return CONTROLSERVICE_ERROR_INVALID_VALUE;
+    }
+    *var = in->b;
+    return 0;
+}
+
+uint8_t controlservice_range_get_u8(void *ctx, controlservice_value_t *out)
+{
+    const controlservice_range_t *range = ctx;
+    const uint8_t *var = range->var;
+
+    out->u8 = *var;
+    return 0;
+}
+
+uint8_t controlservice_range_set_u8(void *ctx, const controlservice_value_t *in)
+{
+    const controlservice_range_t *range = ctx;
+    uint8_t *var = range->var;
+
+    if (in->u8 < range->min || in->u8 > range->max) {
+        return CONTROLSERVICE_ERROR_INVALID_VALUE;
+    }
+    *var = in->u8;
+    return 0;
+}
+
+uint8_t controlservice_range_get_i8(void *ctx, controlservice_value_t *out)
+{
+    const controlservice_range_t *range = ctx;
+    const int8_t *var = range->var;
+
+    out->i8 = *var;
+    return 0;
+}
+
+uint8_t controlservice_range_set_i8(void *ctx, const controlservice_value_t *in)
+{
+    const controlservice_range_t *range = ctx;
+    int8_t *var = range->var;
+
+    if (in->i8 < range->min || in->i8 > range->max) {
+        return CONTROLSERVICE_ERROR_INVALID_VALUE;
+    }
+    *var = in->i8;
+    return 0;
+}
+
+uint8_t controlservice_range_get_u16(void *ctx, controlservice_value_t *out)
+{
+    const controlservice_range_t *range = ctx;
+    const uint16_t *var = range->var;
+
+    out->u16 = *var;
+    return 0;
+}
+
+uint8_t controlservice_range_set_u16(void *ctx, const controlservice_value_t *in)
+{
+    const controlservice_range_t *range = ctx;
+    uint16_t *var = range->var;
+
+    if (in->u16 < range->min || in->u16 > range->max) {
+        return CONTROLSERVICE_ERROR_INVALID_VALUE;
+    }
+    *var = in->u16;
+    return 0;
+}
+
+uint8_t controlservice_range_get_i16(void *ctx, controlservice_value_t *out)
+{
+    const controlservice_range_t *range = ctx;
+    const int16_t *var = range->var;
+
+    out->i16 = *var;
+    return 0;
+}
+
+uint8_t controlservice_range_set_i16(void *ctx, const controlservice_value_t *in)
+{
+    const controlservice_range_t *range = ctx;
+    int16_t *var = range->var;
+
+    if (in->i16 < range->min || in->i16 > range->max) {
+        return CONTROLSERVICE_ERROR_INVALID_VALUE;
+    }
+    *var = in->i16;
+    return 0;
+}
+
+uint8_t controlservice_range_get_u32(void *ctx, controlservice_value_t *out)
+{
+    const controlservice_range_t *range = ctx;
+    const uint32_t *var = range->var;
+
+    out->u32 = *var;
+    return 0;
+}
+
+uint8_t controlservice_range_set_u32(void *ctx, const controlservice_value_t *in)
+{
+    const controlservice_range_t *range = ctx;
+    uint32_t *var = range->var;
+
+    if (in->u32 < range->min || in->u32 > range->max) {
+        return CONTROLSERVICE_ERROR_INVALID_VALUE;
+    }
+    *var = in->u32;
+    return 0;
+}
+
+uint8_t controlservice_range_get_i32(void *ctx, controlservice_value_t *out)
+{
+    const controlservice_range_t *range = ctx;
+    const int32_t *var = range->var;
+
+    out->i32 = *var;
+    return 0;
+}
+
+uint8_t controlservice_range_set_i32(void *ctx, const controlservice_value_t *in)
+{
+    const controlservice_range_t *range = ctx;
+    int32_t *var = range->var;
+
+    if (in->i32 < range->min || in->i32 > range->max) {
+        return CONTROLSERVICE_ERROR_INVALID_VALUE;
+    }
+    *var = in->i32;
+    return 0;
+}

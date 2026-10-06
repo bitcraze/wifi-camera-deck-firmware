@@ -29,3 +29,11 @@ endif()
 sdk_set_main_file(src/main.c)
 
 project(camera_deck_firmware)
+
+# Check the Control Service paths before the firmware is linked. A bad or
+# duplicate path fails the build, so no image is produced.
+add_custom_command(TARGET ${proj_name}.elf PRE_LINK
+    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-control-paths.sh
+            ${CROSS_COMPILE}readelf $<TARGET_FILE:app>
+    COMMENT "Checking Control Service paths"
+    VERBATIM)

@@ -1,12 +1,6 @@
 #include "controlservice.h"
-#include "value.h"
 
 #include <string.h>
-
-static const uint8_t s_schema_modules_path[] = {
-    'm', 'e', 't', 'a', '.', 's', 'c', 'h', 'e', 'm', 'a',
-    '_', 'm', 'o', 'd', 'u', 'l', 'e', 's',
-};
 
 static bool is_letter(uint8_t ch)
 {
@@ -90,103 +84,6 @@ static bool parse_path(const uint8_t *message,
     return true;
 }
 
-/**
- * @brief Validate a type-length-value encoded value at *cursor in message.
- *
- * The encoding is one type byte, one length byte, then that many payload
- * bytes. The length must match the type: 0 for null, 1 for bool (false or
- * true only), u8 and i8, 2 for u16 and i16, 4 for u32 and i32, and 8 for
- * u64 and i64. String payloads may be any length but must not
- * contain NUL bytes. Bytes payloads may be any length and content.
- *
- * The value is only checked, not decoded or copied.
- *
- * @param message     Buffer holding the encoded message.
- * @param message_len Total length of message in bytes.
- * @param cursor      In: offset of the type byte (must be <= message_len).
- *                    Out: offset just past the payload on success; may be
- *                    partially advanced on failure.
- *
- * @return true if a well-formed value was found, false if the message is
- *         truncated, the type is unknown, or the length or payload is
- *         invalid for the type.
- */
-static bool is_value_valid(const uint8_t *message, uint16_t message_len, uint16_t *cursor)
-{
-    uint8_t type;
-    uint8_t len;
-
-    if ((uint16_t)(message_len - *cursor) < 2u) {
-        return false;
-    }
-
-    type = message[*cursor];
-    len = message[(uint16_t)(*cursor + 1u)];
-    *cursor = (uint16_t)(*cursor + 2u);
-    if (len > message_len - *cursor) {
-        return false;
-    }
-
-    switch (type) {
-    case CONTROLSERVICE_VALUE_TYPE_NULL:
-        if (len != 0u) {
-            return false;
-        }
-        break;
-    case CONTROLSERVICE_VALUE_TYPE_BOOL:
-        if (len != 1u ||
-            (message[*cursor] != CONTROLSERVICE_VALUE_BOOL_FALSE &&
-             message[*cursor] != CONTROLSERVICE_VALUE_BOOL_TRUE)) {
-            return false;
-        }
-        break;
-    case CONTROLSERVICE_VALUE_TYPE_U8:
-    case CONTROLSERVICE_VALUE_TYPE_I8:
-        if (len != 1u) {
-            return false;
-        }
-        break;
-    case CONTROLSERVICE_VALUE_TYPE_U16:
-    case CONTROLSERVICE_VALUE_TYPE_I16:
-        if (len != 2u) {
-            return false;
-        }
-        break;
-    case CONTROLSERVICE_VALUE_TYPE_U32:
-    case CONTROLSERVICE_VALUE_TYPE_I32:
-        if (len != 4u) {
-            return false;
-        }
-        break;
-    case CONTROLSERVICE_VALUE_TYPE_U64:
-    case CONTROLSERVICE_VALUE_TYPE_I64:
-        if (len != 8u) {
-            return false;
-        }
-        break;
-    case CONTROLSERVICE_VALUE_TYPE_STRING:
-        for (uint8_t i = 0u; i < len; i++) {
-            if (message[(uint16_t)(*cursor + i)] == 0u) {
-                return false;
-            }
-        }
-        break;
-    case CONTROLSERVICE_VALUE_TYPE_BYTES:
-        break;
-    default:
-        return false;
-    }
-
-    *cursor = (uint16_t)(*cursor + len);
-    return true;
-}
-
-static bool path_is_schema_modules(const uint8_t *path, uint8_t path_len)
-{
-    return path_len == sizeof(s_schema_modules_path) &&
-           memcmp(path, s_schema_modules_path, sizeof(s_schema_modules_path)) == 0;
-}
-
 static bool has_trailing_bytes(uint16_t message_len, uint16_t cursor)
 {
     return cursor != message_len;
@@ -210,22 +107,98 @@ static bool write_error(uint8_t request_id,
     return true;
 }
 
-static bool write_empty_schema_modules(uint8_t request_id,
-                                       uint8_t *response,
-                                       size_t response_capacity,
-                                       uint16_t *response_len)
+static bool write_ok(uint8_t request_id,
+                     uint8_t *response,
+                     size_t response_capacity,
+                     uint16_t *response_len)
 {
-    if (response_capacity < 5u) {
+    if (response_capacity < 2u) {
         return false;
+    }
+
+    response[0] = CONTROLSERVICE_OP_OK;
+    response[1] = request_id;
+    *response_len = 2u;
+    return true;
+}
+
+static bool handle_get(uint8_t request_id,
+                       const uint8_t *path,
+                       uint8_t path_len,
+                       uint8_t *response,
+                       size_t response_capacity,
+                       uint16_t *response_len)
+{
+    const controlservice_entry_t *entry =
+        controlservice_registry_find(path, path_len);
+    controlservice_value_t out = {0};
+    uint16_t value_len = 0u;
+    uint8_t error_code;
+
+    if (entry == NULL) {
+        return write_error(request_id, CONTROLSERVICE_ERROR_UNKNOWN_PATH,
+                           response, response_capacity, response_len);
+    }
+    if (entry->get_fn == NULL) {
+        return write_error(request_id,
+                           CONTROLSERVICE_ERROR_OPERATION_NOT_SUPPORTED,
+                           response, response_capacity, response_len);
+    }
+
+    out.type = entry->type;
+    error_code = entry->get_fn(entry->ctx, &out);
+    if (error_code != 0u) {
+        return write_error(request_id, error_code,
+                           response, response_capacity, response_len);
+    }
+
+    if (response_capacity < 2u ||
+        !controlservice_value_encode(&out, &response[2],
+                                     response_capacity - 2u, &value_len)) {
+        return write_error(request_id, CONTROLSERVICE_ERROR_INTERNAL_ERROR,
+                           response, response_capacity, response_len);
     }
 
     response[0] = CONTROLSERVICE_OP_VALUE;
     response[1] = request_id;
-    response[2] = CONTROLSERVICE_VALUE_TYPE_BYTES;
-    response[3] = 1u;
-    response[4] = 0u;
-    *response_len = 5u;
+    *response_len = (uint16_t)(2u + value_len);
     return true;
+}
+
+static bool handle_set(uint8_t request_id,
+                       const uint8_t *path,
+                       uint8_t path_len,
+                       const controlservice_value_t *in,
+                       uint8_t *response,
+                       size_t response_capacity,
+                       uint16_t *response_len)
+{
+    const controlservice_entry_t *entry =
+        controlservice_registry_find(path, path_len);
+    uint8_t error_code;
+
+    if (entry == NULL) {
+        return write_error(request_id, CONTROLSERVICE_ERROR_UNKNOWN_PATH,
+                           response, response_capacity, response_len);
+    }
+    if (entry->set_fn == NULL) {
+        return write_error(request_id,
+                           CONTROLSERVICE_ERROR_OPERATION_NOT_SUPPORTED,
+                           response, response_capacity, response_len);
+    }
+    if (in->type != entry->type) {
+        return write_error(request_id,
+                           CONTROLSERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
+                           response, response_capacity, response_len);
+    }
+
+    error_code = entry->set_fn(entry->ctx, in);
+    if (error_code != 0u) {
+        return write_error(request_id, error_code,
+                           response, response_capacity, response_len);
+    }
+
+    return write_ok(request_id, response, response_capacity, response_len);
 }
 
 bool controlservice_handle_request_message(const uint8_t *request,
@@ -239,7 +212,7 @@ bool controlservice_handle_request_message(const uint8_t *request,
     uint8_t path_len = 0u;
     uint8_t kind = 0u;
     uint8_t request_id = 0u;
-    bool is_path_well_formed = false;
+    controlservice_value_t value;
 
     if (response_len == NULL) {
         return false;
@@ -256,8 +229,7 @@ bool controlservice_handle_request_message(const uint8_t *request,
 
     switch (kind) {
     case CONTROLSERVICE_OP_GET:
-        is_path_well_formed = parse_path(request, request_len, &cursor, &path, &path_len);
-        if (!is_path_well_formed ||
+        if (!parse_path(request, request_len, &cursor, &path, &path_len) ||
             has_trailing_bytes(request_len, cursor)) {
             return write_error(request_id,
                                CONTROLSERVICE_ERROR_MALFORMED_MESSAGE,
@@ -266,23 +238,12 @@ bool controlservice_handle_request_message(const uint8_t *request,
                                response_len);
         }
 
-        if (path_is_schema_modules(path, path_len)) {
-            return write_empty_schema_modules(request_id,
-                                              response,
-                                              response_capacity,
-                                              response_len);
-        }
-
-        return write_error(request_id,
-                           CONTROLSERVICE_ERROR_UNKNOWN_PATH,
-                           response,
-                           response_capacity,
-                           response_len);
+        return handle_get(request_id, path, path_len,
+                          response, response_capacity, response_len);
 
     case CONTROLSERVICE_OP_SET:
-        is_path_well_formed = parse_path(request, request_len, &cursor, &path, &path_len);
-        if (!is_path_well_formed ||
-            !is_value_valid(request, request_len, &cursor) ||
+        if (!parse_path(request, request_len, &cursor, &path, &path_len) ||
+            !controlservice_value_decode(request, request_len, &cursor, &value) ||
             has_trailing_bytes(request_len, cursor)) {
             return write_error(request_id,
                                CONTROLSERVICE_ERROR_MALFORMED_MESSAGE,
@@ -291,43 +252,11 @@ bool controlservice_handle_request_message(const uint8_t *request,
                                response_len);
         }
 
-        return write_error(request_id,
-                           CONTROLSERVICE_ERROR_UNKNOWN_PATH,
-                           response,
-                           response_capacity,
-                           response_len);
-
-    case CONTROLSERVICE_OP_CMD:
-        is_path_well_formed = parse_path(request, request_len, &cursor, &path, &path_len);
-        if (!is_path_well_formed) {
-            return write_error(request_id,
-                               CONTROLSERVICE_ERROR_MALFORMED_MESSAGE,
-                               response,
-                               response_capacity,
-                               response_len);
-        }
-        if (has_trailing_bytes(request_len, cursor) && !is_value_valid(request, request_len, &cursor)) {
-            return write_error(request_id,
-                               CONTROLSERVICE_ERROR_MALFORMED_MESSAGE,
-                               response,
-                               response_capacity,
-                               response_len);
-        }
-        if (has_trailing_bytes(request_len, cursor)) {
-            return write_error(request_id,
-                               CONTROLSERVICE_ERROR_MALFORMED_MESSAGE,
-                               response,
-                               response_capacity,
-                               response_len);
-        }
-
-        return write_error(request_id,
-                           CONTROLSERVICE_ERROR_UNKNOWN_PATH,
-                           response,
-                           response_capacity,
-                           response_len);
+        return handle_set(request_id, path, path_len, &value,
+                          response, response_capacity, response_len);
 
     default:
+        /* CMD is not part of version 0.0 and is not parsed. */
         return write_error(request_id,
                            CONTROLSERVICE_ERROR_UNKNOWN_OPERATION,
                            response,

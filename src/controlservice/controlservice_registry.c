@@ -1,0 +1,32 @@
+#include "controlservice.h"
+
+#include <string.h>
+
+/* The linker places the entries one after the other, aligned to 4. A size
+ * that is not a multiple of 4 would leave gaps between them. */
+_Static_assert(sizeof(controlservice_entry_t) % 4 == 0,
+               "controlservice entry size is not a multiple of its alignment");
+
+static const controlservice_entry_t *s_table;
+static size_t s_count;
+
+void controlservice_registry_init(const controlservice_entry_t *table,
+                                  size_t count)
+{
+    s_table = table;
+    s_count = table == NULL ? 0u : count;
+}
+
+const controlservice_entry_t *controlservice_registry_find(const uint8_t *path,
+                                                           uint8_t path_len)
+{
+    for (size_t i = 0u; i < s_count; i++) {
+        const controlservice_entry_t *entry = &s_table[i];
+
+        if (entry->path_len == path_len &&
+            memcmp(entry->path, path, path_len) == 0) {
+            return entry;
+        }
+    }
+    return NULL;
+}
