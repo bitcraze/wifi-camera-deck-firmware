@@ -501,7 +501,6 @@ V1 type codes:
 
 0x20  string
 0x21  bytes
-0x22  ipv4
 
 0x30..0x3f  future numeric types, such as f32 or f64
 0x40..0x7f  future simple or structured core types
@@ -543,12 +542,6 @@ bytes:
 
 Protocol identifiers and Control Data Model paths are ASCII-only separately.
 `bytes` exists for opaque non-text data.
-
-```text
-ipv4:
-  len = 4
-  data = address octets in network order
-```
 
 Floating-point value types are reserved but not defined in stable
 `bitcraze.control` 1.0.

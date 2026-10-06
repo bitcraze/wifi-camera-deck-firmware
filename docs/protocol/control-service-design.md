@@ -179,7 +179,6 @@ typedef struct {
         uint16_t u16; int16_t i16;
         uint32_t u32; int32_t i32;
         uint64_t u64; int64_t i64;
-        uint8_t ipv4[4];
         const uint8_t *data; // string and bytes; SET: points into the message
     };
 } controlservice_value_t;
@@ -216,7 +215,6 @@ The value type codes are plain constants in
 
 #define CONTROLSERVICE_VALUE_TYPE_STRING 0x20u
 #define CONTROLSERVICE_VALUE_TYPE_BYTES 0x21u
-#define CONTROLSERVICE_VALUE_TYPE_IPV4 0x22u
 ```
 
 ### Value types in version 0.0
@@ -225,7 +223,7 @@ The value type codes are plain constants in
 | --- | --- | --- | --- |
 | `BOOL`, `U8`, `I8`, `U16`, `I16`, `U32`, `I32` | Yes | Yes | Decoded and encoded |
 | `U64`, `I64` | No, compile error | Yes, the functions handle the locking | Decoded and encoded |
-| `STRING`, `BYTES`, `IPV4` | No, compile error | Yes | Decoded and encoded |
+| `STRING`, `BYTES` | No, compile error | Yes | Decoded and encoded |
 | `NULL` | No | No | Decoded only |
 
 `NULL` is not the type of any entry. It is still decoded, so a SET with a
@@ -741,8 +739,6 @@ There are five tables: `CONTROLSERVICE_TYPE_OF`, `CONTROLSERVICE_VAR_GET_FN_OF`,
   tables, such as a `uint64_t`, a struct or a `char *`, fails to compile. So
   does a `const` variable, also with access `R`, since `const uint8_t *` does
   not match `uint8_t *`.
-- Each C type gives exactly one value type. A `uint32_t` is always `U32`. An
-  `IPV4` entry is registered with `CONTROL_FN`.
 - Changing the C type of a variable changes the value type that the entry
   reports to clients, with no change at the registration line.
 - An enum variable may fail to compile. The integer type an enum is compatible

@@ -95,8 +95,8 @@ static bool parse_path(const uint8_t *message,
  *
  * The encoding is one type byte, one length byte, then that many payload
  * bytes. The length must match the type: 0 for null, 1 for bool (false or
- * true only), u8 and i8, 2 for u16 and i16, 4 for u32, i32 and ipv4, and
- * 8 for u64 and i64. String payloads may be any length but must not
+ * true only), u8 and i8, 2 for u16 and i16, 4 for u32 and i32, and 8 for
+ * u64 and i64. String payloads may be any length but must not
  * contain NUL bytes. Bytes payloads may be any length and content.
  *
  * The value is only checked, not decoded or copied.
@@ -154,7 +154,6 @@ static bool is_value_valid(const uint8_t *message, uint16_t message_len, uint16_
         break;
     case CONTROLSERVICE_VALUE_TYPE_U32:
     case CONTROLSERVICE_VALUE_TYPE_I32:
-    case CONTROLSERVICE_VALUE_TYPE_IPV4:
         if (len != 4u) {
             return false;
         }
