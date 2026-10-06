@@ -123,7 +123,7 @@ Rules:
 - `path` is ASCII and is not NUL-terminated.
 - Embedded NUL bytes are invalid.
 - Valid path syntax is `segment("." segment)*`.
-- A segment matches `[a-z0-9][a-z0-9_]*`.
+- A segment matches `[A-Za-z0-9][A-Za-z0-9_]*`.
 
 ## Control Service Metadata
 
@@ -181,7 +181,7 @@ entry:
 
 Table field rules:
 
-- `namespace` uses one path segment: `[a-z0-9][a-z0-9_]*`.
+- `namespace` uses one path segment: `[A-Za-z0-9][A-Za-z0-9_]*`.
 - `contract_id` uses Service Contract ID syntax: `segment("." segment)*`.
 - `namespace_len` and `contract_id_len` must be greater than `0`.
 - Strings are not NUL-terminated and must not contain embedded NUL bytes.

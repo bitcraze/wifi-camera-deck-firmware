@@ -8,9 +8,10 @@ static const uint8_t s_schema_modules_path[] = {
     '_', 'm', 'o', 'd', 'u', 'l', 'e', 's',
 };
 
-static bool is_lower(uint8_t ch)
+static bool is_letter(uint8_t ch)
 {
-    return ch >= (uint8_t)'a' && ch <= (uint8_t)'z';
+    return (ch >= (uint8_t)'a' && ch <= (uint8_t)'z') ||
+           (ch >= (uint8_t)'A' && ch <= (uint8_t)'Z');
 }
 
 static bool is_digit(uint8_t ch)
@@ -20,7 +21,7 @@ static bool is_digit(uint8_t ch)
 
 static bool is_segment_start(uint8_t ch)
 {
-    return is_lower(ch) || is_digit(ch);
+    return is_letter(ch) || is_digit(ch);
 }
 
 static bool is_segment_body(uint8_t ch)
@@ -33,7 +34,7 @@ static bool is_segment_body(uint8_t ch)
  *
  * The encoding is one length byte followed by that many path bytes. The
  * path must be one or more dot-separated segments, each starting with
- * [a-z0-9] and continuing with [a-z0-9_] (e.g. "meta.schema_modules").
+ * [A-Za-z0-9] and continuing with [A-Za-z0-9_] (e.g. "meta.schema_modules").
  *
  * @param message     Buffer holding the encoded message.
  * @param message_len Total length of message in bytes.

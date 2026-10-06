@@ -58,6 +58,17 @@ static void test_get_unknown_path_returns_unknown_path_error(void) {
     assert_control_response(request, sizeof(request), expected, sizeof(expected));
 }
 
+static void test_get_upper_case_path_is_valid_path_syntax(void) {
+    const uint8_t request[] = {
+        CONTROLSERVICE_OP_GET, 0x14, 0x09, 'A', 'p', 'p', '.', 'S', 't', 'A', 'T', 'E',
+    };
+    const uint8_t expected[] = {
+        CONTROLSERVICE_OP_ERROR, 0x14, CONTROLSERVICE_ERROR_UNKNOWN_PATH, 0x00,
+    };
+
+    assert_control_response(request, sizeof(request), expected, sizeof(expected));
+}
+
 static void test_set_path_returns_unknown_path_error_without_control_schema(void) {
     const uint8_t request[] = {
         CONTROLSERVICE_OP_SET, 0x12, 0x09, 'a', 'p', 'p', '.', 's', 't', 'a', 't', 'e',
@@ -122,6 +133,7 @@ int main(void) {
     test_protocol_constants_match_wire_values();
     test_get_schema_modules_returns_empty_table_bytes_value();
     test_get_unknown_path_returns_unknown_path_error();
+    test_get_upper_case_path_is_valid_path_syntax();
     test_set_path_returns_unknown_path_error_without_control_schema();
     test_cmd_path_returns_unknown_path_error_without_control_schema();
     test_unknown_it_operation_returns_unknown_operation_error();

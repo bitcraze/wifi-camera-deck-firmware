@@ -537,7 +537,7 @@ and host tests:
 | Range passed to `CONTROL_RANGE` has `min` not greater than `max` | Compile time | `_Static_assert` in the macro |
 | Entry size is a multiple of the section alignment, so there are no gaps | Compile time | `_Static_assert(sizeof(controlservice_entry_t) % 4 == 0)` in the registry |
 | Table size is a multiple of the entry size | Link time | `ASSERT` in the linker script |
-| Path syntax: `segment("." segment)*`, segment `[a-z0-9][a-z0-9_]*` | Build step | A script lists the `.controlservice.*` section names in the compiled application code and validates each path |
+| Path syntax: `segment("." segment)*`, segment `[A-Za-z0-9][A-Za-z0-9_]*` | Build step | A script lists the `.controlservice.*` section names in the compiled application code and validates each path |
 | Paths are unique | Build step | The same script fails if a path occurs more than once |
 | A value that does not fit in the response gives `ERROR internal_error` | Host test | A GET is handled with a response capacity that is smaller than the value |
 | Lookup and handler logic | Host test | The registry is given a pointer and a count, so it can be tested with hand-written tables |
