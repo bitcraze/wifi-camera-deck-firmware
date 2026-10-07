@@ -47,6 +47,9 @@ mkdir -p "$(dirname "$SDK_DIR")"
 
 if [ ! -d "$SDK_DIR/.git" ]; then
     echo "Cloning QCCSDK from $SDK_URL at $SDK_REF into $SDK_DIR"
+    # SDK release tags are annotated, so git prints "warning: refs/tags/<ref>
+    # ... is not a commit!" here. It is harmless: git follows the tag to its
+    # commit and checks that out.
     git clone --branch "$SDK_REF" --depth 1 "$SDK_URL" "$SDK_DIR"
 else
     echo "QCCSDK already present in $SDK_DIR"

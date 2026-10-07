@@ -32,12 +32,12 @@ if [ "$(just --evaluate sdk_ref)" != "$version" ]; then
     exit 1
 fi
 
-if rg -n 'QCCSDK_(URL|REF|DIR|PATCH_DIR)' scripts Justfile; then
+if grep -rnE 'QCCSDK_(URL|REF|DIR|PATCH_DIR)' scripts Justfile; then
     echo "SDK tooling must not use QCCSDK_* environment overrides" >&2
     exit 1
 fi
 
-if rg -n '2\.0\.107' scripts Justfile README.md; then
+if grep -rnE '2\.0\.107' scripts Justfile README.md; then
     echo "SDK version must only be stored in $version_file" >&2
     exit 1
 fi
