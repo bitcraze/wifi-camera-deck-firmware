@@ -112,7 +112,7 @@ uint8_t controlservice_set_range_i32(void *ctx, const controlservice_value_t *in
 #define CONTROL__(path_, type_, get, set, ctx_, id)                            \
     _Static_assert(sizeof(path_) > 1, "control path is empty");                \
     _Static_assert(sizeof(path_) - 1 <= UINT8_MAX, "control path too long");   \
-    static const controlservice_entry_t controlservice_entry_##id              \
+    static const controlservice_entry_t s_controlservice_entry_##id            \
         __attribute__((used, aligned(4), section(".controlservice." path_))) = { \
         .path     = path_,                                                     \
         .path_len = sizeof(path_) - 1,                                         \
@@ -198,13 +198,13 @@ uint8_t controlservice_set_range_i32(void *ctx, const controlservice_value_t *in
 
 #define CONTROL_RANGE__(path_, var_, min_, max_, id)                           \
     _Static_assert((min_) <= (max_), "range min is greater than max");         \
-    static const controlservice_range_t controlservice_range_##id = {          \
+    static const controlservice_range_t s_controlservice_range_##id = {        \
         .var = &(var_), .min = (min_), .max = (max_),                          \
     };                                                                         \
     CONTROL(path_, CONTROLSERVICE_TYPE_OF(var_),                               \
                CONTROLSERVICE_RANGE_GET_FN_OF(var_),                           \
                CONTROLSERVICE_RANGE_SET_FN_OF(var_),                           \
-               (void *)&controlservice_range_##id)
+               (void *)&s_controlservice_range_##id)
 
 /* A variable for development, read-write, under the path debug.<var>. */
 #define CONTROL_DEBUG(var_) CONTROL_VAR("debug." #var_, var_, RW)

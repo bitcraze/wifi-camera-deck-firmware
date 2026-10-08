@@ -425,7 +425,7 @@ Definition:
 #define CONTROL__(path_, type_, get, set, ctx_, id)                            \
     _Static_assert(sizeof(path_) > 1, "control path is empty");                \
     _Static_assert(sizeof(path_) - 1 <= UINT8_MAX, "control path too long");   \
-    static const controlservice_entry_t controlservice_entry_##id              \
+    static const controlservice_entry_t s_controlservice_entry_##id            \
         __attribute__((used, aligned(4), section(".controlservice." path_))) = { \
         .path     = path_,                                                     \
         .path_len = sizeof(path_) - 1,                                         \
@@ -805,13 +805,13 @@ creates the range struct next to the entry. The path is always read-write:
 
 #define CONTROL_RANGE__(path_, var_, min_, max_, id)                           \
     _Static_assert((min_) <= (max_), "range min is greater than max");         \
-    static const controlservice_range_t controlservice_range_##id = {          \
+    static const controlservice_range_t s_controlservice_range_##id = {        \
         .var = &(var_), .min = (min_), .max = (max_),                          \
     };                                                                         \
     CONTROL(path_, CONTROLSERVICE_TYPE_OF(var_),                               \
                CONTROLSERVICE_RANGE_GET_FN_OF(var_),                           \
                CONTROLSERVICE_RANGE_SET_FN_OF(var_),                           \
-               (void *)&controlservice_range_##id)
+               (void *)&s_controlservice_range_##id)
 ```
 
 The range struct is `const` and stays in flash. The cast to `void *` only
@@ -931,9 +931,9 @@ CONTROL_VAR("stream.frame_count", frame_count, R);
 #### A variable with a range
 
 ```c
-static uint8_t max_mjpeg_quality = 60;
+static uint8_t s_max_mjpeg_quality = 60;
 
-CONTROL_RANGE("stream.max_mjpeg_quality", max_mjpeg_quality, 10, 100);
+CONTROL_RANGE("stream.max_mjpeg_quality", s_max_mjpeg_quality, 10, 100);
 ```
 
 - The variable must be `static` or global, and not `const`.

@@ -33,10 +33,10 @@ static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t http_frame
 
 static uint8_t current_mjpeg_quality = 60;
 static uint8_t current_fps_divider   = 1;
-static uint8_t max_mjpeg_quality = 60;
+static uint8_t s_max_mjpeg_quality = 60;
 
 CONTROL_VAR("stream.mjpeg_quality", current_mjpeg_quality, R);
-CONTROL_RANGE("stream.max_mjpeg_quality", max_mjpeg_quality, 10, 100);
+CONTROL_RANGE("stream.max_mjpeg_quality", s_max_mjpeg_quality, 10, 100);
 
 extern struct stats_ lwip_stats;
 
@@ -256,7 +256,7 @@ static void mjpegstreamer_task(void *arg)
         }
         #if ADJUST_QUALITY
         /* Read once: the ceiling can be changed by the Control Service at any time. */
-        const uint8_t quality_ceiling = max_mjpeg_quality;
+        const uint8_t quality_ceiling = s_max_mjpeg_quality;
 
         if (current_mjpeg_quality > quality_ceiling) {
             current_mjpeg_quality = quality_ceiling;
