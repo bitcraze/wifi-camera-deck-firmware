@@ -33,9 +33,6 @@ static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t http_frame
 
 static uint8_t current_mjpeg_quality = 60;
 static uint8_t current_fps_divider   = 1;
-
-/* The highest quality that the adaptation below may use. It is read at every
- * adjustment, so a SET does not have to notify the streamer task. */
 static uint8_t max_mjpeg_quality = 60;
 
 CONTROL_VAR("stream.mjpeg_quality", current_mjpeg_quality, R);
