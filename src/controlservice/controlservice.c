@@ -3,6 +3,14 @@
 
 #include <string.h>
 
+/* A request or response starts with one operation byte and one request id
+ * byte. */
+#define CONTROLSERVICE_MESSAGE_HEADER_SIZE 2u
+
+/* An ERROR response is the header, one error code byte and one detail length
+ * byte. The detail is always empty. */
+#define CONTROLSERVICE_ERROR_RESPONSE_SIZE 4u
+
 static bool is_letter(uint8_t ch)
 {
     return (ch >= (uint8_t)'a' && ch <= (uint8_t)'z') ||
@@ -96,7 +104,7 @@ static bool write_error(uint8_t request_id,
                         size_t response_capacity,
                         size_t *response_len)
 {
-    if (response_capacity < 4u) {
+    if (response_capacity < CONTROLSERVICE_ERROR_RESPONSE_SIZE) {
         return false;
     }
 
@@ -104,7 +112,7 @@ static bool write_error(uint8_t request_id,
     response[1] = request_id;
     response[2] = error_code;
     response[3] = 0u;
-    *response_len = 4u;
+    *response_len = CONTROLSERVICE_ERROR_RESPONSE_SIZE;
     return true;
 }
 
@@ -113,13 +121,13 @@ static bool write_ok(uint8_t request_id,
                      size_t response_capacity,
                      size_t *response_len)
 {
-    if (response_capacity < 2u) {
+    if (response_capacity < CONTROLSERVICE_MESSAGE_HEADER_SIZE) {
         return false;
     }
 
     response[0] = CONTROLSERVICE_OP_OK;
     response[1] = request_id;
-    *response_len = 2u;
+    *response_len = CONTROLSERVICE_MESSAGE_HEADER_SIZE;
     return true;
 }
 
@@ -153,16 +161,18 @@ static bool handle_get(uint8_t request_id,
                            response, response_capacity, response_len);
     }
 
-    if (response_capacity < 2u ||
-        !controlservice_encode_value(&out, &response[2],
-                                     response_capacity - 2u, &value_len)) {
+    if (response_capacity < CONTROLSERVICE_MESSAGE_HEADER_SIZE ||
+        !controlservice_encode_value(
+            &out, &response[CONTROLSERVICE_MESSAGE_HEADER_SIZE],
+            response_capacity - CONTROLSERVICE_MESSAGE_HEADER_SIZE,
+            &value_len)) {
         return write_error(request_id, CONTROLSERVICE_ERROR_INTERNAL_ERROR,
                            response, response_capacity, response_len);
     }
 
     response[0] = CONTROLSERVICE_OP_VALUE;
     response[1] = request_id;
-    *response_len = 2u + value_len;
+    *response_len = CONTROLSERVICE_MESSAGE_HEADER_SIZE + value_len;
     return true;
 }
 
@@ -208,7 +218,7 @@ bool controlservice_handle_request_message(const uint8_t *request,
                                            size_t response_capacity,
                                            size_t *response_len)
 {
-    size_t cursor = 2u;
+    size_t cursor = CONTROLSERVICE_MESSAGE_HEADER_SIZE;
     const uint8_t *path = NULL;
     size_t path_len = 0u;
     uint8_t kind = 0u;
@@ -221,7 +231,8 @@ bool controlservice_handle_request_message(const uint8_t *request,
 
     *response_len = 0u;
 
-    if (request == NULL || response == NULL || request_len < 2u) {
+    if (request == NULL || response == NULL ||
+        request_len < CONTROLSERVICE_MESSAGE_HEADER_SIZE) {
         return false;
     }
 
