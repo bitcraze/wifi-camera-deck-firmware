@@ -2,7 +2,7 @@
 #include "control_test_table.h"
 #include "controlservice.h"
 #include "controlservice_internal.h"
-#include "value.h"
+#include "controlservice_value.h"
 
 static void assert_control_response(const uint8_t *request,
                                     uint16_t request_len,

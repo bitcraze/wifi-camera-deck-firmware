@@ -4,7 +4,7 @@
 #include "controlservice.h"
 #include "uartruntime_core.h"
 #include "uartlink_initiator_fixture.h"
-#include "value.h"
+#include "controlservice_value.h"
 #include "uartlink_frame.h"
 #include "uartlink_management.h"
 

@@ -197,7 +197,7 @@ only work with `controlservice_value_t` and do not depend on specific types.
 ### Value type codes
 
 The value type codes are plain constants in
-[value.h](../../src/controlservice/value.h), one per type in
+[controlservice_value.h](../../src/controlservice/controlservice_value.h), one per type in
 [Value encoding](common/control-service.md#value-encoding):
 
 ```c
@@ -877,7 +877,7 @@ any other path.
 
 A new value type for variables needs:
 
-1. its type code in `value.h` and its field in `controlservice_value_t`
+1. its type code in `controlservice_value.h` and its field in `controlservice_value_t`
 2. four functions: get and set, plain and with a range
 3. one line in each of the five `_Generic` tables
 

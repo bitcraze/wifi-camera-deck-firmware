@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "value.h"
+#include "controlservice_value.h"
 
 #define CONTROLSERVICE_OP_GET 0x01u
 #define CONTROLSERVICE_OP_SET 0x02u

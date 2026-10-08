@@ -3,7 +3,7 @@ set -eu
 COMMON_FLAGS="-Wall -Wextra -Werror -std=c11 -Isrc/uartlink -Isrc/controlservice -Isrc/consoleservice -Isrc/uartruntime -Isrc/uarttransport -Itests/uart_link"
 # The Control Service without controlservice_table.c, which needs the entry
 # table of the linker script. The tests give the registry a hand-written table.
-CONTROL_SOURCES="src/controlservice/controlservice.c src/controlservice/controlservice_registry.c src/controlservice/controlservice_var.c src/controlservice/controlservice_meta.c src/controlservice/value.c tests/uart_link/control_test_table.c"
+CONTROL_SOURCES="src/controlservice/controlservice.c src/controlservice/controlservice_registry.c src/controlservice/controlservice_var.c src/controlservice/controlservice_meta.c src/controlservice/controlservice_value.c tests/uart_link/control_test_table.c"
 cc $COMMON_FLAGS -Isrc tests/uart_link/test_app_config_priorities.c -o /tmp/app_config_priorities_test
 cc -Wall -Wextra -Werror -std=gnu99 -Isrc/uartlink tests/uart_link/test_uartlink_header_gnu99.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c src/uartlink/uartlink.c -o /tmp/camera_deck_uartlink_header_gnu99_test
 cc $COMMON_FLAGS tests/uart_link/test_uart_crc.c src/uartlink/uartlink_crc.c -o /tmp/camera_deck_uart_crc_test
