@@ -183,9 +183,9 @@ typedef struct {
     };
 } controlservice_value_t;
 
-bool controlservice_value_decode(const uint8_t *msg, uint16_t msg_len,
+bool controlservice_decode_value(const uint8_t *msg, uint16_t msg_len,
                                  uint16_t *offset, controlservice_value_t *out);
-bool controlservice_value_encode(const controlservice_value_t *value,
+bool controlservice_encode_value(const controlservice_value_t *value,
                                  uint8_t *buf, size_t capacity, uint16_t *len);
 ```
 
@@ -287,7 +287,7 @@ The registry does not locate the table itself. It is given the table once, at
 startup:
 
 ```c
-void controlservice_registry_init(const controlservice_entry_t *table,
+void controlservice_init_registry(const controlservice_entry_t *table,
                                   size_t count);
 ```
 
@@ -298,8 +298,8 @@ Lookup and the handlers work on the table that was passed in.
 Lookup:
 
 ```c
-const controlservice_entry_t *controlservice_registry_find(const uint8_t *path,
-                                                           uint8_t path_len);
+const controlservice_entry_t *controlservice_find_entry(const uint8_t *path,
+                                                        uint8_t path_len);
 ```
 
 It returns `NULL` if the path is not registered, which the handlers map to
@@ -489,7 +489,7 @@ extern const controlservice_entry_t __controlservice_end[];
 
 void controlservice_init(void)
 {
-    controlservice_registry_init(
+    controlservice_init_registry(
         __controlservice_start,
         (size_t)(__controlservice_end - __controlservice_start));
 }
@@ -645,7 +645,7 @@ The supported value types are `BOOL` and the integer types up to 32 bits:
 `ctx` points to the variable. The functions for `U8`:
 
 ```c
-uint8_t controlservice_var_get_u8(void *ctx, controlservice_value_t *out)
+uint8_t controlservice_get_var_u8(void *ctx, controlservice_value_t *out)
 {
     const uint8_t *var = ctx;
 
@@ -653,7 +653,7 @@ uint8_t controlservice_var_get_u8(void *ctx, controlservice_value_t *out)
     return 0;
 }
 
-uint8_t controlservice_var_set_u8(void *ctx, const controlservice_value_t *in)
+uint8_t controlservice_set_var_u8(void *ctx, const controlservice_value_t *in)
 {
     uint8_t *var = ctx;
 
@@ -663,7 +663,7 @@ uint8_t controlservice_var_set_u8(void *ctx, const controlservice_value_t *in)
 ```
 
 The other types have the same two functions with their own suffix, C type and
-`controlservice_value_t` field, e.g. `controlservice_var_get_i16()`.
+`controlservice_value_t` field, e.g. `controlservice_get_var_i16()`.
 
 #### `CONTROL_RANGE` - Variable with a range
 
@@ -686,7 +686,7 @@ typedef struct {
 functions for `U8`:
 
 ```c
-uint8_t controlservice_range_get_u8(void *ctx, controlservice_value_t *out)
+uint8_t controlservice_get_range_u8(void *ctx, controlservice_value_t *out)
 {
     const controlservice_range_t *range = ctx;
     const uint8_t *var = range->var;
@@ -695,7 +695,7 @@ uint8_t controlservice_range_get_u8(void *ctx, controlservice_value_t *out)
     return 0;
 }
 
-uint8_t controlservice_range_set_u8(void *ctx, const controlservice_value_t *in)
+uint8_t controlservice_set_range_u8(void *ctx, const controlservice_value_t *in)
 {
     const controlservice_range_t *range = ctx;
     uint8_t *var = range->var;
@@ -729,13 +729,13 @@ lookup is a table with one line per type:
     int32_t *:  CONTROLSERVICE_VALUE_TYPE_I32)
 
 #define CONTROLSERVICE_VAR_GET_FN_OF(var_) _Generic(&(var_),                   \
-    bool *:     controlservice_var_get_bool,                                   \
-    uint8_t *:  controlservice_var_get_u8,                                     \
-    int8_t *:   controlservice_var_get_i8,                                     \
-    uint16_t *: controlservice_var_get_u16,                                    \
-    int16_t *:  controlservice_var_get_i16,                                    \
-    uint32_t *: controlservice_var_get_u32,                                    \
-    int32_t *:  controlservice_var_get_i32)
+    bool *:     controlservice_get_var_bool,                                   \
+    uint8_t *:  controlservice_get_var_u8,                                     \
+    int8_t *:   controlservice_get_var_i8,                                     \
+    uint16_t *: controlservice_get_var_u16,                                    \
+    int16_t *:  controlservice_get_var_i16,                                    \
+    uint32_t *: controlservice_get_var_u32,                                    \
+    int32_t *:  controlservice_get_var_i32)
 ```
 
 There are five tables: `CONTROLSERVICE_TYPE_OF`, `CONTROLSERVICE_VAR_GET_FN_OF`,

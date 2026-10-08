@@ -23,68 +23,68 @@
         void *full_range_ctx = (void *)&full_range;                            \
                                                                                \
         /* Plain get returns the variable, plain set stores the value. */      \
-        TEST_ASSERT_EQ_INT(0, controlservice_var_get_##suffix(&var, &value));  \
+        TEST_ASSERT_EQ_INT(0, controlservice_get_var_##suffix(&var, &value));  \
         TEST_ASSERT_TRUE(value.field == (ctype)(range_min));                   \
         value.field = (ctype)(range_max);                                      \
-        TEST_ASSERT_EQ_INT(0, controlservice_var_set_##suffix(&var, &value));  \
+        TEST_ASSERT_EQ_INT(0, controlservice_set_var_##suffix(&var, &value));  \
         TEST_ASSERT_TRUE(var == (ctype)(range_max));                           \
                                                                                \
         /* The smallest and largest value survive a set followed by a get. */  \
         value.field = (ctype)(type_min);                                       \
-        TEST_ASSERT_EQ_INT(0, controlservice_var_set_##suffix(&var, &value));  \
+        TEST_ASSERT_EQ_INT(0, controlservice_set_var_##suffix(&var, &value));  \
         TEST_ASSERT_TRUE(var == (ctype)(type_min));                            \
         value.field = (ctype)(type_max);                                       \
-        TEST_ASSERT_EQ_INT(0, controlservice_var_get_##suffix(&var, &value));  \
+        TEST_ASSERT_EQ_INT(0, controlservice_get_var_##suffix(&var, &value));  \
         TEST_ASSERT_TRUE(value.field == (ctype)(type_min));                    \
         value.field = (ctype)(type_max);                                       \
-        TEST_ASSERT_EQ_INT(0, controlservice_var_set_##suffix(&var, &value));  \
+        TEST_ASSERT_EQ_INT(0, controlservice_set_var_##suffix(&var, &value));  \
         TEST_ASSERT_TRUE(var == (ctype)(type_max));                            \
         value.field = (ctype)(type_min);                                       \
-        TEST_ASSERT_EQ_INT(0, controlservice_var_get_##suffix(&var, &value));  \
+        TEST_ASSERT_EQ_INT(0, controlservice_get_var_##suffix(&var, &value));  \
         TEST_ASSERT_TRUE(value.field == (ctype)(type_max));                    \
                                                                                \
         /* Range get returns the variable. */                                  \
         var = (ctype)(range_max);                                              \
         value.field = (ctype)(range_min);                                      \
         TEST_ASSERT_EQ_INT(0,                                                  \
-            controlservice_range_get_##suffix(range_ctx, &value));             \
+            controlservice_get_range_##suffix(range_ctx, &value));             \
         TEST_ASSERT_TRUE(value.field == (ctype)(range_max));                   \
                                                                                \
         /* Range set stores a value on both limits. */                         \
         value.field = (ctype)(range_min);                                      \
         TEST_ASSERT_EQ_INT(0,                                                  \
-            controlservice_range_set_##suffix(range_ctx, &value));             \
+            controlservice_set_range_##suffix(range_ctx, &value));             \
         TEST_ASSERT_TRUE(var == (ctype)(range_min));                           \
         value.field = (ctype)(range_max);                                      \
         TEST_ASSERT_EQ_INT(0,                                                  \
-            controlservice_range_set_##suffix(range_ctx, &value));             \
+            controlservice_set_range_##suffix(range_ctx, &value));             \
         TEST_ASSERT_TRUE(var == (ctype)(range_max));                           \
                                                                                \
         /* Range set rejects a value outside the range and keeps the old. */   \
         value.field = (ctype)(below);                                          \
         TEST_ASSERT_EQ_INT(CONTROLSERVICE_ERROR_INVALID_VALUE,                 \
-            controlservice_range_set_##suffix(range_ctx, &value));             \
+            controlservice_set_range_##suffix(range_ctx, &value));             \
         TEST_ASSERT_TRUE(var == (ctype)(range_max));                           \
         value.field = (ctype)(above);                                          \
         TEST_ASSERT_EQ_INT(CONTROLSERVICE_ERROR_INVALID_VALUE,                 \
-            controlservice_range_set_##suffix(range_ctx, &value));             \
+            controlservice_set_range_##suffix(range_ctx, &value));             \
         TEST_ASSERT_TRUE(var == (ctype)(range_max));                           \
         value.field = (ctype)(type_min);                                       \
         TEST_ASSERT_EQ_INT(CONTROLSERVICE_ERROR_INVALID_VALUE,                 \
-            controlservice_range_set_##suffix(range_ctx, &value));             \
+            controlservice_set_range_##suffix(range_ctx, &value));             \
         value.field = (ctype)(type_max);                                       \
         TEST_ASSERT_EQ_INT(CONTROLSERVICE_ERROR_INVALID_VALUE,                 \
-            controlservice_range_set_##suffix(range_ctx, &value));             \
+            controlservice_set_range_##suffix(range_ctx, &value));             \
         TEST_ASSERT_TRUE(var == (ctype)(range_max));                           \
                                                                                \
         /* A range over the whole type accepts its smallest and largest. */    \
         value.field = (ctype)(type_min);                                       \
         TEST_ASSERT_EQ_INT(0,                                                  \
-            controlservice_range_set_##suffix(full_range_ctx, &value));        \
+            controlservice_set_range_##suffix(full_range_ctx, &value));        \
         TEST_ASSERT_TRUE(var == (ctype)(type_min));                            \
         value.field = (ctype)(type_max);                                       \
         TEST_ASSERT_EQ_INT(0,                                                  \
-            controlservice_range_set_##suffix(full_range_ctx, &value));        \
+            controlservice_set_range_##suffix(full_range_ctx, &value));        \
         TEST_ASSERT_TRUE(var == (ctype)(type_max));                            \
     }
 
@@ -108,41 +108,41 @@ static void test_var_bool(void)
     const controlservice_range_t both = { .var = &var, .min = 0, .max = 1 };
 
     value.b = true;
-    TEST_ASSERT_EQ_INT(0, controlservice_var_get_bool(&var, &value));
+    TEST_ASSERT_EQ_INT(0, controlservice_get_var_bool(&var, &value));
     TEST_ASSERT_TRUE(!value.b);
     value.b = true;
-    TEST_ASSERT_EQ_INT(0, controlservice_var_set_bool(&var, &value));
+    TEST_ASSERT_EQ_INT(0, controlservice_set_var_bool(&var, &value));
     TEST_ASSERT_TRUE(var);
     value.b = false;
-    TEST_ASSERT_EQ_INT(0, controlservice_var_get_bool(&var, &value));
+    TEST_ASSERT_EQ_INT(0, controlservice_get_var_bool(&var, &value));
     TEST_ASSERT_TRUE(value.b);
-    TEST_ASSERT_EQ_INT(0, controlservice_var_set_bool(&var, &(controlservice_value_t){ .b = false }));
+    TEST_ASSERT_EQ_INT(0, controlservice_set_var_bool(&var, &(controlservice_value_t){ .b = false }));
     TEST_ASSERT_TRUE(!var);
 
     value.b = true;
-    TEST_ASSERT_EQ_INT(0, controlservice_range_get_bool((void *)&both, &value));
+    TEST_ASSERT_EQ_INT(0, controlservice_get_range_bool((void *)&both, &value));
     TEST_ASSERT_TRUE(!value.b);
 
     /* Below the range. */
     value.b = false;
     var = true;
     TEST_ASSERT_EQ_INT(CONTROLSERVICE_ERROR_INVALID_VALUE,
-                       controlservice_range_set_bool((void *)&only_true, &value));
+                       controlservice_set_range_bool((void *)&only_true, &value));
     TEST_ASSERT_TRUE(var);
     /* Above the range. */
     value.b = true;
     var = false;
     TEST_ASSERT_EQ_INT(CONTROLSERVICE_ERROR_INVALID_VALUE,
-                       controlservice_range_set_bool((void *)&only_false, &value));
+                       controlservice_set_range_bool((void *)&only_false, &value));
     TEST_ASSERT_TRUE(!var);
     /* On the limits. */
-    TEST_ASSERT_EQ_INT(0, controlservice_range_set_bool((void *)&both, &value));
+    TEST_ASSERT_EQ_INT(0, controlservice_set_range_bool((void *)&both, &value));
     TEST_ASSERT_TRUE(var);
     value.b = false;
-    TEST_ASSERT_EQ_INT(0, controlservice_range_set_bool((void *)&both, &value));
+    TEST_ASSERT_EQ_INT(0, controlservice_set_range_bool((void *)&both, &value));
     TEST_ASSERT_TRUE(!var);
     value.b = true;
-    TEST_ASSERT_EQ_INT(0, controlservice_range_set_bool((void *)&only_true, &value));
+    TEST_ASSERT_EQ_INT(0, controlservice_set_range_bool((void *)&only_true, &value));
     TEST_ASSERT_TRUE(var);
 }
 

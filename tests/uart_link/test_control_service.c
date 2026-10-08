@@ -215,7 +215,7 @@ static void test_no_table_answers_unknown_path(void) {
     expect_get_error(0x02, "test.u8_rw", CONTROLSERVICE_ERROR_UNKNOWN_PATH);
     expect_set_error(0x03, "test.u8_rw", CONTROLSERVICE_VALUE_TYPE_U8, &one, 1u,
                      CONTROLSERVICE_ERROR_UNKNOWN_PATH);
-    TEST_ASSERT_TRUE(controlservice_registry_find(
+    TEST_ASSERT_TRUE(controlservice_find_entry(
                          (const uint8_t *)"test.u8_rw", 10u) == NULL);
 }
 
@@ -223,18 +223,18 @@ static void test_registry_find_matches_the_whole_path(void) {
     const controlservice_entry_t *entry;
 
     control_test_use_table();
-    entry = controlservice_registry_find((const uint8_t *)"test.u8_rw", 10u);
+    entry = controlservice_find_entry((const uint8_t *)"test.u8_rw", 10u);
     TEST_ASSERT_TRUE(entry != NULL);
     TEST_ASSERT_TRUE(entry->ctx == &control_test_u8_rw);
     /* A prefix of a path and a path with a known prefix are not the path. */
-    TEST_ASSERT_TRUE(controlservice_registry_find(
+    TEST_ASSERT_TRUE(controlservice_find_entry(
                          (const uint8_t *)"test.u8_r", 9u)->ctx ==
                      &control_test_u8_r);
-    TEST_ASSERT_TRUE(controlservice_registry_find(
+    TEST_ASSERT_TRUE(controlservice_find_entry(
                          (const uint8_t *)"test.u8_", 8u) == NULL);
-    TEST_ASSERT_TRUE(controlservice_registry_find(
+    TEST_ASSERT_TRUE(controlservice_find_entry(
                          (const uint8_t *)"test.u8_rwx", 11u) == NULL);
-    TEST_ASSERT_TRUE(controlservice_registry_find(
+    TEST_ASSERT_TRUE(controlservice_find_entry(
                          (const uint8_t *)"Test.u8_rw", 10u) == NULL);
 }
 
@@ -696,7 +696,7 @@ int main(void) {
     test_cmd_returns_unknown_operation_error();
 
     /* An empty table again answers unknown_path. */
-    controlservice_registry_init(NULL, 0u);
+    controlservice_init_registry(NULL, 0u);
     test_no_table_answers_unknown_path();
     return 0;
 }

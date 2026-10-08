@@ -10,15 +10,15 @@ _Static_assert(sizeof(controlservice_entry_t) % 4 == 0,
 static const controlservice_entry_t *s_table;
 static size_t s_count;
 
-void controlservice_registry_init(const controlservice_entry_t *table,
+void controlservice_init_registry(const controlservice_entry_t *table,
                                   size_t count)
 {
     s_table = table;
     s_count = table == NULL ? 0u : count;
 }
 
-const controlservice_entry_t *controlservice_registry_find(const uint8_t *path,
-                                                           uint8_t path_len)
+const controlservice_entry_t *controlservice_find_entry(const uint8_t *path,
+                                                        uint8_t path_len)
 {
     for (size_t i = 0u; i < s_count; i++) {
         const controlservice_entry_t *entry = &s_table[i];

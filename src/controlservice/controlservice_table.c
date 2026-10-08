@@ -7,7 +7,7 @@ extern const controlservice_entry_t __controlservice_end[];
 
 void controlservice_init(void)
 {
-    controlservice_registry_init(
+    controlservice_init_registry(
         __controlservice_start,
         (size_t)(__controlservice_end - __controlservice_start));
 }

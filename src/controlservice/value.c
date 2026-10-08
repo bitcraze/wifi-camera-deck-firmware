@@ -19,7 +19,7 @@ static void write_le(uint8_t *data, uint8_t len, uint64_t value)
     }
 }
 
-bool controlservice_value_decode(const uint8_t *msg, uint16_t msg_len,
+bool controlservice_decode_value(const uint8_t *msg, uint16_t msg_len,
                                  uint16_t *offset, controlservice_value_t *out)
 {
     const uint8_t *data;
@@ -122,7 +122,7 @@ bool controlservice_value_decode(const uint8_t *msg, uint16_t msg_len,
     return true;
 }
 
-bool controlservice_value_encode(const controlservice_value_t *value,
+bool controlservice_encode_value(const controlservice_value_t *value,
                                  uint8_t *buf, size_t capacity, uint16_t *len)
 {
     uint64_t scalar = 0u;

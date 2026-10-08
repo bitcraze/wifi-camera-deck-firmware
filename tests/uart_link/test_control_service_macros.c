@@ -41,8 +41,8 @@ static size_t table_count(void)
 static const controlservice_entry_t *find(const char *path)
 {
     const controlservice_entry_t *entry =
-        controlservice_registry_find((const uint8_t *)path,
-                                     (uint8_t)strlen(path));
+        controlservice_find_entry((const uint8_t *)path,
+                                  (uint8_t)strlen(path));
     TEST_ASSERT_TRUE(entry != NULL);
     return entry;
 }
@@ -101,13 +101,13 @@ static void test_type_is_taken_from_the_c_type(void)
     TEST_ASSERT_EQ_INT(CONTROLSERVICE_VALUE_TYPE_U32, CONTROLSERVICE_TYPE_OF(s_u32));
     TEST_ASSERT_EQ_INT(CONTROLSERVICE_VALUE_TYPE_I32, CONTROLSERVICE_TYPE_OF(s_i32));
 
-    TEST_ASSERT_TRUE(CONTROLSERVICE_VAR_GET_FN_OF(s_bool) == controlservice_var_get_bool);
-    TEST_ASSERT_TRUE(CONTROLSERVICE_VAR_SET_FN_OF(s_i8) == controlservice_var_set_i8);
-    TEST_ASSERT_TRUE(CONTROLSERVICE_VAR_GET_FN_OF(s_u16) == controlservice_var_get_u16);
-    TEST_ASSERT_TRUE(CONTROLSERVICE_VAR_SET_FN_OF(s_u32) == controlservice_var_set_u32);
-    TEST_ASSERT_TRUE(CONTROLSERVICE_RANGE_GET_FN_OF(s_i16) == controlservice_range_get_i16);
-    TEST_ASSERT_TRUE(CONTROLSERVICE_RANGE_SET_FN_OF(s_i32) == controlservice_range_set_i32);
-    TEST_ASSERT_TRUE(CONTROLSERVICE_RANGE_SET_FN_OF(s_u8) == controlservice_range_set_u8);
+    TEST_ASSERT_TRUE(CONTROLSERVICE_VAR_GET_FN_OF(s_bool) == controlservice_get_var_bool);
+    TEST_ASSERT_TRUE(CONTROLSERVICE_VAR_SET_FN_OF(s_i8) == controlservice_set_var_i8);
+    TEST_ASSERT_TRUE(CONTROLSERVICE_VAR_GET_FN_OF(s_u16) == controlservice_get_var_u16);
+    TEST_ASSERT_TRUE(CONTROLSERVICE_VAR_SET_FN_OF(s_u32) == controlservice_set_var_u32);
+    TEST_ASSERT_TRUE(CONTROLSERVICE_RANGE_GET_FN_OF(s_i16) == controlservice_get_range_i16);
+    TEST_ASSERT_TRUE(CONTROLSERVICE_RANGE_SET_FN_OF(s_i32) == controlservice_set_range_i32);
+    TEST_ASSERT_TRUE(CONTROLSERVICE_RANGE_SET_FN_OF(s_u8) == controlservice_set_range_u8);
 
     TEST_ASSERT_EQ_INT(CONTROLSERVICE_VALUE_TYPE_BOOL, find("test.bool_rw")->type);
     TEST_ASSERT_EQ_INT(CONTROLSERVICE_VALUE_TYPE_I32, find("test.i32_rw")->type);
@@ -121,16 +121,16 @@ static void test_control_var_access(void)
     const controlservice_entry_t *w = find("test.u8_w");
     const controlservice_entry_t *rw = find("test.u8_rw");
 
-    TEST_ASSERT_TRUE(r->get_fn == controlservice_var_get_u8);
+    TEST_ASSERT_TRUE(r->get_fn == controlservice_get_var_u8);
     TEST_ASSERT_TRUE(r->set_fn == NULL);
     TEST_ASSERT_TRUE(r->ctx == &control_test_u8_r);
 
     TEST_ASSERT_TRUE(w->get_fn == NULL);
-    TEST_ASSERT_TRUE(w->set_fn == controlservice_var_set_u8);
+    TEST_ASSERT_TRUE(w->set_fn == controlservice_set_var_u8);
     TEST_ASSERT_TRUE(w->ctx == &control_test_u8_w);
 
-    TEST_ASSERT_TRUE(rw->get_fn == controlservice_var_get_u8);
-    TEST_ASSERT_TRUE(rw->set_fn == controlservice_var_set_u8);
+    TEST_ASSERT_TRUE(rw->get_fn == controlservice_get_var_u8);
+    TEST_ASSERT_TRUE(rw->set_fn == controlservice_set_var_u8);
     TEST_ASSERT_TRUE(rw->ctx == &control_test_u8_rw);
 }
 
@@ -169,8 +169,8 @@ static void test_control_debug(void)
     const controlservice_entry_t *entry = find("debug.dbg_var");
 
     TEST_ASSERT_EQ_INT(CONTROLSERVICE_VALUE_TYPE_U8, entry->type);
-    TEST_ASSERT_TRUE(entry->get_fn == controlservice_var_get_u8);
-    TEST_ASSERT_TRUE(entry->set_fn == controlservice_var_set_u8);
+    TEST_ASSERT_TRUE(entry->get_fn == controlservice_get_var_u8);
+    TEST_ASSERT_TRUE(entry->set_fn == controlservice_set_var_u8);
     TEST_ASSERT_TRUE(entry->ctx == &dbg_var);
 }
 
@@ -190,7 +190,7 @@ static void test_control_fn(void)
 
     entry = find("meta.schema_modules");
     TEST_ASSERT_EQ_INT(CONTROLSERVICE_VALUE_TYPE_BYTES, entry->type);
-    TEST_ASSERT_TRUE(entry->get_fn == controlservice_meta_get_schema_modules);
+    TEST_ASSERT_TRUE(entry->get_fn == controlservice_get_meta_schema_modules);
     TEST_ASSERT_TRUE(entry->set_fn == NULL);
     TEST_ASSERT_TRUE(entry->ctx == NULL);
 }

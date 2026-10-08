@@ -56,7 +56,7 @@ typedef struct {
  *         truncated, the type is unknown, or the length or data is invalid
  *         for the type.
  */
-bool controlservice_value_decode(const uint8_t *msg, uint16_t msg_len,
+bool controlservice_decode_value(const uint8_t *msg, uint16_t msg_len,
                                  uint16_t *offset, controlservice_value_t *out);
 
 /**
@@ -70,5 +70,5 @@ bool controlservice_value_decode(const uint8_t *msg, uint16_t msg_len,
  * @return true if the value was written, false if it does not fit in buf or
  *         its type cannot be encoded.
  */
-bool controlservice_value_encode(const controlservice_value_t *value,
+bool controlservice_encode_value(const controlservice_value_t *value,
                                  uint8_t *buf, size_t capacity, uint16_t *len);

@@ -130,7 +130,7 @@ static bool handle_get(uint8_t request_id,
                        uint16_t *response_len)
 {
     const controlservice_entry_t *entry =
-        controlservice_registry_find(path, path_len);
+        controlservice_find_entry(path, path_len);
     controlservice_value_t out = {0};
     uint16_t value_len = 0u;
     uint8_t error_code;
@@ -153,7 +153,7 @@ static bool handle_get(uint8_t request_id,
     }
 
     if (response_capacity < 2u ||
-        !controlservice_value_encode(&out, &response[2],
+        !controlservice_encode_value(&out, &response[2],
                                      response_capacity - 2u, &value_len)) {
         return write_error(request_id, CONTROLSERVICE_ERROR_INTERNAL_ERROR,
                            response, response_capacity, response_len);
@@ -174,7 +174,7 @@ static bool handle_set(uint8_t request_id,
                        uint16_t *response_len)
 {
     const controlservice_entry_t *entry =
-        controlservice_registry_find(path, path_len);
+        controlservice_find_entry(path, path_len);
     uint8_t error_code;
 
     if (entry == NULL) {
@@ -243,7 +243,7 @@ bool controlservice_handle_request_message(const uint8_t *request,
 
     case CONTROLSERVICE_OP_SET:
         if (!parse_path(request, request_len, &cursor, &path, &path_len) ||
-            !controlservice_value_decode(request, request_len, &cursor, &value) ||
+            !controlservice_decode_value(request, request_len, &cursor, &value) ||
             has_trailing_bytes(request_len, cursor)) {
             return write_error(request_id,
                                CONTROLSERVICE_ERROR_MALFORMED_MESSAGE,

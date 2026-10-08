@@ -78,34 +78,34 @@ uint8_t control_test_set_error(void *ctx, const controlservice_value_t *in)
 /* Sorted by path, like the table that the linker builds. */
 const controlservice_entry_t control_test_table[] = {
     ENTRY("debug.dbg_var", CONTROLSERVICE_VALUE_TYPE_U8,
-          controlservice_var_get_u8, controlservice_var_set_u8, &dbg_var),
+          controlservice_get_var_u8, controlservice_set_var_u8, &dbg_var),
     ENTRY("meta.schema_modules", CONTROLSERVICE_VALUE_TYPE_BYTES,
-          controlservice_meta_get_schema_modules, NULL, NULL),
+          controlservice_get_meta_schema_modules, NULL, NULL),
     ENTRY("test.bool_rw", CONTROLSERVICE_VALUE_TYPE_BOOL,
-          controlservice_var_get_bool, controlservice_var_set_bool,
+          controlservice_get_var_bool, controlservice_set_var_bool,
           &control_test_bool_rw),
     ENTRY("test.error_fn", CONTROLSERVICE_VALUE_TYPE_U8,
           control_test_get_error, control_test_set_error, NULL),
     ENTRY("test.i16_range", CONTROLSERVICE_VALUE_TYPE_I16,
-          controlservice_range_get_i16, controlservice_range_set_i16,
+          controlservice_get_range_i16, controlservice_set_range_i16,
           (void *)&control_test_i16_range_ctx),
     ENTRY("test.i32_rw", CONTROLSERVICE_VALUE_TYPE_I32,
-          controlservice_var_get_i32, controlservice_var_set_i32,
+          controlservice_get_var_i32, controlservice_set_var_i32,
           &control_test_i32_rw),
     ENTRY("test.string_fn", CONTROLSERVICE_VALUE_TYPE_STRING,
           control_test_get_string, NULL, NULL),
     ENTRY("test.u64_fn", CONTROLSERVICE_VALUE_TYPE_U64,
           control_test_get_u64, control_test_set_u64, NULL),
     ENTRY("test.u8_r", CONTROLSERVICE_VALUE_TYPE_U8,
-          controlservice_var_get_u8, NULL, &control_test_u8_r),
+          controlservice_get_var_u8, NULL, &control_test_u8_r),
     ENTRY("test.u8_range", CONTROLSERVICE_VALUE_TYPE_U8,
-          controlservice_range_get_u8, controlservice_range_set_u8,
+          controlservice_get_range_u8, controlservice_set_range_u8,
           (void *)&control_test_u8_range_ctx),
     ENTRY("test.u8_rw", CONTROLSERVICE_VALUE_TYPE_U8,
-          controlservice_var_get_u8, controlservice_var_set_u8,
+          controlservice_get_var_u8, controlservice_set_var_u8,
           &control_test_u8_rw),
     ENTRY("test.u8_w", CONTROLSERVICE_VALUE_TYPE_U8,
-          NULL, controlservice_var_set_u8, &control_test_u8_w),
+          NULL, controlservice_set_var_u8, &control_test_u8_w),
 };
 
 const size_t control_test_table_count =
@@ -133,5 +133,5 @@ void control_test_reset(void)
 void control_test_use_table(void)
 {
     control_test_reset();
-    controlservice_registry_init(control_test_table, control_test_table_count);
+    controlservice_init_registry(control_test_table, control_test_table_count);
 }
