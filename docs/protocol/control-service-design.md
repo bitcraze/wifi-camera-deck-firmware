@@ -101,7 +101,7 @@ next one:
 | --- | --- | --- |
 | 1. Wire | Parses requests and encodes responses | `controlservice_value_t` |
 | 2. Handlers and registry | Looks up the path, checks the access and the value type, and calls the entry | `controlservice_entry_t` with `get_fn`, `set_fn` and `ctx`, created by the entry macro `CONTROL` |
-| 3. Get and set functions | Read or write one value | The `controlservice_get_fn` and `controlservice_set_fn` signatures |
+| 3. Get and set functions | Read or write one value | The `controlservice_get_fn_t` and `controlservice_set_fn_t` signatures |
 | 4. Registration macros | Create the entry for a value | `CONTROL_VAR`, `CONTROL_RANGE`, `CONTROL_FN` and `CONTROL_DEBUG` |
 
 Layers 3 and 4 are written to be easy to read, not to be generic: the
@@ -244,16 +244,16 @@ a path. Each entry defines:
 - **ctx**: a context pointer that is passed to `get_fn` and `set_fn`, or `NULL`
 
 ```c
-typedef uint8_t (*controlservice_get_fn)(void *ctx, controlservice_value_t *out);
-typedef uint8_t (*controlservice_set_fn)(void *ctx, const controlservice_value_t *in);
+typedef uint8_t (*controlservice_get_fn_t)(void *ctx, controlservice_value_t *out);
+typedef uint8_t (*controlservice_set_fn_t)(void *ctx, const controlservice_value_t *in);
 
 typedef struct {
     const char *path;
     uint8_t path_len;
     uint8_t type;
-    controlservice_get_fn get_fn;  // NULL if not readable
-    controlservice_set_fn set_fn;  // NULL if not writable
-    void *ctx;                     // passed to get_fn and set_fn
+    controlservice_get_fn_t get_fn;  // NULL if not readable
+    controlservice_set_fn_t set_fn;  // NULL if not writable
+    void *ctx;                       // passed to get_fn and set_fn
 } controlservice_entry_t;
 ```
 
@@ -529,7 +529,7 @@ and host tests:
 | Path is not empty | Compile time | `_Static_assert` in `CONTROL` |
 | Path length fits in `path_len` (`u8`) | Compile time | `_Static_assert` in `CONTROL` |
 | Type code exists | Compile time | A misspelled `CONTROLSERVICE_VALUE_TYPE_*` constant is an undefined identifier. Any other integer expression is accepted. |
-| Get and set functions match the signatures | Compile time | Assignment to `controlservice_get_fn` / `controlservice_set_fn` fields |
+| Get and set functions match the signatures | Compile time | Assignment to `controlservice_get_fn_t` / `controlservice_set_fn_t` fields |
 | Variable passed to `CONTROL_VAR` or `CONTROL_RANGE` has a supported C type | Compile time | `_Generic` without `default` in `CONTROLSERVICE_TYPE_OF` |
 | Access passed to `CONTROL_VAR` is `R`, `W` or `RW` | Compile time | Any other word is pasted into an identifier that does not exist |
 | Range passed to `CONTROL_RANGE` has `min` not greater than `max` | Compile time | `_Static_assert` in the macro |

@@ -33,16 +33,16 @@
 /* The design is described in docs/protocol/control-service-design.md. */
 
 /* Return 0 on success, otherwise a CONTROLSERVICE_ERROR_* code. */
-typedef uint8_t (*controlservice_get_fn)(void *ctx, controlservice_value_t *out);
-typedef uint8_t (*controlservice_set_fn)(void *ctx, const controlservice_value_t *in);
+typedef uint8_t (*controlservice_get_fn_t)(void *ctx, controlservice_value_t *out);
+typedef uint8_t (*controlservice_set_fn_t)(void *ctx, const controlservice_value_t *in);
 
 typedef struct {
     const char *path;
     uint8_t path_len;
     uint8_t type;
-    controlservice_get_fn get_fn;  // NULL if not readable
-    controlservice_set_fn set_fn;  // NULL if not writable
-    void *ctx;                     // passed to get_fn and set_fn
+    controlservice_get_fn_t get_fn;  // NULL if not readable
+    controlservice_set_fn_t set_fn;  // NULL if not writable
+    void *ctx;                       // passed to get_fn and set_fn
 } controlservice_entry_t;
 
 /* ctx of the get and set functions for a variable with a range. */
