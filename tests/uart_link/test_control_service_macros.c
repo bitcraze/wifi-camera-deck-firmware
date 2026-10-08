@@ -31,12 +31,12 @@ static int16_t s_i16;
 static uint32_t s_u32;
 static int32_t s_i32;
 
-extern const controlservice_entry_t __controlservice_start[];
-extern const controlservice_entry_t __controlservice_end[];
+extern const controlservice_entry_t g_controlservice_start[];
+extern const controlservice_entry_t g_controlservice_end[];
 
 static size_t table_count(void)
 {
-    return (size_t)(__controlservice_end - __controlservice_start);
+    return (size_t)(g_controlservice_end - g_controlservice_start);
 }
 
 static const controlservice_entry_t *find(const char *path)
@@ -50,8 +50,8 @@ static const controlservice_entry_t *find(const char *path)
 
 static void test_table_has_one_entry_per_registration_with_no_gaps(void)
 {
-    const size_t bytes = (size_t)((const char *)__controlservice_end -
-                                  (const char *)__controlservice_start);
+    const size_t bytes = (size_t)((const char *)g_controlservice_end -
+                                  (const char *)g_controlservice_start);
 
     /* 11 registrations above and meta.schema_modules. */
     TEST_ASSERT_EQ_INT(12u, table_count());
@@ -60,7 +60,7 @@ static void test_table_has_one_entry_per_registration_with_no_gaps(void)
 
     /* A gap would show as an entry with no path or a wrong path_len. */
     for (size_t i = 0u; i < table_count(); i++) {
-        const controlservice_entry_t *entry = &__controlservice_start[i];
+        const controlservice_entry_t *entry = &g_controlservice_start[i];
 
         TEST_ASSERT_TRUE(entry->path != NULL);
         TEST_ASSERT_EQ_INT(strlen(entry->path), entry->path_len);
@@ -71,8 +71,8 @@ static void test_table_has_one_entry_per_registration_with_no_gaps(void)
 static void test_table_is_sorted_by_path(void)
 {
     for (size_t i = 1u; i < table_count(); i++) {
-        TEST_ASSERT_TRUE(strcmp(__controlservice_start[i - 1u].path,
-                                __controlservice_start[i].path) < 0);
+        TEST_ASSERT_TRUE(strcmp(g_controlservice_start[i - 1u].path,
+                                g_controlservice_start[i].path) < 0);
     }
 }
 
@@ -81,7 +81,7 @@ static void test_table_is_sorted_by_path(void)
 static void test_table_matches_the_hand_written_table(void)
 {
     for (size_t i = 0u; i < table_count(); i++) {
-        const controlservice_entry_t *entry = &__controlservice_start[i];
+        const controlservice_entry_t *entry = &g_controlservice_start[i];
         const controlservice_entry_t *expected = &control_test_table[i];
 
         TEST_ASSERT_EQ_INT(0, strcmp(expected->path, entry->path));

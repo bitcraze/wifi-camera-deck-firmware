@@ -113,9 +113,9 @@ SECTIONS
 
         /* Control Service entry table, see docs/protocol/control-service-design.md */
         . = ALIGN(4);
-        __controlservice_start = .;
+        g_controlservice_start = .;
         KEEP(*(SORT_BY_NAME(.controlservice.*)))
-        __controlservice_end = .;
+        g_controlservice_end = .;
 
         /* global object for c++ */
         . = ALIGN(4);
@@ -286,7 +286,7 @@ SECTIONS
     __etext_final = (__psram_load_addr + SIZEOF (.psram_data_region));
     ASSERT(__etext_final <= ORIGIN(xip_memory) + LENGTH(xip_memory), "code memory overflow")
     /* 24 is sizeof(controlservice_entry_t) on the 32-bit target. */
-    ASSERT((__controlservice_end - __controlservice_start) % 24 == 0,
+    ASSERT((g_controlservice_end - g_controlservice_start) % 24 == 0,
            "controlservice table is not a multiple of the entry size")
 
     .stack (NOLOAD):

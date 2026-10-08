@@ -468,9 +468,9 @@ The linker script collects the sections into one table:
 
 ```ld
 . = ALIGN(4);
-__controlservice_start = .;
+g_controlservice_start = .;
 KEEP(*(SORT_BY_NAME(.controlservice.*)))
-__controlservice_end = .;
+g_controlservice_end = .;
 ```
 
 `KEEP` and the `used` attribute stop `--gc-sections` and LTO from removing
@@ -481,7 +481,7 @@ the firmware is built with. The BSP has two more linker scripts,
 `qcc743_chip_psram.ld` (selected by `CONFIG_PSRAM_COPY_CODE`) and
 `qcc743_lp.ld` (selected by `CONFIG_LPAPP`). They do not have the table. A
 build with one of them fails at link time with an undefined reference to
-`__controlservice_start`. The table then has to be added to that script too,
+`g_controlservice_start`. The table then has to be added to that script too,
 in a section that stays in flash.
 
 The firmware sees the table as an array and passes it to the registry at
@@ -489,14 +489,18 @@ startup. This is done by `controlservice_init()`, which is alone in its own
 unit, `src/controlservice/controlservice_table.c`:
 
 ```c
-extern const controlservice_entry_t __controlservice_start[];
-extern const controlservice_entry_t __controlservice_end[];
+/* Symbols of the linker script, at the start and the end of the entry table.
+ * They are an accepted exception to the coding rule that global variables
+ * may not be defined: the linker script defines them, and this file only
+ * declares them. */
+extern const controlservice_entry_t g_controlservice_start[];
+extern const controlservice_entry_t g_controlservice_end[];
 
 void controlservice_init(void)
 {
     controlservice_init_registry(
-        __controlservice_start,
-        (size_t)(__controlservice_end - __controlservice_start));
+        g_controlservice_start,
+        (size_t)(g_controlservice_end - g_controlservice_start));
 }
 ```
 
@@ -585,7 +589,7 @@ The linker `ASSERT` has to hard-code the entry size, e.g. 24 bytes on the
 32-bit target:
 
 ```ld
-ASSERT((__controlservice_end - __controlservice_start) % 24 == 0,
+ASSERT((g_controlservice_end - g_controlservice_start) % 24 == 0,
        "controlservice table is not a multiple of the entry size")
 ```
 

@@ -5,9 +5,9 @@ SECTIONS
 {
     .controlservice : {
         . = ALIGN(8);
-        __controlservice_start = .;
+        g_controlservice_start = .;
         KEEP(*(SORT_BY_NAME(.controlservice.*)))
-        __controlservice_end = .;
+        g_controlservice_end = .;
     }
 }
 INSERT AFTER .rodata;
