@@ -39,6 +39,7 @@ This document applies to application software.
 ## Constants
 
 - Numeric literals used in more than one place must be extracted into a named constant (`#define` or `enum`).
+  - The literal `0` used as a success return code is exempt.
 
 ## Variables
 
