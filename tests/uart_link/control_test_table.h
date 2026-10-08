@@ -29,10 +29,10 @@ extern unsigned int control_test_error_set_calls;
 extern const controlservice_range_t control_test_u8_range_ctx;
 extern const controlservice_range_t control_test_i16_range_ctx;
 
-uint8_t control_test_get_u64(void *ctx, controlservice_value_t *out);
+uint8_t control_test_get_u64(const void *ctx, controlservice_value_t *out);
 uint8_t control_test_set_u64(void *ctx, const controlservice_value_t *in);
-uint8_t control_test_get_string(void *ctx, controlservice_value_t *out);
-uint8_t control_test_get_error(void *ctx, controlservice_value_t *out);
+uint8_t control_test_get_string(const void *ctx, controlservice_value_t *out);
+uint8_t control_test_get_error(const void *ctx, controlservice_value_t *out);
 uint8_t control_test_set_error(void *ctx, const controlservice_value_t *in);
 
 extern const controlservice_entry_t control_test_table[];

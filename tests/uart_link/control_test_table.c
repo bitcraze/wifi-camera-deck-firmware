@@ -28,7 +28,7 @@ const controlservice_range_t control_test_i16_range_ctx = {
     .var = &control_test_i16_range, .min = -500, .max = 500,
 };
 
-uint8_t control_test_get_u64(void *ctx, controlservice_value_t *out)
+uint8_t control_test_get_u64(const void *ctx, controlservice_value_t *out)
 {
     (void)ctx;
     out->u64 = control_test_u64;
@@ -42,7 +42,7 @@ uint8_t control_test_set_u64(void *ctx, const controlservice_value_t *in)
     return 0;
 }
 
-uint8_t control_test_get_string(void *ctx, controlservice_value_t *out)
+uint8_t control_test_get_string(const void *ctx, controlservice_value_t *out)
 {
     (void)ctx;
     out->len = control_test_string_len;
@@ -50,7 +50,7 @@ uint8_t control_test_get_string(void *ctx, controlservice_value_t *out)
     return 0;
 }
 
-uint8_t control_test_get_error(void *ctx, controlservice_value_t *out)
+uint8_t control_test_get_error(const void *ctx, controlservice_value_t *out)
 {
     (void)ctx;
     control_test_error_get_calls++;

@@ -244,7 +244,7 @@ a path. Each entry defines:
 - **ctx**: a context pointer that is passed to `get_fn` and `set_fn`, or `NULL`
 
 ```c
-typedef uint8_t (*controlservice_get_fn_t)(void *ctx, controlservice_value_t *out);
+typedef uint8_t (*controlservice_get_fn_t)(const void *ctx, controlservice_value_t *out);
 typedef uint8_t (*controlservice_set_fn_t)(void *ctx, const controlservice_value_t *in);
 
 typedef struct {
@@ -270,6 +270,11 @@ it to find its data: the variable to copy, or a struct with the variable and
 its allowed range (see
 [Get and set functions for variables](#get-and-set-functions-for-variables)).
 Functions written for a single entry ignore it, and the entry stores `NULL`.
+
+A get function takes `ctx` as `const void *`, because it only reads through
+it. A set function takes `void *`, because the set functions for plain
+variables write the variable through it. The entry has one `ctx` for both, so
+it stores `void *`.
 
 `ctx` is set by the registration macro in the entry's static initializer. The
 address of a static variable is a link-time constant, so the entry stays in
@@ -645,7 +650,7 @@ The supported value types are `BOOL` and the integer types up to 32 bits:
 `ctx` points to the variable. The functions for `U8`:
 
 ```c
-uint8_t controlservice_get_var_u8(void *ctx, controlservice_value_t *out)
+uint8_t controlservice_get_var_u8(const void *ctx, controlservice_value_t *out)
 {
     const uint8_t *var = ctx;
 
@@ -686,7 +691,7 @@ typedef struct {
 functions for `U8`:
 
 ```c
-uint8_t controlservice_get_range_u8(void *ctx, controlservice_value_t *out)
+uint8_t controlservice_get_range_u8(const void *ctx, controlservice_value_t *out)
 {
     const controlservice_range_t *range = ctx;
     const uint8_t *var = range->var;
@@ -969,7 +974,7 @@ or the value is computed.
 Example: A computed value that can only be read. The set function is `NULL`:
 
 ```c
-static uint8_t get_wifi_connected(void *ctx, controlservice_value_t *out)
+static uint8_t get_wifi_connected(const void *ctx, controlservice_value_t *out)
 {
     (void)ctx;
     out->b = wifi_get_connected();
@@ -988,7 +993,7 @@ Example: A value where the set function checks the new value and then acts on it
 
 static uint16_t s_ap_blink_period_ms = 500u;
 
-static uint8_t get_ap_blink_period(void *ctx, controlservice_value_t *out)
+static uint8_t get_ap_blink_period(const void *ctx, controlservice_value_t *out)
 {
     (void)ctx;
     out->u16 = s_ap_blink_period_ms;
