@@ -32,76 +32,6 @@
 
 /* The design is described in docs/protocol/control-service-design.md. */
 
-/* Return 0 on success, otherwise a CONTROLSERVICE_ERROR_* code. */
-typedef uint8_t (*controlservice_get_fn_t)(void *ctx, controlservice_value_t *out);
-typedef uint8_t (*controlservice_set_fn_t)(void *ctx, const controlservice_value_t *in);
-
-typedef struct {
-    const char *path;
-    uint8_t path_len;
-    uint8_t type;
-    controlservice_get_fn_t get_fn;  // NULL if not readable
-    controlservice_set_fn_t set_fn;  // NULL if not writable
-    void *ctx;                       // passed to get_fn and set_fn
-} controlservice_entry_t;
-
-/* ctx of the get and set functions for a variable with a range. */
-typedef struct {
-    void *var;
-    int64_t min;
-    int64_t max;
-} controlservice_range_t;
-
-/* Pass the entry table that the linker built to the registry. Firmware only. */
-void controlservice_init(void);
-
-void controlservice_init_registry(const controlservice_entry_t *table,
-                                  size_t count);
-const controlservice_entry_t *controlservice_find_entry(const uint8_t *path,
-                                                        uint8_t path_len);
-
-bool controlservice_handle_request_message(const uint8_t *request,
-                                           uint16_t request_len,
-                                           uint8_t *response,
-                                           size_t response_capacity,
-                                           uint16_t *response_len);
-
-/* Get function of meta.schema_modules. Returns an empty schema module table. */
-uint8_t controlservice_get_meta_schema_modules(void *ctx,
-                                               controlservice_value_t *out);
-
-/* Get and set functions for variables. ctx points to the variable for the
- * var functions and to a controlservice_range_t for the range functions. */
-uint8_t controlservice_get_var_bool(void *ctx, controlservice_value_t *out);
-uint8_t controlservice_set_var_bool(void *ctx, const controlservice_value_t *in);
-uint8_t controlservice_get_var_u8(void *ctx, controlservice_value_t *out);
-uint8_t controlservice_set_var_u8(void *ctx, const controlservice_value_t *in);
-uint8_t controlservice_get_var_i8(void *ctx, controlservice_value_t *out);
-uint8_t controlservice_set_var_i8(void *ctx, const controlservice_value_t *in);
-uint8_t controlservice_get_var_u16(void *ctx, controlservice_value_t *out);
-uint8_t controlservice_set_var_u16(void *ctx, const controlservice_value_t *in);
-uint8_t controlservice_get_var_i16(void *ctx, controlservice_value_t *out);
-uint8_t controlservice_set_var_i16(void *ctx, const controlservice_value_t *in);
-uint8_t controlservice_get_var_u32(void *ctx, controlservice_value_t *out);
-uint8_t controlservice_set_var_u32(void *ctx, const controlservice_value_t *in);
-uint8_t controlservice_get_var_i32(void *ctx, controlservice_value_t *out);
-uint8_t controlservice_set_var_i32(void *ctx, const controlservice_value_t *in);
-
-uint8_t controlservice_get_range_bool(void *ctx, controlservice_value_t *out);
-uint8_t controlservice_set_range_bool(void *ctx, const controlservice_value_t *in);
-uint8_t controlservice_get_range_u8(void *ctx, controlservice_value_t *out);
-uint8_t controlservice_set_range_u8(void *ctx, const controlservice_value_t *in);
-uint8_t controlservice_get_range_i8(void *ctx, controlservice_value_t *out);
-uint8_t controlservice_set_range_i8(void *ctx, const controlservice_value_t *in);
-uint8_t controlservice_get_range_u16(void *ctx, controlservice_value_t *out);
-uint8_t controlservice_set_range_u16(void *ctx, const controlservice_value_t *in);
-uint8_t controlservice_get_range_i16(void *ctx, controlservice_value_t *out);
-uint8_t controlservice_set_range_i16(void *ctx, const controlservice_value_t *in);
-uint8_t controlservice_get_range_u32(void *ctx, controlservice_value_t *out);
-uint8_t controlservice_set_range_u32(void *ctx, const controlservice_value_t *in);
-uint8_t controlservice_get_range_i32(void *ctx, controlservice_value_t *out);
-uint8_t controlservice_set_range_i32(void *ctx, const controlservice_value_t *in);
-
 /* Entry macro. Only the registration macros below use it. */
 #define CONTROL(path_, type_, get, set, ctx)                                   \
     CONTROL_(path_, type_, get, set, ctx, __COUNTER__)
@@ -208,3 +138,73 @@ uint8_t controlservice_set_range_i32(void *ctx, const controlservice_value_t *in
 
 /* A variable for development, read-write, under the path debug.<var>. */
 #define CONTROL_DEBUG(var_) CONTROL_VAR("debug." #var_, var_, RW)
+
+/* Return 0 on success, otherwise a CONTROLSERVICE_ERROR_* code. */
+typedef uint8_t (*controlservice_get_fn_t)(void *ctx, controlservice_value_t *out);
+typedef uint8_t (*controlservice_set_fn_t)(void *ctx, const controlservice_value_t *in);
+
+typedef struct {
+    const char *path;
+    uint8_t path_len;
+    uint8_t type;
+    controlservice_get_fn_t get_fn;  // NULL if not readable
+    controlservice_set_fn_t set_fn;  // NULL if not writable
+    void *ctx;                       // passed to get_fn and set_fn
+} controlservice_entry_t;
+
+/* ctx of the get and set functions for a variable with a range. */
+typedef struct {
+    void *var;
+    int64_t min;
+    int64_t max;
+} controlservice_range_t;
+
+/* Pass the entry table that the linker built to the registry. Firmware only. */
+void controlservice_init(void);
+
+void controlservice_init_registry(const controlservice_entry_t *table,
+                                  size_t count);
+const controlservice_entry_t *controlservice_find_entry(const uint8_t *path,
+                                                        uint8_t path_len);
+
+bool controlservice_handle_request_message(const uint8_t *request,
+                                           uint16_t request_len,
+                                           uint8_t *response,
+                                           size_t response_capacity,
+                                           uint16_t *response_len);
+
+/* Get function of meta.schema_modules. Returns an empty schema module table. */
+uint8_t controlservice_get_meta_schema_modules(void *ctx,
+                                               controlservice_value_t *out);
+
+/* Get and set functions for variables. ctx points to the variable for the
+ * var functions and to a controlservice_range_t for the range functions. */
+uint8_t controlservice_get_var_bool(void *ctx, controlservice_value_t *out);
+uint8_t controlservice_set_var_bool(void *ctx, const controlservice_value_t *in);
+uint8_t controlservice_get_var_u8(void *ctx, controlservice_value_t *out);
+uint8_t controlservice_set_var_u8(void *ctx, const controlservice_value_t *in);
+uint8_t controlservice_get_var_i8(void *ctx, controlservice_value_t *out);
+uint8_t controlservice_set_var_i8(void *ctx, const controlservice_value_t *in);
+uint8_t controlservice_get_var_u16(void *ctx, controlservice_value_t *out);
+uint8_t controlservice_set_var_u16(void *ctx, const controlservice_value_t *in);
+uint8_t controlservice_get_var_i16(void *ctx, controlservice_value_t *out);
+uint8_t controlservice_set_var_i16(void *ctx, const controlservice_value_t *in);
+uint8_t controlservice_get_var_u32(void *ctx, controlservice_value_t *out);
+uint8_t controlservice_set_var_u32(void *ctx, const controlservice_value_t *in);
+uint8_t controlservice_get_var_i32(void *ctx, controlservice_value_t *out);
+uint8_t controlservice_set_var_i32(void *ctx, const controlservice_value_t *in);
+
+uint8_t controlservice_get_range_bool(void *ctx, controlservice_value_t *out);
+uint8_t controlservice_set_range_bool(void *ctx, const controlservice_value_t *in);
+uint8_t controlservice_get_range_u8(void *ctx, controlservice_value_t *out);
+uint8_t controlservice_set_range_u8(void *ctx, const controlservice_value_t *in);
+uint8_t controlservice_get_range_i8(void *ctx, controlservice_value_t *out);
+uint8_t controlservice_set_range_i8(void *ctx, const controlservice_value_t *in);
+uint8_t controlservice_get_range_u16(void *ctx, controlservice_value_t *out);
+uint8_t controlservice_set_range_u16(void *ctx, const controlservice_value_t *in);
+uint8_t controlservice_get_range_i16(void *ctx, controlservice_value_t *out);
+uint8_t controlservice_set_range_i16(void *ctx, const controlservice_value_t *in);
+uint8_t controlservice_get_range_u32(void *ctx, controlservice_value_t *out);
+uint8_t controlservice_set_range_u32(void *ctx, const controlservice_value_t *in);
+uint8_t controlservice_get_range_i32(void *ctx, controlservice_value_t *out);
+uint8_t controlservice_set_range_i32(void *ctx, const controlservice_value_t *in);
