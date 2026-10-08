@@ -1,6 +1,7 @@
 #include "test_support.h"
 #include "control_test_table.h"
 #include "controlservice.h"
+#include "controlservice_internal.h"
 #include "value.h"
 
 static void assert_control_response(const uint8_t *request,

@@ -1,4 +1,5 @@
 #include "controlservice.h"
+#include "controlservice_internal.h"
 
 #include <string.h>
 

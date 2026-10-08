@@ -1,4 +1,5 @@
 #include "controlservice.h"
+#include "controlservice_internal.h"
 
 /* The only file that references the entry table of the linker script. It is
  * left out of the host tests, which have no such table. */

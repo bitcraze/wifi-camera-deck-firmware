@@ -162,11 +162,6 @@ typedef struct {
 /* Pass the entry table that the linker built to the registry. Firmware only. */
 void controlservice_init(void);
 
-void controlservice_init_registry(const controlservice_entry_t *table,
-                                  size_t count);
-const controlservice_entry_t *controlservice_find_entry(const uint8_t *path,
-                                                        uint8_t path_len);
-
 bool controlservice_handle_request_message(const uint8_t *request,
                                            uint16_t request_len,
                                            uint8_t *response,
