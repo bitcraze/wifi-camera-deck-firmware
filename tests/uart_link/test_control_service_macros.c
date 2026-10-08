@@ -200,7 +200,7 @@ static void assert_response(const uint8_t *request, uint16_t request_len,
                             const uint8_t *expected, uint16_t expected_len)
 {
     uint8_t response[32];
-    uint16_t response_len = 0u;
+    size_t response_len = 0u;
 
     TEST_ASSERT_TRUE(controlservice_handle_request_message(
         request, request_len, response, sizeof(response), &response_len));

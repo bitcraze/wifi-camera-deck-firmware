@@ -44,10 +44,10 @@ static bool is_segment_body(uint8_t ch)
  *         truncated or the path is empty or malformed.
  */
 static bool parse_path(const uint8_t *message,
-                       uint16_t message_len,
-                       uint16_t *cursor,
+                       size_t message_len,
+                       size_t *cursor,
                        const uint8_t **path,
-                       uint8_t *path_len)
+                       size_t *path_len)
 {
     bool segment_start = true;
 
@@ -56,13 +56,13 @@ static bool parse_path(const uint8_t *message,
     }
 
     *path_len = message[*cursor];
-    *cursor = (uint16_t)(*cursor + 1u);
+    *cursor += 1u;
     if (*path_len == 0u || *path_len > message_len - *cursor) {
         return false;
     }
 
     *path = &message[*cursor];
-    for (uint8_t i = 0u; i < *path_len; i++) {
+    for (size_t i = 0u; i < *path_len; i++) {
         const uint8_t ch = (*path)[i];
 
         if (segment_start) {
@@ -81,11 +81,11 @@ static bool parse_path(const uint8_t *message,
         return false;
     }
 
-    *cursor = (uint16_t)(*cursor + *path_len);
+    *cursor += *path_len;
     return true;
 }
 
-static bool has_trailing_bytes(uint16_t message_len, uint16_t cursor)
+static bool has_trailing_bytes(size_t message_len, size_t cursor)
 {
     return cursor != message_len;
 }
@@ -94,7 +94,7 @@ static bool write_error(uint8_t request_id,
                         uint8_t error_code,
                         uint8_t *response,
                         size_t response_capacity,
-                        uint16_t *response_len)
+                        size_t *response_len)
 {
     if (response_capacity < 4u) {
         return false;
@@ -111,7 +111,7 @@ static bool write_error(uint8_t request_id,
 static bool write_ok(uint8_t request_id,
                      uint8_t *response,
                      size_t response_capacity,
-                     uint16_t *response_len)
+                     size_t *response_len)
 {
     if (response_capacity < 2u) {
         return false;
@@ -125,15 +125,15 @@ static bool write_ok(uint8_t request_id,
 
 static bool handle_get(uint8_t request_id,
                        const uint8_t *path,
-                       uint8_t path_len,
+                       size_t path_len,
                        uint8_t *response,
                        size_t response_capacity,
-                       uint16_t *response_len)
+                       size_t *response_len)
 {
     const controlservice_entry_t *entry =
         controlservice_find_entry(path, path_len);
     controlservice_value_t out = {0};
-    uint16_t value_len = 0u;
+    size_t value_len = 0u;
     uint8_t error_code;
 
     if (entry == NULL) {
@@ -162,17 +162,17 @@ static bool handle_get(uint8_t request_id,
 
     response[0] = CONTROLSERVICE_OP_VALUE;
     response[1] = request_id;
-    *response_len = (uint16_t)(2u + value_len);
+    *response_len = 2u + value_len;
     return true;
 }
 
 static bool handle_set(uint8_t request_id,
                        const uint8_t *path,
-                       uint8_t path_len,
+                       size_t path_len,
                        const controlservice_value_t *in,
                        uint8_t *response,
                        size_t response_capacity,
-                       uint16_t *response_len)
+                       size_t *response_len)
 {
     const controlservice_entry_t *entry =
         controlservice_find_entry(path, path_len);
@@ -203,14 +203,14 @@ static bool handle_set(uint8_t request_id,
 }
 
 bool controlservice_handle_request_message(const uint8_t *request,
-                                           uint16_t request_len,
+                                           size_t request_len,
                                            uint8_t *response,
                                            size_t response_capacity,
-                                           uint16_t *response_len)
+                                           size_t *response_len)
 {
-    uint16_t cursor = 2u;
+    size_t cursor = 2u;
     const uint8_t *path = NULL;
-    uint8_t path_len = 0u;
+    size_t path_len = 0u;
     uint8_t kind = 0u;
     uint8_t request_id = 0u;
     controlservice_value_t value;

@@ -9,7 +9,7 @@ static void assert_control_response(const uint8_t *request,
                                     const uint8_t *expected,
                                     uint16_t expected_len) {
     uint8_t response[300];
-    uint16_t response_len = 99u;
+    size_t response_len = 99u;
 
     TEST_ASSERT_TRUE(controlservice_handle_request_message(request,
                                                            request_len,
@@ -115,7 +115,7 @@ static void test_malformed_path_with_request_id_returns_malformed_error(void) {
 static void test_too_short_message_has_no_response(void) {
     const uint8_t request[] = { CONTROLSERVICE_OP_GET };
     uint8_t response[8];
-    uint16_t response_len = 99u;
+    size_t response_len = 99u;
 
     TEST_ASSERT_TRUE(!controlservice_handle_request_message(request,
                                                             sizeof(request),
@@ -335,7 +335,7 @@ static void test_get_trailing_bytes_after_path(void) {
 static void test_get_string_that_fits_and_that_does_not_fit(void) {
     uint8_t request[32];
     uint8_t response[64];
-    uint16_t response_len = 0u;
+    size_t response_len = 0u;
     const uint16_t request_len = make_get(request, 0x40, "test.string_fn");
 
     control_test_use_table();
@@ -376,7 +376,7 @@ static void test_get_string_that_fits_and_that_does_not_fit(void) {
 static void test_error_response_fits_in_the_smallest_capacity(void) {
     uint8_t request[32];
     uint8_t response[4];
-    uint16_t response_len = 0u;
+    size_t response_len = 0u;
     const uint16_t request_len = make_get(request, 0x43, "test.u8_rw");
 
     control_test_use_table();

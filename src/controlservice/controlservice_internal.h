@@ -10,4 +10,4 @@
 void controlservice_init_registry(const controlservice_entry_t *table,
                                   size_t count);
 const controlservice_entry_t *controlservice_find_entry(const uint8_t *path,
-                                                        uint8_t path_len);
+                                                        size_t path_len);

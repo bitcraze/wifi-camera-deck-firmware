@@ -172,7 +172,7 @@ Values are converted between the wire Type Length Value (TLV) format and a typed
 ```c
 typedef struct {
     uint8_t type;
-    uint8_t len;             // for string and bytes
+    size_t len;              // for string and bytes
     union {
         bool b;
         uint8_t u8;   int8_t i8;
@@ -183,10 +183,10 @@ typedef struct {
     };
 } controlservice_value_t;
 
-bool controlservice_decode_value(const uint8_t *msg, uint16_t msg_len,
-                                 uint16_t *offset, controlservice_value_t *out);
+bool controlservice_decode_value(const uint8_t *msg, size_t msg_len,
+                                 size_t *offset, controlservice_value_t *out);
 bool controlservice_encode_value(const controlservice_value_t *value,
-                                 uint8_t *buf, size_t capacity, uint16_t *len);
+                                 uint8_t *buf, size_t capacity, size_t *len);
 ```
 
 Decoding validates the value as described in
@@ -249,7 +249,7 @@ typedef uint8_t (*controlservice_set_fn_t)(void *ctx, const controlservice_value
 
 typedef struct {
     const char *path;
-    uint8_t path_len;
+    size_t path_len;
     uint8_t type;
     controlservice_get_fn_t get_fn;  // NULL if not readable
     controlservice_set_fn_t set_fn;  // NULL if not writable
@@ -299,7 +299,7 @@ Lookup:
 
 ```c
 const controlservice_entry_t *controlservice_find_entry(const uint8_t *path,
-                                                        uint8_t path_len);
+                                                        size_t path_len);
 ```
 
 It returns `NULL` if the path is not registered, which the handlers map to
@@ -527,7 +527,7 @@ and host tests:
 | --- | --- | --- |
 | Path is a string literal | Compile time | String concatenation in `section()` and `sizeof(path_)` fail otherwise |
 | Path is not empty | Compile time | `_Static_assert` in `CONTROL` |
-| Path length fits in `path_len` (`u8`) | Compile time | `_Static_assert` in `CONTROL` |
+| Path length fits in the one-byte length field of the message | Compile time | `_Static_assert` in `CONTROL` |
 | Type code exists | Compile time | A misspelled `CONTROLSERVICE_VALUE_TYPE_*` constant is an undefined identifier. Any other integer expression is accepted. |
 | Get and set functions match the signatures | Compile time | Assignment to `controlservice_get_fn_t` / `controlservice_set_fn_t` fields |
 | Variable passed to `CONTROL_VAR` or `CONTROL_RANGE` has a supported C type | Compile time | `_Generic` without `default` in `CONTROLSERVICE_TYPE_OF` |
@@ -576,11 +576,11 @@ If lookup is changed to binary search, the order of the table on the target
 has to be checked first, because an unsorted table would then make existing
 paths answer `ERROR unknown_path`.
 
-The linker `ASSERT` has to hard-code the entry size, e.g. 20 bytes on the
+The linker `ASSERT` has to hard-code the entry size, e.g. 24 bytes on the
 32-bit target:
 
 ```ld
-ASSERT((__controlservice_end - __controlservice_start) % 20 == 0,
+ASSERT((__controlservice_end - __controlservice_start) % 24 == 0,
        "controlservice table is not a multiple of the entry size")
 ```
 

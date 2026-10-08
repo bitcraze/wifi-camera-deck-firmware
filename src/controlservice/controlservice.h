@@ -145,7 +145,7 @@ typedef uint8_t (*controlservice_set_fn_t)(void *ctx, const controlservice_value
 
 typedef struct {
     const char *path;
-    uint8_t path_len;
+    size_t path_len;
     uint8_t type;
     controlservice_get_fn_t get_fn;  // NULL if not readable
     controlservice_set_fn_t set_fn;  // NULL if not writable
@@ -163,10 +163,10 @@ typedef struct {
 void controlservice_init(void);
 
 bool controlservice_handle_request_message(const uint8_t *request,
-                                           uint16_t request_len,
+                                           size_t request_len,
                                            uint8_t *response,
                                            size_t response_capacity,
-                                           uint16_t *response_len);
+                                           size_t *response_len);
 
 /* Get function of meta.schema_modules. Returns an empty schema module table. */
 uint8_t controlservice_get_meta_schema_modules(void *ctx,

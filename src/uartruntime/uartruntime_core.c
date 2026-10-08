@@ -163,7 +163,7 @@ static uartlink_rx_action_t runtime_control_rx_callback(
 {
     uartruntime_core_t *runtime = context;
     uint8_t response[UARTLINK_NORMAL_MAX_PAYLOAD];
-    uint16_t response_len = 0u;
+    size_t response_len = 0u;
     /* A response that fits in the negotiated payload fits in one Link unit,
      * so the send is never refused because of its size. */
     const uint16_t response_capacity =
@@ -176,7 +176,7 @@ static uartlink_rx_action_t runtime_control_rx_callback(
                                               &response_len) &&
         response_len > 0u) {
         memcpy(runtime->pending_control_response, response, response_len);
-        runtime->pending_control_response_len = response_len;
+        runtime->pending_control_response_len = (uint16_t)response_len;
         runtime->control_response_pending = true;
         return UARTLINK_RX_RETAIN;
     }

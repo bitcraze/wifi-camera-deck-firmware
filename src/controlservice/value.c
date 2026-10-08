@@ -2,37 +2,37 @@
 
 #include <string.h>
 
-static uint64_t read_le(const uint8_t *data, uint8_t len)
+static uint64_t read_le(const uint8_t *data, size_t len)
 {
     uint64_t result = 0u;
 
-    for (uint8_t i = 0u; i < len; i++) {
+    for (size_t i = 0u; i < len; i++) {
         result |= (uint64_t)data[i] << (8u * i);
     }
     return result;
 }
 
-static void write_le(uint8_t *data, uint8_t len, uint64_t value)
+static void write_le(uint8_t *data, size_t len, uint64_t value)
 {
-    for (uint8_t i = 0u; i < len; i++) {
+    for (size_t i = 0u; i < len; i++) {
         data[i] = (uint8_t)(value >> (8u * i));
     }
 }
 
-bool controlservice_decode_value(const uint8_t *msg, uint16_t msg_len,
-                                 uint16_t *offset, controlservice_value_t *out)
+bool controlservice_decode_value(const uint8_t *msg, size_t msg_len,
+                                 size_t *offset, controlservice_value_t *out)
 {
     const uint8_t *data;
     uint8_t type;
-    uint8_t len;
+    size_t len;
 
-    if ((uint16_t)(msg_len - *offset) < 2u) {
+    if (msg_len - *offset < 2u) {
         return false;
     }
 
     type = msg[*offset];
-    len = msg[(uint16_t)(*offset + 1u)];
-    *offset = (uint16_t)(*offset + 2u);
+    len = msg[*offset + 1u];
+    *offset += 2u;
     if (len > msg_len - *offset) {
         return false;
     }
@@ -118,15 +118,15 @@ bool controlservice_decode_value(const uint8_t *msg, uint16_t msg_len,
         return false;
     }
 
-    *offset = (uint16_t)(*offset + len);
+    *offset += len;
     return true;
 }
 
 bool controlservice_encode_value(const controlservice_value_t *value,
-                                 uint8_t *buf, size_t capacity, uint16_t *len)
+                                 uint8_t *buf, size_t capacity, size_t *len)
 {
     uint64_t scalar = 0u;
-    uint8_t data_len;
+    size_t data_len;
 
     switch (value->type) {
     case CONTROLSERVICE_VALUE_TYPE_BOOL:
@@ -169,6 +169,9 @@ bool controlservice_encode_value(const controlservice_value_t *value,
     case CONTROLSERVICE_VALUE_TYPE_STRING:
     case CONTROLSERVICE_VALUE_TYPE_BYTES:
         data_len = value->len;
+        if (data_len > UINT8_MAX) {
+            return false;
+        }
         if (data_len > 0u && value->data == NULL) {
             return false;
         }
@@ -177,12 +180,12 @@ bool controlservice_encode_value(const controlservice_value_t *value,
         return false;
     }
 
-    if (capacity < 2u + (size_t)data_len) {
+    if (capacity < 2u + data_len) {
         return false;
     }
 
     buf[0] = value->type;
-    buf[1] = data_len;
+    buf[1] = (uint8_t)data_len;
     if (value->type == CONTROLSERVICE_VALUE_TYPE_STRING ||
         value->type == CONTROLSERVICE_VALUE_TYPE_BYTES) {
         if (data_len > 0u) {
@@ -192,6 +195,6 @@ bool controlservice_encode_value(const controlservice_value_t *value,
         write_le(&buf[2], data_len, scalar);
     }
 
-    *len = (uint16_t)(2u + data_len);
+    *len = 2u + data_len;
     return true;
 }

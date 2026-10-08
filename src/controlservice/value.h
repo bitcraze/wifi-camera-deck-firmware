@@ -24,7 +24,7 @@
 
 typedef struct {
     uint8_t type;
-    uint8_t len;             // for string and bytes
+    size_t len;              // for string and bytes
     union {
         bool b;
         uint8_t u8;   int8_t i8;
@@ -56,8 +56,8 @@ typedef struct {
  *         truncated, the type is unknown, or the length or data is invalid
  *         for the type.
  */
-bool controlservice_decode_value(const uint8_t *msg, uint16_t msg_len,
-                                 uint16_t *offset, controlservice_value_t *out);
+bool controlservice_decode_value(const uint8_t *msg, size_t msg_len,
+                                 size_t *offset, controlservice_value_t *out);
 
 /**
  * @brief Encode value as a type-length-value at the start of buf.
@@ -67,8 +67,9 @@ bool controlservice_decode_value(const uint8_t *msg, uint16_t msg_len,
  * @param capacity Size of buf in bytes.
  * @param len      Out: number of bytes written on success.
  *
- * @return true if the value was written, false if it does not fit in buf or
- *         its type cannot be encoded.
+ * @return true if the value was written, false if it does not fit in buf,
+ *         its type cannot be encoded, or its string or bytes data is longer
+ *         than the one-byte length field allows.
  */
 bool controlservice_encode_value(const controlservice_value_t *value,
-                                 uint8_t *buf, size_t capacity, uint16_t *len);
+                                 uint8_t *buf, size_t capacity, size_t *len);
