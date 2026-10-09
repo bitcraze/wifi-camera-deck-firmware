@@ -12,6 +12,7 @@ Task priorities
 typedef enum {
     TASK_PRIORITY_IDLE_RESERVED = 0,                          /* reserved for FreeRTOS idle task - do not use */
     TASK_PRIORITY_LED,
+    TASK_PRIORITY_MDNSRESPONDER,
     TASK_PRIORITY_CAMERA,
     TASK_PRIORITY_MJPEGSTREAMER,
     TASK_PRIORITY_WIFI,

@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 
+#define MJPEGSTREAMER_UDP_PORT 5005
+
 #define ADJUST_QUALITY 1
 #define PREFER_QUALITY_OVER_FPS 0
 
