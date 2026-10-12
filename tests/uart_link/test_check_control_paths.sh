@@ -80,3 +80,12 @@ expect_pass "$work/libvalid.a"
 ar rcs "$work/libduplicate.a" "$work/valid.o" "$work/duplicate_other_file.o"
 expect_fail "control path 'stream.mjpeg_quality' is registered more than once" \
     "$work/libduplicate.a"
+
+# The firmware build also passes the object file of main.c, which is not part
+# of the static library.
+ar rcs "$work/libapp.a" "$work/valid.o" "$work/none.o"
+expect_pass "$work/libapp.a" "$work/valid_other.o"
+expect_fail "control path 'stream.mjpeg_quality' is registered more than once" \
+    "$work/libapp.a" "$work/duplicate_other_file.o"
+expect_fail "control path 'stream..quality' has bad syntax" \
+    "$work/libapp.a" "$work/bad_double_dot.o"

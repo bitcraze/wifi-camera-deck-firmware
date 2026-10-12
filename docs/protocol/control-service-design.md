@@ -559,15 +559,24 @@ ELF is linked:
   so it cannot be skipped.
 - On a failure the link does not run. No ELF and no `.bin` file are produced,
   so there is no image that `just flash` or `just bootload` could use.
-- The script reads the section names from `libapp.a`, the static library that
-  all application sources are built into, with the `readelf` of the SDK
-  toolchain. It needs no other tools than the shell.
+- The script reads the section names with the `readelf` of the SDK toolchain.
+  It needs no other tools than the shell.
+
+The script reads two sets of files, which together hold all application code:
+
+- `libapp.a`, the static library that all application sources except
+  `src/main.c` are built into. It is passed as `$<TARGET_FILE:app>`.
+- The object files of the ELF target itself, passed as
+  `$<TARGET_OBJECTS:${proj_name}.elf>`. The SDK compiles `src/main.c`
+  directly into the ELF, so its object file is not part of `libapp.a`.
+
+A pre-link command runs after the sources of its own target are compiled, so
+the object file of `main.c` exists when the script runs. A path registered in
+both `main.c` and another source file is reported as a duplicate, because the
+script compares the paths of all files it is given.
 
 The script takes the `readelf` to use and the files to read as arguments, so
 the host tests run it on host-compiled object files.
-
-`src/main.c` is compiled into the ELF directly and is not part of `libapp.a`.
-A path registered in `main.c` is therefore not checked.
 
 Two entries with the same path in one source file share one section. The
 script finds them by the size of the section, which is then larger than a
@@ -593,8 +602,9 @@ ASSERT((g_controlservice_end - g_controlservice_start) % 24 == 0,
        "controlservice table is not a multiple of the entry size")
 ```
 
-The build step works on `libapp.a`, not the final ELF, because the linker
-merges the input sections into one output section and their names are lost.
+The build step works on `libapp.a` and the object file of `main.c`, not the
+final ELF, because the linker merges the input sections into one output
+section and their names are lost.
 
 ## 8. Registration macros
 
@@ -878,8 +888,9 @@ any other path.
 A new value type for variables needs:
 
 1. its type code in `controlservice_value.h` and its field in `controlservice_value_t`
-2. four functions: get and set, plain and with a range
-3. one line in each of the five `_Generic` tables
+2. four functions: get and set, plain and with a range, defined in
+   `controlservice_var.c` and declared in `controlservice_detail.h`
+3. one line in each of the five `_Generic` tables in `controlservice_detail.h`
 
 A type that is missing from a table fails to compile at the first
 registration of a variable with that type.

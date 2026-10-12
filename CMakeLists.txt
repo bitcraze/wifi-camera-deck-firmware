@@ -30,10 +30,14 @@ sdk_set_main_file(src/main.c)
 
 project(camera_deck_firmware)
 
-# Check the Control Service paths before the firmware is linked. A bad or
-# duplicate path fails the build, so no image is produced.
+# Check the Control Service paths before the firmware is linked.
+# If it fails, no image is produced.
+# src/main.c is compiled into the ELF target and not into libapp.a, so the
+# object files of the ELF target are checked too.
 add_custom_command(TARGET ${proj_name}.elf PRE_LINK
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-control-paths.sh
             ${CROSS_COMPILE}readelf $<TARGET_FILE:app>
+            $<TARGET_OBJECTS:${proj_name}.elf>
     COMMENT "Checking Control Service paths"
-    VERBATIM)
+    VERBATIM
+    COMMAND_EXPAND_LISTS)

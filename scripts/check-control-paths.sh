@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Check the Control Service paths registered in compiled application code.
 #
-# Every entry is in a section named ".controlservice.<path>", see
-# docs/protocol/control-service-design.md. The paths are read from the section
-# names of the given object files or static libraries. The check fails if a
-# path has bad syntax or is registered more than once.
+# Every entry is in a section named ".controlservice.<path>". The paths are 
+# read from the section names of the given object files or static libraries.
+# The check fails if any of these conditions fail:
+#  - A path has bad syntax
+#  - A path is registered more than once
 #
 # Usage: check-control-paths.sh <readelf> <file>...
 set -euo pipefail
