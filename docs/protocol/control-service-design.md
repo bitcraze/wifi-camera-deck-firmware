@@ -126,20 +126,16 @@ Two parts of the [entry table](#7-entry-table) are outside `src`: the linker
 script `bsp/camera_deck/qcc743_flash.ld` collects the entries into the table,
 and the build step `scripts/check-control-paths.sh` checks the paths.
 
-The files of [src/controlservice/](../../src/controlservice/):
+The units of [src/controlservice/](../../src/controlservice/):
 
-| File | Content |
+| Unit | Content |
 | --- | --- |
-| `controlservice.h` | The public interface: the operation and error codes, the signatures of the get and set functions, the four registration macros, `controlservice_init()` and `controlservice_handle_request_message()`. |
-| `controlservice_value.h` | The value type codes and `controlservice_value_t`. |
-| `controlservice_detail.h` | What the registration macros expand to: `controlservice_entry_t`, the entry macro `CONTROL` and the `_Generic` tables. Only `controlservice.h` includes it. |
-| `controlservice_internal.h` | The registry functions, shared by the files of the component and the host tests. |
-| `controlservice.c` | [Message parsing](#2-control-service-message-parsing), the [GET handler](#5-get-handler) and the [SET handler](#6-set-handler). |
-| `controlservice_value.c` | [Value encoding and decoding](#3-value-encoding-and-decoding). |
-| `controlservice_registry.c` | The [registry](#4-entries-and-the-registry): `controlservice_init_registry()` and `controlservice_find_entry()`. |
-| `controlservice_table.c` | `controlservice_init()`, which gives the entry table of the linker script to the registry. |
-| `controlservice_var.c` | The [get and set functions for variables](#get-and-set-functions-for-variables). |
-| `controlservice_meta.c` | The `meta.schema_modules` entry. |
+| `controlservice` | The header is the public interface: the operation and error codes, the signatures of the get and set functions, the four registration macros, `controlservice_init()` and `controlservice_handle_request_message()`. The source file has [message parsing](#2-control-service-message-parsing), the [GET handler](#5-get-handler), the [SET handler](#6-set-handler) and `controlservice_init()`, which gives the entry table of the linker script to the registry. |
+| `controlservice_detail` | Header only. What the registration macros expand to: `controlservice_entry_t`, the entry macro `CONTROL` and the `_Generic` tables. Only `controlservice.h` includes it. |
+| `controlservice_value` | The value type codes, `controlservice_value_t` and [value encoding and decoding](#3-value-encoding-and-decoding). |
+| `controlservice_registry` | The [registry](#4-entries-and-the-registry): `controlservice_init_registry()` and `controlservice_find_entry()`. The header is shared by the files of the component and the host tests. |
+| `controlservice_helpers` | `controlservice_range_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables refer to. Only `controlservice_detail.h` includes the header. |
+| `controlservice_meta` | The `meta.schema_modules` entry and its get function. The header is shared with the host tests. |
 
 The files depend on each other and on the other components as follows. A
 solid arrow is a function call by name. A dashed arrow is a dependency through
@@ -156,8 +152,7 @@ flowchart LR
         CS["controlservice.c"]
         VAL["controlservice_value.c"]
         REG["controlservice_registry.c"]
-        TBL["controlservice_table.c"]
-        VAR["controlservice_var.c"]
+        VAR["controlservice_helpers.c"]
         META["controlservice_meta.c"]
     end
 
@@ -168,12 +163,12 @@ flowchart LR
     end
 
     RT -->|"controlservice_handle_request_message()"| CS
-    MAIN -->|"controlservice_init()"| TBL
+    MAIN -->|"controlservice_init()"| CS
 
     CS -->|"controlservice_decode_value()<br/>controlservice_encode_value()"| VAL
     CS -->|"controlservice_find_entry()"| REG
-    TBL -->|"controlservice_init_registry()"| REG
-    TBL -->|"g_controlservice_start<br/>g_controlservice_end"| TABLE
+    CS -->|"controlservice_init_registry()"| REG
+    CS -->|"g_controlservice_start<br/>g_controlservice_end"| TABLE
     REG -->|"finds the entry"| TABLE
 
     OWN -.->|"CONTROL_VAR, CONTROL_RANGE,<br/>CONTROL_FN, CONTROL_DEBUG"| TABLE
@@ -198,7 +193,7 @@ sequenceDiagram
         participant CS as controlservice.c
         participant VAL as controlservice_value.c
         participant REG as controlservice_registry.c
-        participant VAR as controlservice_var.c
+        participant VAR as controlservice_helpers.c
     end
     box Component that owns the value
         participant OWN as File that registers the entry
@@ -233,7 +228,7 @@ sequenceDiagram
 
 A step that fails ends the request with an ERROR response instead. For an
 entry registered with `CONTROL_FN`, the get and set functions are in the file
-that registers the entry, and `controlservice_var.c` is not involved.
+that registers the entry, and `controlservice_helpers.c` is not involved.
 
 ### Registering an entry
 
@@ -514,8 +509,8 @@ What it costs:
 - The linker script has to collect the sections, see [Linking](#linking).
 - The C compiler cannot check that paths are valid and unique across files.
   A build step does that, see [Checks](#checks).
-- A host build has no entry table from the linker. A host test either defines
-  its own table or is linked with a linker script fragment.
+- A host build has no entry table from the linker. The host tests are linked
+  with a linker script fragment that adds it.
 - The entry macro relies on GCC attributes (`section`, `used`, `aligned`).
 
 The decision is hard to change later. The registration lines are spread over
@@ -611,14 +606,14 @@ build with one of them fails at link time with an undefined reference to
 in a section that stays in flash.
 
 The firmware sees the table as an array and passes it to the registry at
-startup. This is done by `controlservice_init()`, which is alone in its own
-unit, `src/controlservice/controlservice_table.c`:
+startup. This is done by `controlservice_init()`, in
+`src/controlservice/controlservice.c`:
 
 ```c
 /* Symbols of the linker script, at the start and the end of the entry table.
  * They are an accepted exception to the coding rule that global variables
  * may not be defined: the linker script defines them, and this file only
- * declares them. */
+ * declares them. The host tests get them from a linker script fragment. */
 extern const controlservice_entry_t g_controlservice_start[];
 extern const controlservice_entry_t g_controlservice_end[];
 
@@ -634,10 +629,13 @@ void controlservice_init(void)
 other modules, before `uartruntime_start()`, so the table is set before the
 first request can arrive.
 
-`controlservice_table.c` is the only file that references the two symbols, and
-it is only built into the firmware. The registry and the handlers do not
-reference the symbols, so they link on the host without a linker script, and
-the host tests leave this one file out. This makes testing easier.
+`controlservice.c` is the only file of the firmware that references the two
+symbols. A host build has no linker script that defines them, so every host
+test that links `controlservice.c` is linked with the fragment
+`tests/uart_link/control_table.ld`, which adds the table to the default linker
+script of the host. Only the test of the registration macros uses that table.
+The other tests do not call `controlservice_init()`: they pass a hand-written
+table to `controlservice_init_registry()`.
 
 If `controlservice_init()` is not called, the registry has an empty table and
 every path is answered with `ERROR unknown_path`.
@@ -1015,7 +1013,7 @@ A new value type for variables needs:
 
 1. its type code in `controlservice_value.h` and its field in `controlservice_value_t`
 2. four functions: get and set, plain and with a range, defined in
-   `controlservice_var.c` and declared in `controlservice_detail.h`
+   `controlservice_helpers.c` and declared in `controlservice_helpers.h`
 3. one line in each of the five `_Generic` tables in `controlservice_detail.h`
 
 A type that is missing from a table fails to compile at the first

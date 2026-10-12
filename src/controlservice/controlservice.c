@@ -1,5 +1,5 @@
 #include "controlservice.h"
-#include "controlservice_internal.h"
+#include "controlservice_registry.h"
 
 #include <string.h>
 
@@ -247,6 +247,20 @@ static bool handle_set(uint8_t request_id,
     }
 
     return write_ok(request_id, response, response_capacity, response_len);
+}
+
+/* Symbols of the linker script, at the start and the end of the entry table.
+ * They are an accepted exception to the coding rule that global variables
+ * may not be defined: the linker script defines them, and this file only
+ * declares them. The host tests get them from a linker script fragment. */
+extern const controlservice_entry_t g_controlservice_start[];
+extern const controlservice_entry_t g_controlservice_end[];
+
+void controlservice_init(void)
+{
+    controlservice_init_registry(
+        g_controlservice_start,
+        (size_t)(g_controlservice_end - g_controlservice_start));
 }
 
 bool controlservice_handle_request_message(const uint8_t *request,

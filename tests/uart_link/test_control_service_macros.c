@@ -1,7 +1,8 @@
 #include "test_support.h"
 #include "control_test_table.h"
 #include "controlservice.h"
-#include "controlservice_internal.h"
+#include "controlservice_meta.h"
+#include "controlservice_registry.h"
 
 /* The test paths, registered with the registration macros. This test is
  * linked with control_table.ld, so the linker builds the entry table from

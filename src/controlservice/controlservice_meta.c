@@ -1,4 +1,5 @@
 #include "controlservice.h"
+#include "controlservice_meta.h"
 
 /* schema_module_table with count = 0: no Schema Modules are implemented. */
 static const uint8_t s_empty_schema_module_table[] = { 0u };
