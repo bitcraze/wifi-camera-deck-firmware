@@ -131,6 +131,24 @@ static bool write_ok(uint8_t request_id,
     return true;
 }
 
+/**
+ * @brief Handle a GET request for path and write the response.
+ *
+ * The response is VALUE with the value of the path on success. It is ERROR
+ * if the path is unknown, the path is not readable, the get function
+ * returns an error code, or the value cannot be encoded into response.
+ *
+ * @param request_id        Request id, copied to the response.
+ * @param path              Path bytes (not NUL-terminated).
+ * @param path_len          Length of path in bytes.
+ * @param response          Out: buffer that receives the encoded response.
+ * @param response_capacity Size of response in bytes.
+ * @param response_len      Out: length of the response in bytes. Not
+ *                          written on failure.
+ *
+ * @return true if a response was written, including an ERROR response.
+ *         false if response is too small to hold the response.
+ */
 static bool handle_get(uint8_t request_id,
                        const uint8_t *path,
                        size_t path_len,
@@ -176,6 +194,25 @@ static bool handle_get(uint8_t request_id,
     return true;
 }
 
+/**
+ * @brief Handle a SET request for path and write the response.
+ *
+ * The response is OK on success. It is ERROR if the path is unknown, the
+ * path is not writable, the type of in differs from the type of the path,
+ * or the set function returns an error code.
+ *
+ * @param request_id        Request id, copied to the response.
+ * @param path              Path bytes (not NUL-terminated).
+ * @param path_len          Length of path in bytes.
+ * @param in                Decoded value to write.
+ * @param response          Out: buffer that receives the encoded response.
+ * @param response_capacity Size of response in bytes.
+ * @param response_len      Out: length of the response in bytes. Not
+ *                          written on failure.
+ *
+ * @return true if a response was written, including an ERROR response.
+ *         false if response is too small to hold the response.
+ */
 static bool handle_set(uint8_t request_id,
                        const uint8_t *path,
                        size_t path_len,

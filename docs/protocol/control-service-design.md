@@ -109,6 +109,132 @@ functions for variables are written out once per value type. They can be
 replaced by something more compact later without a change to layers 1 and 2 or
 to any registration line.
 
+### Components
+
+A component is a subdirectory of `src`. All four layers are in the
+`controlservice` component. The other components only call it or register
+entries with it:
+
+| Component | Part of the design |
+| --- | --- |
+| `uartlink`, `uartruntime` | [Link dispatch](#1-link-dispatch). `uartruntime_core.c` calls `controlservice_handle_request_message()`. |
+| `controlservice` | Sections 2 to 8: message parsing, value encoding and decoding, the registry, the handlers, the get and set functions for variables and the registration macros. |
+| A component that owns a value, e.g. `mjpegstreamer` | The registration line for the value, next to the code that owns it. |
+| `main.c` | Calls `controlservice_init()`, see [Linking](#linking). |
+
+Two parts of the [entry table](#7-entry-table) are outside `src`: the linker
+script `bsp/camera_deck/qcc743_flash.ld` collects the entries into the table,
+and the build step `scripts/check-control-paths.sh` checks the paths.
+
+The files of [src/controlservice/](../../src/controlservice/):
+
+| File | Content |
+| --- | --- |
+| `controlservice.h` | The public interface: the operation and error codes, the signatures of the get and set functions, the four registration macros, `controlservice_init()` and `controlservice_handle_request_message()`. |
+| `controlservice_value.h` | The value type codes and `controlservice_value_t`. |
+| `controlservice_detail.h` | What the registration macros expand to: `controlservice_entry_t`, the entry macro `CONTROL` and the `_Generic` tables. Only `controlservice.h` includes it. |
+| `controlservice_internal.h` | The registry functions, shared by the files of the component and the host tests. |
+| `controlservice.c` | [Message parsing](#2-control-service-message-parsing), the [GET handler](#5-get-handler) and the [SET handler](#6-set-handler). |
+| `controlservice_value.c` | [Value encoding and decoding](#3-value-encoding-and-decoding). |
+| `controlservice_registry.c` | The [registry](#4-entries-and-the-registry): `controlservice_init_registry()` and `controlservice_find_entry()`. |
+| `controlservice_table.c` | `controlservice_init()`, which gives the entry table of the linker script to the registry. |
+| `controlservice_var.c` | The [get and set functions for variables](#get-and-set-functions-for-variables). |
+| `controlservice_meta.c` | The `meta.schema_modules` entry. |
+
+The files depend on each other and on the other components as follows. A
+solid arrow is a function call by name. A dashed arrow is a dependency through
+an entry: either a registration macro that places the entry in the entry table
+at build time, or a call through the `get_fn` or `set_fn` pointer of the
+entry.
+
+```mermaid
+flowchart LR
+    RT["uartruntime_core.c"]
+    MAIN["main.c"]
+
+    subgraph controlservice
+        CS["controlservice.c"]
+        VAL["controlservice_value.c"]
+        REG["controlservice_registry.c"]
+        TBL["controlservice_table.c"]
+        VAR["controlservice_var.c"]
+        META["controlservice_meta.c"]
+    end
+
+    TABLE[("Entry table,<br/>collected by the linker script")]
+
+    subgraph owner ["Component that owns a value, e.g. mjpegstreamer"]
+        OWN["File that registers the entry"]
+    end
+
+    RT -->|"controlservice_handle_request_message()"| CS
+    MAIN -->|"controlservice_init()"| TBL
+
+    CS -->|"controlservice_decode_value()<br/>controlservice_encode_value()"| VAL
+    CS -->|"controlservice_find_entry()"| REG
+    TBL -->|"controlservice_init_registry()"| REG
+    TBL -->|"g_controlservice_start<br/>g_controlservice_end"| TABLE
+    REG -->|"finds the entry"| TABLE
+
+    OWN -.->|"CONTROL_VAR, CONTROL_RANGE,<br/>CONTROL_FN, CONTROL_DEBUG"| TABLE
+    META -.->|"CONTROL_FN"| TABLE
+
+    CS -.->|"get_fn, set_fn<br/>(CONTROL_VAR, CONTROL_RANGE)"| VAR
+    CS -.->|"get_fn, set_fn<br/>(CONTROL_FN)"| OWN
+    CS -.->|"get_fn<br/>(meta.schema_modules)"| META
+    VAR -.->|"reads and writes the variable<br/>through ctx"| OWN
+```
+
+The files call each other as follows for a request that succeeds, for an
+entry registered with `CONTROL_VAR` or `CONTROL_RANGE`:
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    box uartruntime
+        participant RT as uartruntime_core.c
+    end
+    box controlservice
+        participant CS as controlservice.c
+        participant VAL as controlservice_value.c
+        participant REG as controlservice_registry.c
+        participant VAR as controlservice_var.c
+    end
+    box Component that owns the value
+        participant OWN as File that registers the entry
+    end
+
+    C->>RT: Link unit with the request
+    RT->>CS: controlservice_handle_request_message()
+    Note over CS: parses operation, request_id and path
+    alt GET
+        CS->>REG: controlservice_find_entry()
+        REG-->>CS: entry
+        CS->>VAR: get_fn of the entry
+        VAR->>OWN: reads the variable through ctx
+        VAR-->>CS: controlservice_value_t
+        CS->>VAL: controlservice_encode_value()
+        VAL-->>CS: wire TLV
+        Note over CS: writes the VALUE response
+    else SET
+        CS->>VAL: controlservice_decode_value()
+        VAL-->>CS: controlservice_value_t
+        CS->>REG: controlservice_find_entry()
+        REG-->>CS: entry
+        CS->>VAR: set_fn of the entry
+        Note over VAR: checks the range, for CONTROL_RANGE
+        VAR->>OWN: writes the variable through ctx
+        VAR-->>CS: no error
+        Note over CS: writes the OK response
+    end
+    CS-->>RT: response
+    RT-->>C: Link unit with the response
+```
+
+A step that fails ends the request with an ERROR response instead. For an
+entry registered with `CONTROL_FN`, the get and set functions are in the file
+that registers the entry, and `controlservice_var.c` is not involved.
+
 ### Registering an entry
 
 A developer picks one of the four registration macros, see
