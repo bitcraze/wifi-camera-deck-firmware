@@ -57,8 +57,8 @@ Paths:
 - No Schema Modules are implemented or agreed on. `meta.schema_modules` is
   provided and returns an empty table (`count = 0`), so an Initiator can use it
   to probe the Control Service.
-- There is no table of contents; paths cannot be enumerated or discovered
-  through the Control Service.
+- No table of contents is put on the wire; paths cannot be enumerated or
+  discovered through the Control Service.
 - There are no opaque handles to paths; paths are always identified by their
   ASCII path string.
 

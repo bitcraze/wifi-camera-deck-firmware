@@ -1067,6 +1067,63 @@ registration of a variable with that type.
     request is 5 bytes plus the path and the value. A path has to be short
     enough for both to fit.
 
+### Table of contents build artifact
+
+The build system should create a table of contents of
+the control service paths.
+
+#### Requirements
+
+The table of contents should be a YAML file. It should be called
+`control-service-toc.yaml`.
+
+The first level should be operation (get, set). For each operation, all entries should be listed which allow for that operation.
+
+Each entry should carry this information: path, type (see [Value encoding](common/control-service.md#value-encoding)). Path values and type values should be in quotes.
+
+Within each operation, the paths should be sorted alphabetically, where dot (.) comes first.
+
+An operation with no entries should be written as an empty list.
+
+Example:
+
+```yaml
+get:
+  - path: "group.read_only_value"
+    type: "u32"
+  - path: "group.read_write_value"
+    type: "u8"
+  - path: "group.subgroup.text_value"
+    type: "string"
+
+set:
+  - path: "group.read_write_value"
+    type: "u8"
+  - path: "group.write_only_value"
+    type: "bool"
+```
+
+#### Design
+
+The table of contents is created by a Python script that reads the entry
+table from the linked firmware ELF.
+
+The script reads the entries between the symbols `g_controlservice_start` and
+`g_controlservice_end`. For each entry it:
+
+- follows the `path` pointer and reads the path string
+- reads the `type` code
+- lists the entry under `get` if `get_fn` is not `NULL`, and under `set` if
+  `set_fn` is not `NULL`
+
+The script is a part of `just build`. If the script fails, the build fails.
+
+The script uses only the Python standard library:
+
+- The ELF is read with the `readelf` of the SDK toolchain, and the script
+  parses its output.
+- The script runs with the `python3` of the system.
+
 ## API for the control service
 
 This section covers how a developer should register entries for use
