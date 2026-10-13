@@ -126,6 +126,8 @@ Two parts of the [entry table](#7-entry-table) are outside `src`: the linker
 script `bsp/camera_deck/qcc743_flash.ld` collects the entries into the table,
 and the build step `scripts/check-control-paths.sh` checks the paths.
 
+#### controlservice component
+
 The units of [src/controlservice/](../../src/controlservice/):
 
 | Unit | Content |
@@ -136,7 +138,9 @@ The units of [src/controlservice/](../../src/controlservice/):
 | `controlservice_helpers` | The header has what the registration macros expand to: `controlservice_entry_t`, the entry macro `CONTROL`, the `_Generic` tables, `controlservice_range_t` and the declarations of the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables refer to. Only `controlservice.h` includes the header. The source file defines the get and set functions. |
 | `controlservice_meta` | The `meta.schema_modules` entry and its get function. The header is shared with the host tests. |
 
-The files depend on each other and on the other components as follows. A
+### Flow chart
+
+The units and components depend on each other and on the other components as follows. A
 solid arrow is a function call by name. A dashed arrow is a dependency through
 an entry: either a registration macro that places the entry in the entry table
 at build time, or a call through the `get_fn` or `set_fn` pointer of the
@@ -178,6 +182,8 @@ flowchart LR
     CS -.->|"get_fn<br/>(meta.schema_modules)"| META
     VAR -.->|"reads and writes the variable<br/>through ctx"| OWN
 ```
+
+### Sequence diagram
 
 The files call each other as follows for a request that succeeds, for an
 entry registered with `CONTROL_VAR` or `CONTROL_RANGE`:
@@ -318,24 +324,7 @@ only work with `controlservice_value_t` and do not depend on specific types.
 
 The value type codes are plain constants in
 [controlservice_value.h](../../src/controlservice/controlservice_value.h), one per type in
-[Value encoding](common/control-service.md#value-encoding):
-
-```c
-#define CONTROLSERVICE_VALUE_TYPE_NULL 0x00u
-#define CONTROLSERVICE_VALUE_TYPE_BOOL 0x01u
-
-#define CONTROLSERVICE_VALUE_TYPE_U8 0x10u
-#define CONTROLSERVICE_VALUE_TYPE_I8 0x11u
-#define CONTROLSERVICE_VALUE_TYPE_U16 0x12u
-#define CONTROLSERVICE_VALUE_TYPE_I16 0x13u
-#define CONTROLSERVICE_VALUE_TYPE_U32 0x14u
-#define CONTROLSERVICE_VALUE_TYPE_I32 0x15u
-#define CONTROLSERVICE_VALUE_TYPE_U64 0x16u
-#define CONTROLSERVICE_VALUE_TYPE_I64 0x17u
-
-#define CONTROLSERVICE_VALUE_TYPE_STRING 0x20u
-#define CONTROLSERVICE_VALUE_TYPE_BYTES 0x21u
-```
+[Value encoding](common/control-service.md#value-encoding).
 
 ### Value types in version 0.0
 
