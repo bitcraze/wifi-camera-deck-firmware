@@ -6,9 +6,12 @@ functions that a path refers to.
 
 Schema Modules are out of scope for now. The only exception is that
 `meta.schema_modules` is provided and returns an empty table, see
-[Entries and the registry](#4-entries-and-the-registry).
+[The `meta.schema_modules` entry](#the-metaschema_modules-entry).
 
 ## Definitions
+
+**Component**:
+A component is a subdirectory of `src`.
 
 **Entry**:
 One registered path of the Control Service, with its value type and what can
@@ -33,109 +36,66 @@ registration macros use it.
 
 The Control Service exposes values in the firmware to a client as paths, e.g.
 `stream.mjpeg_quality`. A client reads a value with `GET` and writes it with
-`SET`. The design has two parts: the request path, which every request passes
-through at runtime, and registration, which builds the entry table at
+`SET`. The design has two parts: 
+
+- the request path, which every request passes
+through at runtime, and 
+- registration, which builds the entry table at
 build time.
 
 ### Request path
 
-```text
-UART Link unit
-  → Link dispatch                 (1)  passes the payload on, unparsed
-  → message parsing               (2)  operation, request_id, path, value
-  → value decoding                (3)  wire TLV → controlservice_value_t
-  → GET or SET handler            (5, 6)
-      → registry lookup           (4)  path → entry
-      → get_fn or set_fn of the entry
-  → value encoding                (3)  controlservice_value_t → wire TLV
-  → OK, VALUE or ERROR response
-```
-
-- [Link dispatch](#1-link-dispatch) hands each Link unit for the Control
-  Service handle to the Control Service and sends back the response.
-- [Message parsing](#2-control-service-message-parsing) turns the bytes into
-  an `(operation, request_id, path, value)` tuple and routes by operation. It
-  does not know which paths exist.
-- [Value encoding and decoding](#3-value-encoding-and-decoding) converts
-  between the wire format and `controlservice_value_t`, a typed C value.
-- The [entry table](#4-entries-and-the-registry) has one entry per path, and
-  the registry finds the entry for a path. An entry holds the path, the value type, a get function, a set
-  function and a context pointer. Which functions are present gives the
-  access: read-only, write-only or read-write.
-- The [GET handler](#5-get-handler) and the [SET handler](#6-set-handler) look
-  up the entry, check that the operation and the value type are allowed, call
-  the function of the entry and map the result to a response. `CMD` is not
-  part of version `0.0` and is answered with `ERROR unknown_operation`.
-
-The handlers and the registry are generic. Everything that is specific to a
-path is in its entry.
+A request arrives as a UART Link unit addressed to the Control Service
+handle. The UART runtime passes the payload on, unparsed, to
+`controlservice_handle_request_message()`. The Control Service parses the
+operation, the request id and the path, and for a `SET` also decodes the
+value. The GET or SET handler then asks the registry for the entry of the
+path, checks that the operation and the value type are allowed, and calls the
+get or set function of the entry. The result is written as a `VALUE`, `OK` or
+`ERROR` response into a buffer, which the runtime sends back on the same
+service handle. See [Request design](#request-design) for the details.
 
 ### Registration
 
-- Registration is section-based, see [Entry table](#7-entry-table). A macro at file scope,
-  next to the code that owns the value, places a `const` entry in a linker
-  section named after the path. The linker sorts the sections and collects
-  them into one contiguous table in flash. Nothing is registered at runtime,
-  and no central list of paths has to be edited. The steps are shown in
-  [From registration macro to registry](#from-registration-macro-to-registry).
-- `CONTROL` is the entry macro. It is the only macro that creates an
-  entry. Programmers do not use it directly. They use the four
-  [registration macros](#8-registration-macros), which call it.
-- What the C compiler cannot check is checked later. The checks are spread
-  over compile time, a build step, link time and host tests. The build step
-  covers path syntax and uniqueness, so a bad or duplicate path fails the
-  build. The firmware does not check the table at startup.
-- [Get and set functions for variables](#get-and-set-functions-for-variables)
-  serve the entries that only copy a variable, with or without a range check.
-  There is one plain function per value type. They find the variable through
-  the context pointer, so no functions are written per entry, and the
-  registration macro picks the functions from the C type of the variable.
-  Functions written for one entry are used when a new value must be acted on,
-  needs a lock or is computed.
+A path is registered in application code with one of the registration
+macros. They expand to the entry macro, which creates one entry. At compile
+time, each entry becomes an object in a section of its own in the
+object file. A build step then checks that the paths are valid and unique.
+At link time, the linker script collects the sections into the entry table
+in flash, between the symbols `g_controlservice_start` and
+`g_controlservice_end`. At startup, `controlservice_init()` passes the table
+to the registry, which the GET and SET handlers use to find an entry. See
+[Registration design](#registration-design) for the details.
 
-### Layers
+#### Registering an entry
 
-The implementation has four layers. Each layer only knows the interface to the
-next one:
+A developer picks one of the registration macros, see
+[API for the control service](#api-for-the-control-service)
 
-| Layer | What it does | Interface to the next layer |
-| --- | --- | --- |
-| 1. Wire | Parses requests and encodes responses | `controlservice_value_t` |
-| 2. Handlers and registry | Looks up the path, checks the access and the value type, and calls the entry | `controlservice_entry_t` with `get_fn`, `set_fn` and `ctx`, created by the entry macro `CONTROL` |
-| 3. Get and set functions | Read or write one value | The `controlservice_get_fn_t` and `controlservice_set_fn_t` signatures |
-| 4. Registration macros | Create the entry for a value | `CONTROL_VAR`, `CONTROL_RANGE`, `CONTROL_FN` and `CONTROL_DEBUG` |
+## Architecture
 
-Layers 3 and 4 are written to be easy to read, not to be generic: the
-functions for variables are written out once per value type. They can be
-replaced by something more compact later without a change to layers 1 and 2 or
-to any registration line.
-
-### Components
-
-A component is a subdirectory of `src`. All four layers are in the
-`controlservice` component. The other components only call it or register
-entries with it:
+These are the components that are involved in the control service:
 
 | Component | Part of the design |
 | --- | --- |
-| `uartlink`, `uartruntime` | [Link dispatch](#1-link-dispatch). `uartruntime_core.c` calls `controlservice_handle_request_message()`. |
-| `controlservice` | Sections 2 to 8: message parsing, value encoding and decoding, the registry, the handlers, the get and set functions for variables and the registration macros. |
+| `uartlink`, `uartruntime` | [Link dispatch](#link-dispatch). `uartruntime_core.c` calls `controlservice_handle_request_message()`. |
+| `controlservice` | The request design and the registration design: message parsing, value encoding and decoding, the registry, the handlers, the get and set functions for variables and the registration macros. |
 | A component that owns a value, e.g. `mjpegstreamer` | The registration line for the value, next to the code that owns it. |
 | `main.c` | Calls `controlservice_init()`, see [Linking](#linking). |
 
-Two parts of the [entry table](#7-entry-table) are outside `src`: the linker
+Two parts of the [entry table](#entry-table) are outside `src`: the linker
 script `bsp/camera_deck/qcc743_flash.ld` collects the entries into the table,
 and the build step `scripts/check-control-paths.sh` checks the paths.
 
-#### controlservice component
+### controlservice component
 
 The units of [src/controlservice/](../../src/controlservice/):
 
 | Unit | Content |
 | --- | --- |
-| `controlservice` | The header is the public interface: the operation and error codes, the signatures of the get and set functions, the four registration macros, `controlservice_init()` and `controlservice_handle_request_message()`. The source file has [message parsing](#2-control-service-message-parsing), the [GET handler](#5-get-handler), the [SET handler](#6-set-handler) and `controlservice_init()`, which gives the entry table of the linker script to the registry. |
-| `controlservice_value` | The value type codes, `controlservice_value_t` and [value encoding and decoding](#3-value-encoding-and-decoding). |
-| `controlservice_registry` | The [registry](#4-entries-and-the-registry): `controlservice_init_registry()` and `controlservice_find_entry()`. The header is shared by the files of the component and the host tests. |
+| `controlservice` | The header is the public interface: the operation and error codes, the signatures of the get and set functions, the four registration macros, `controlservice_init()` and `controlservice_handle_request_message()`. The source file has [message parsing](#control-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler) and `controlservice_init()`, which gives the entry table of the linker script to the registry. |
+| `controlservice_value` | The value type codes, `controlservice_value_t` and [value encoding and decoding](#value-encoding-and-decoding). |
+| `controlservice_registry` | The [registry](#registry): `controlservice_init_registry()` and `controlservice_find_entry()`. The header is shared by the files of the component and the host tests. |
 | `controlservice_helpers` | The header has what the registration macros expand to: `controlservice_entry_t`, the entry macro `CONTROL`, the `_Generic` tables, `controlservice_range_t` and the declarations of the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables refer to. Only `controlservice.h` includes the header. The source file defines the get and set functions. |
 | `controlservice_meta` | The `meta.schema_modules` entry and its get function. The header is shared with the host tests. |
 
@@ -237,19 +197,42 @@ A step that fails ends the request with an ERROR response instead. For an
 entry registered with `CONTROL_FN`, the get and set functions are in the file
 that registers the entry, and `controlservice_helpers.c` is not involved.
 
-### Registering an entry
+## Request design
 
-A developer picks one of the four registration macros, see
-[API for the control service](#api-for-the-control-service):
+This is the overview of the request:
 
-| Macro | Use |
-| --- | --- |
-| `CONTROL_VAR(path, var, access)` | A plain variable. The value type is taken from the C type. `access` is `R`, `W` or `RW`. |
-| `CONTROL_RANGE(path, var, min, max)` | A variable with a range check on SET. The value type is taken from the C type. |
-| `CONTROL_FN(path, type, get, set)` | Get and set functions written for this entry. |
-| `CONTROL_DEBUG(var)` | A variable to watch or change during development. The path is `debug.` followed by the name of the variable. |
+```text
+UART Link unit
+  → Link dispatch                      passes the payload on, unparsed
+  → message parsing                    operation, request_id, path, value
+  → value decoding                     wire TLV → controlservice_value_t
+  → GET or SET handler
+      → registry lookup                path → entry
+      → get_fn or set_fn of the entry
+  → value encoding                     controlservice_value_t → wire TLV
+  → OK, VALUE or ERROR response
+```
 
-## 1. Link dispatch
+- [Link dispatch](#link-dispatch) hands each Link unit for the Control
+  Service handle to the Control Service and sends back the response.
+- [Message parsing](#control-service-message-parsing) turns the bytes into
+  an `(operation, request_id, path, value)` tuple and routes by operation. It
+  does not know which paths exist.
+- [Value encoding and decoding](#value-encoding-and-decoding) converts
+  between the wire format and `controlservice_value_t`, a typed C value.
+- The entry table has one [entry](#entries) per path, and
+  the [registry](#registry) finds the entry for a path. An entry holds the path, the value type, a get function, a set
+  function and a context pointer. Which functions are present gives the
+  access: read-only, write-only or read-write.
+- The [GET handler](#get-handler) and the [SET handler](#set-handler) look
+  up the entry, check that the operation and the value type are allowed, call
+  the function of the entry and map the result to a response. `CMD` is not
+  part of version `0.0` and is answered with `ERROR unknown_operation`.
+
+The handlers and the registry are generic. Everything that is specific to a
+path is in its entry.
+
+### Link dispatch
 
 The UART Link (`uartlink`, `uartruntime`) delivers each normal-service Link
 unit addressed to the Control Service handle to
@@ -269,7 +252,7 @@ then at most 64 bytes.
 The Control Service only sees a buffer and a capacity. It does not call
 `uartlink` and does not know about the negotiated payload.
 
-## 2. Control Service message parsing
+### Control Service message parsing
 
 `controlservice_handle_request_message()` parses the message header:
 
@@ -293,7 +276,7 @@ This layer knows nothing about which paths exist. It only turns bytes into a
 `(operation, request_id, path, value)` tuple and turns handler results into
 `OK`, `VALUE` or `ERROR` responses.
 
-## 3. Value encoding and decoding
+### Value encoding and decoding
 
 Values are converted between the wire Type Length Value (TLV) format and a typed C value:
 
@@ -322,13 +305,13 @@ Decoding validates the value as described in
 little-endian integers. Encoding does the reverse. The GET and SET handlers
 only work with `controlservice_value_t` and do not depend on specific types.
 
-### Value type codes
+#### Value type codes
 
 The value type codes are plain constants in
 [controlservice_value.h](../../src/controlservice/controlservice_value.h), one per type in
 [Value encoding](common/control-service.md#value-encoding).
 
-### Value types in version 0.0
+#### Value types in version 0.0
 
 | Value type | `CONTROL_VAR`, `CONTROL_RANGE` | `CONTROL_FN` | On the wire |
 | --- | --- | --- | --- |
@@ -341,11 +324,46 @@ The value type codes are plain constants in
 `NULL` value is answered with `ERROR unsupported_value_type` and not with
 `ERROR malformed_message`.
 
-## 4. Entries and the registry
+### GET handler
 
-The entry table is a set of entries, one per exposed path. The registry is the
-part of the Control Service that holds the entry table and finds the entry for
-a path. Each entry defines:
+1. Look up the path with `controlservice_find_entry`. Not found → `ERROR unknown_path`.
+2. `get_fn` is `NULL` → `ERROR operation_not_supported`. GET is not defined for
+   write-only paths.
+3. Set `out.type` to the entry's type and call `get_fn(entry->ctx, &out)`. A
+   non-zero return is sent as `ERROR` with that code.
+4. Encode the value. If it does not fit in the response buffer →
+   `ERROR internal_error`.
+5. Send `VALUE`.
+
+An `ERROR` response is 4 bytes, and the smallest payload that a Link can
+negotiate is 31 bytes, so the `ERROR` response always fits. Every request with
+a `request_id` therefore gets a response. This matters because the runtime
+only gives the client new control credit after a response has been sent: a
+response that could not be sent would block the Control Service until the Link
+is established again.
+
+### SET handler
+
+1. Look up the path with `controlservice_find_entry`. Not found → `ERROR unknown_path`.
+2. `set_fn` is `NULL` → `ERROR operation_not_supported`.
+3. The value's type must equal the entry's type exactly. Otherwise →
+   `ERROR unsupported_value_type`. No implicit widening or narrowing.
+4. Call `set_fn(entry->ctx, &in)`. A non-zero return is sent as `ERROR` with
+   that code.
+5. Send `OK`.
+
+The error codes used by the handlers are the v1 error codes defined in
+[Error codes](common/control-service.md#error-codes).
+
+The handlers send the code that a get or set function returns unchanged. They
+do not check that it is one of the codes a function is allowed to return, see
+[Guidelines for implementing get and set functions](#guidelines-for-implementing-get-and-set-functions).
+
+## Registration design
+
+### Entries
+
+The entry table is a set of entries, one per exposed path. Each entry defines:
 
 - **path**: the full ASCII path string, e.g. `"stream.mjpeg_quality"`
 - **type**: the value type code, e.g. `CONTROLSERVICE_VALUE_TYPE_U8`, see
@@ -370,7 +388,7 @@ typedef struct {
 
 An entry is a path, not an operation. `get_fn` and `set_fn` are what can be
 done with the path. Commands will add a function field to the same struct, see
-[Control Service message parsing](#2-control-service-message-parsing).
+[Control Service message parsing](#control-service-message-parsing).
 
 Access is given by which functions are present: `get_fn` only is read-only,
 `set_fn` only is write-only, and both is read-write.
@@ -399,29 +417,7 @@ written out in the struct:
 - the signature is defined in one place, and can be used elsewhere
 - the compiler checks that each registered function matches the signature
 
-The registry does not locate the table itself. It is given the table once, at
-startup:
-
-```c
-void controlservice_init_registry(const controlservice_entry_t *table,
-                                  size_t count);
-```
-
-The firmware passes the table that the linker builds, in
-`controlservice_init()`, see [Linking](#linking). A host test passes an array that it defines itself. 
-Lookup and the handlers work on the table that was passed in.
-
-Lookup:
-
-```c
-const controlservice_entry_t *controlservice_find_entry(const uint8_t *path,
-                                                        size_t path_len);
-```
-
-It returns `NULL` if the path is not registered, which the handlers map to
-`ERROR unknown_path`. A linear search is enough for the expected number of
-paths. The entries are sorted by path, so binary search is possible later,
-see [Checks](#checks) for what that requires.
+#### The `meta.schema_modules` entry
 
 `meta.*` paths are registered like any other entry, backed by functions.
 
@@ -431,48 +427,13 @@ module table (`count = 0`). The Crazyflie firmware sends
 `GET meta.schema_modules` as its probe of the Control Service after binding
 it, and only accepts a `VALUE` response with a well-formed table.
 
-## 5. GET handler
-
-1. Look up the path. Not found → `ERROR unknown_path`.
-2. `get_fn` is `NULL` → `ERROR operation_not_supported`. GET is not defined for
-   write-only paths.
-3. Set `out.type` to the entry's type and call `get_fn(entry->ctx, &out)`. A
-   non-zero return is sent as `ERROR` with that code.
-4. Encode the value. If it does not fit in the response buffer →
-   `ERROR internal_error`.
-5. Send `VALUE`.
-
-An `ERROR` response is 4 bytes, and the smallest payload that a Link can
-negotiate is 31 bytes, so the `ERROR` response always fits. Every request with
-a `request_id` therefore gets a response. This matters because the runtime
-only gives the client new control credit after a response has been sent: a
-response that could not be sent would block the Control Service until the Link
-is established again.
-
-## 6. SET handler
-
-1. Look up the path. Not found → `ERROR unknown_path`.
-2. `set_fn` is `NULL` → `ERROR operation_not_supported`.
-3. The value's type must equal the entry's type exactly. Otherwise →
-   `ERROR unsupported_value_type`. No implicit widening or narrowing.
-4. Call `set_fn(entry->ctx, &in)`. A non-zero return is sent as `ERROR` with
-   that code.
-5. Send `OK`.
-
-The error codes used by the handlers are the v1 error codes defined in
-[Error codes](common/control-service.md#error-codes).
-
-The handlers send the code that a get or set function returns unchanged. They
-do not check that it is one of the codes a function is allowed to return, see
-[Guidelines for implementing get and set functions](#guidelines-for-implementing-get-and-set-functions).
-
-## 7. Entry table
+### Entry table
 
 Entries are registered with section-based registration. Each entry is placed
 in its own linker section, and the linker collects the sections into one
 contiguous table.
 
-### From registration macro to registry
+#### From registration macro to registry
 
 The entry table is built in steps, from a registration macro in a source file
 to the table that the registry searches. A thin arrow is a step that produces
@@ -516,7 +477,7 @@ flowchart TD
     STATE ==>|"points to"| TABLE
 ```
 
-- **Compile time**: a [registration macro](#8-registration-macros) expands to
+- **Compile time**: a [registration macro](#registration-macros) expands to
   the [entry macro](#entry-macro), which places one `const` entry in a section
   named after the path.
 - **Build step**: `scripts/check-control-paths.sh` reads the section names and
@@ -532,7 +493,7 @@ flowchart TD
 Nothing is copied at startup. The registry stores a pointer to the table in
 flash and the number of entries.
 
-### Why section-based registration
+#### Why section-based registration
 
 An entry is declared at file scope, next to the code that owns the value. No C
 file defines the entry table. The linker builds it from the entries of all
@@ -567,11 +528,11 @@ The decision is hard to change later. The registration lines are spread over
 every module that exposes a value, and a central table would need all of them
 moved into one file.
 
-### Entry macro
+#### Entry macro
 
 `CONTROL` is the entry macro. It creates one entry in the table. It is the
 only macro that does, and it is only used by the
-[registration macros](#8-registration-macros), not by application code.
+[registration macros](#registration-macros), not by application code.
 
 An entry is created with a complete path. The macro does not build the
 path from parts:
@@ -633,7 +594,7 @@ Definition:
   as a separate registration macro that builds the string literal and calls
   `CONTROL`.
 
-### Linking
+#### Linking
 
 The linker script collects the sections into one table:
 
@@ -654,6 +615,17 @@ the firmware is built with. The BSP has two more linker scripts,
 build with one of them fails at link time with an undefined reference to
 `g_controlservice_start`. The table then has to be added to that script too,
 in a section that stays in flash.
+
+The registry does not locate the table itself. It is given the table once, at
+startup:
+
+```c
+void controlservice_init_registry(const controlservice_entry_t *table,
+                                  size_t count);
+```
+
+The firmware passes the table that the linker builds. A host test passes an
+array that it defines itself.
 
 The firmware sees the table as an array and passes it to the registry at
 startup. This is done by `controlservice_init()`, in
@@ -700,7 +672,7 @@ order a `memcmp`-based binary search needs. If two translation units register
 the same path, both sections have the same name and end up next to each other
 after sorting.
 
-### Checks
+#### Checks
 
 Path syntax, uniqueness and table layout cannot be fully checked by the C
 compiler. The checks are spread over compile time, a build step, link time
@@ -780,7 +752,7 @@ The build step works on `libapp.a` and the object file of `main.c`, not the
 final ELF, because the linker merges the input sections into one output
 section and their names are lost.
 
-## 8. Registration macros
+### Registration macros
 
 The registration macros are the macros that a programmer uses in application
 code to register a path. There are four:
@@ -797,7 +769,7 @@ code to register a path. There are four:
 calls `CONTROL_VAR`. How a programmer uses them is described in
 [API for the control service](#api-for-the-control-service).
 
-### `CONTROL_FN`
+#### `CONTROL_FN`
 
 `CONTROL_FN` registers get and set functions that are written for one
 entry. It takes the value type as an argument and sets `ctx` to `NULL`:
@@ -809,7 +781,7 @@ entry. It takes the value type as an argument and sets `ctx` to `NULL`:
 
 `NULL` is passed for a function that the entry does not have.
 
-### Get and set functions for variables
+#### Get and set functions for variables
 
 `CONTROL_VAR` and `CONTROL_RANGE` do not take functions as arguments.
 Many entries only copy a variable, or copy it after a range check. These
@@ -833,7 +805,7 @@ The supported value types are `BOOL` and the integer types up to 32 bits:
 | `U32` | `uint32_t` | `u32` |
 | `I32` | `int32_t` | `i32` |
 
-#### `CONTROL_VAR` - Plain variable
+##### `CONTROL_VAR` - Plain variable
 
 `ctx` points to the variable. The functions for `U8`:
 
@@ -858,7 +830,7 @@ uint8_t controlservice_set_var_u8(void *ctx, const controlservice_value_t *in)
 The other types have the same two functions with their own suffix, C type and
 `controlservice_value_t` field, e.g. `controlservice_get_var_i16()`.
 
-#### `CONTROL_RANGE` - Variable with a range
+##### `CONTROL_RANGE` - Variable with a range
 
 When requesting SET on this variable, a range check is applied. If the requested
 value is greater than max, or less than min, an error is thrown. The variable
@@ -905,7 +877,7 @@ The other types have the same two functions with their own suffix, C type and
 field. In total there are 28 functions: get and set, plain and with a range,
 for seven value types.
 
-### Taking the type from the variable
+#### Taking the type from the variable
 
 `CONTROL_VAR` and `CONTROL_RANGE` do not take a value type. The type code and the
 functions are looked up from the C type of the variable with `_Generic`. Each
@@ -950,7 +922,7 @@ There are five tables: `CONTROLSERVICE_TYPE_OF`, `CONTROLSERVICE_VAR_GET_FN_OF`,
   with is chosen by the compiler, and it is not always the type that
   `uint32_t` is defined as. Use a fixed-width integer variable instead.
 
-### `CONTROL_VAR`
+#### `CONTROL_VAR`
 
 `CONTROL_VAR(path, var, access)` registers a plain variable. It passes
 `&(var)` as `ctx`:
@@ -984,7 +956,7 @@ with `##`. Any other word, such as `RO`, gives an identifier that does not
 exist and fails to compile. The argument is always required, so the access of
 a plain variable is visible at every registration line.
 
-### `CONTROL_RANGE`
+#### `CONTROL_RANGE`
 
 `CONTROL_RANGE(path, var, min, max)` registers a variable with a range. It
 creates the range struct next to the entry. The path is always read-write:
@@ -1011,7 +983,7 @@ The range struct is `const` and stays in flash. The cast to `void *` only
 removes `const` for passing it through `ctx`; the range functions never write
 to the struct.
 
-### `CONTROL_DEBUG`
+#### `CONTROL_DEBUG`
 
 `CONTROL_DEBUG(var)` registers a plain variable for development. It takes only
 the variable. The path is `debug.` followed by the name of the variable, and
@@ -1042,7 +1014,7 @@ CONTROL_DEBUG(s_fps_divider);   // registers the path debug.s_fps_divider
   which fails the uniqueness check in the build. One of them is then
   registered with `CONTROL_VAR` and a path of its own.
 
-#### The `debug` namespace
+##### The `debug` namespace
 
 Paths that only exist for development start with `debug.`:
 
@@ -1057,7 +1029,7 @@ Paths that only exist for development start with `debug.`:
 This is a naming convention. The Control Service handles a `debug.` path like
 any other path.
 
-### Adding a value type
+#### Adding a value type
 
 A new value type for variables needs:
 
@@ -1069,7 +1041,7 @@ A new value type for variables needs:
 A type that is missing from a table fails to compile at the first
 registration of a variable with that type.
 
-### Limits
+#### Limits
 
 - The set functions for variables only store the value. When a new value must
   be acted on, for example by notifying the owning task, write functions for
@@ -1084,11 +1056,11 @@ registration of a variable with that type.
 - Each entry is 4 bytes larger because of `ctx`, also for entries that do not
   use it.
 - A message has to fit in the payload that is negotiated for the Link, see
-  [Link dispatch](#1-link-dispatch). This limits what is worth registering:
+  [Link dispatch](#link-dispatch). This limits what is worth registering:
   - A string or bytes value that does not fit in one `VALUE` response cannot
     be read. A `VALUE` response is 4 bytes plus the value, and a value that
     does not fit is answered with `ERROR internal_error`, see
-    [GET handler](#5-get-handler).
+    [GET handler](#get-handler).
   - A request that is longer than the negotiated payload does not arrive. The
     Link rejects it before the Control Service sees it, so the Control Service
     has nothing to handle. A GET request is 3 bytes plus the path, and a SET
@@ -1100,14 +1072,21 @@ registration of a variable with that type.
 This section covers how a developer should register entries for use
 with the control service.
 
-### How to register an entry
-
 Include `controlservice.h` in the source file that owns the value, and
 register the path at file scope with one of the macros below. No other file
 needs to change. The linker adds the entry to the table. A bad or duplicate
 path fails the build, see [Checks](#checks).
 
-#### A plain variable
+Available registration macros:
+
+| Macro | Use |
+| --- | --- |
+| `CONTROL_VAR(path, var, access)` | A plain variable. The value type is taken from the C type. `access` is `R`, `W` or `RW`. |
+| `CONTROL_RANGE(path, var, min, max)` | A variable with a range check on SET. The value type is taken from the C type. |
+| `CONTROL_FN(path, type, get, set)` | Get and set functions written for this entry. |
+| `CONTROL_DEBUG(var)` | A variable to watch or change during development. The path is `debug.` followed by the name of the variable.
+
+### CONTROL_VAR - A plain variable
 
 ```c
 static uint32_t frame_count;
@@ -1122,7 +1101,7 @@ CONTROL_VAR("stream.frame_count", frame_count, R);
 - GET and SET read and write the variable directly. There is no range check,
   and the owner of the variable is not notified of a change.
 
-#### A variable with a range
+### CONTROL_RANGE - A variable with a range
 
 ```c
 static uint8_t s_max_mjpeg_quality = 60;
@@ -1135,7 +1114,11 @@ CONTROL_RANGE("stream.max_mjpeg_quality", s_max_mjpeg_quality, 10, 100);
 - The path is read-write. There is no access argument.
 - SET with a value outside `min`..`max` fails with `ERROR invalid_value`.
 
-#### A variable for debugging
+### CONTROL_DEBUG - A variable for debugging
+
+Fast and easy way to register debug variables. Expect that these might
+not be built into the release firmware - no functionality should depend
+on getting or setting these.
 
 ```c
 static uint8_t s_fps_divider = 1;
@@ -1149,7 +1132,7 @@ CONTROL_DEBUG(s_fps_divider);
   under `debug.` can change or disappear in any firmware version, see
   [The `debug` namespace](#the-debug-namespace).
 
-#### Functions written for one entry
+### CONTROL_FN - Functions written for one entry
 
 Write get and set functions for the entry when a variable is not enough, for example
 when the owner must act on a new value, the value is 64 bits and needs a lock,
@@ -1208,7 +1191,7 @@ CONTROL_FN("led.ap_blink_period_ms", CONTROLSERVICE_VALUE_TYPE_U16,
 firmware. Both return at once, as the guidelines below require. The two paths
 are examples and are not registered in version `0.0`.
 
-##### Guidelines for implementing get and set functions
+#### Guidelines for implementing get and set functions
 
 - The return value is `0` on success, otherwise one of these error codes:
 
