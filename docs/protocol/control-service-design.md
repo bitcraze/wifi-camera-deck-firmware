@@ -76,7 +76,8 @@ path is in its entry.
   next to the code that owns the value, places a `const` entry in a linker
   section named after the path. The linker sorts the sections and collects
   them into one contiguous table in flash. Nothing is registered at runtime,
-  and no central list of paths has to be edited.
+  and no central list of paths has to be edited. The steps are shown in
+  [From registration macro to registry](#from-registration-macro-to-registry).
 - `CONTROL` is the entry macro. It is the only macro that creates an
   entry. Programmers do not use it directly. They use the four
   [registration macros](#8-registration-macros), which call it.
@@ -144,7 +145,8 @@ The units and components depend on each other and on the other components as fol
 solid arrow is a function call by name. A dashed arrow is a dependency through
 an entry: either a registration macro that places the entry in the entry table
 at build time, or a call through the `get_fn` or `set_fn` pointer of the
-entry.
+entry. A thick arrow is direct access to the entry table: either through the
+symbols of the linker script, or through a pointer to the table.
 
 ```mermaid
 flowchart LR
@@ -171,8 +173,8 @@ flowchart LR
     CS -->|"controlservice_decode_value()<br/>controlservice_encode_value()"| VAL
     CS -->|"controlservice_find_entry()"| REG
     CS -->|"controlservice_init_registry()"| REG
-    CS -->|"g_controlservice_start<br/>g_controlservice_end"| TABLE
-    REG -->|"finds the entry"| TABLE
+    CS ==>|"g_controlservice_start<br/>g_controlservice_end"| TABLE
+    REG ==>|"finds the entry"| TABLE
 
     OWN -.->|"CONTROL_VAR, CONTROL_RANGE,<br/>CONTROL_FN, CONTROL_DEBUG"| TABLE
     META -.->|"CONTROL_FN"| TABLE
@@ -469,6 +471,66 @@ do not check that it is one of the codes a function is allowed to return, see
 Entries are registered with section-based registration. Each entry is placed
 in its own linker section, and the linker collects the sections into one
 contiguous table.
+
+### From registration macro to registry
+
+The entry table is built in steps, from a registration macro in a source file
+to the table that the registry searches. A thin arrow is a step that produces
+the next thing. A thick arrow is direct access to the entry table: either
+through the symbols of the linker script, or through a pointer to the table.
+
+```mermaid
+flowchart TD
+    subgraph compile ["Compile time, per source file"]
+        REGM["Registration macro at file scope<br/>CONTROL_VAR, CONTROL_RANGE,<br/>CONTROL_FN, CONTROL_DEBUG"]
+        ENTM["Entry macro CONTROL"]
+        OBJ["static const controlservice_entry_t<br/>in section .controlservice.&lt;path&gt;<br/>of the object file"]
+        REGM -->|"expands to"| ENTM
+        ENTM -->|"expands to"| OBJ
+    end
+
+    subgraph build ["Build step, before the link"]
+        CHECK["check-control-paths.sh<br/>path syntax and uniqueness"]
+    end
+
+    subgraph link ["Link time, qcc743_flash.ld"]
+        COLLECT["KEEP(*(SORT_BY_NAME(.controlservice.*)))"]
+        TABLE[("Entry table in flash<br/>g_controlservice_start ..<br/>g_controlservice_end")]
+        COLLECT -->|"sorts by path and<br/>places contiguously"| TABLE
+    end
+
+    subgraph startup ["Startup"]
+        MAIN["main.c"]
+        INIT["controlservice_init()<br/>controlservice.c"]
+        REG["controlservice_init_registry(table, count)<br/>controlservice_registry.c"]
+        STATE["s_table, s_count"]
+        MAIN -->|"calls, before<br/>uartruntime_start()"| INIT
+        INIT -->|"start symbol and<br/>(end - start) as count"| REG
+        REG -->|"stores"| STATE
+    end
+
+    OBJ -->|"section names read<br/>with readelf"| CHECK
+    CHECK -->|"fails the build on<br/>a bad or duplicate path"| COLLECT
+    OBJ -->|"input sections"| COLLECT
+    TABLE ==>|"linker symbols"| INIT
+    STATE ==>|"points to"| TABLE
+```
+
+- **Compile time**: a [registration macro](#8-registration-macros) expands to
+  the [entry macro](#entry-macro), which places one `const` entry in a section
+  named after the path.
+- **Build step**: `scripts/check-control-paths.sh` reads the section names and
+  stops the build before the link on a bad or duplicate path, see
+  [Checks](#checks).
+- **Link time**: the linker script sorts the sections by name and collects
+  them into one table, between the symbols `g_controlservice_start` and
+  `g_controlservice_end`, see [Linking](#linking).
+- **Startup**: `main.c` calls `controlservice_init()`, which passes the table
+  and the number of entries to the registry. This is the only point where the
+  `controlservice` component is told where the table is.
+
+Nothing is copied at startup. The registry stores a pointer to the table in
+flash and the number of entries.
 
 ### Why section-based registration
 
