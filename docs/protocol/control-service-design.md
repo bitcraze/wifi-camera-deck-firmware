@@ -131,10 +131,9 @@ The units of [src/controlservice/](../../src/controlservice/):
 | Unit | Content |
 | --- | --- |
 | `controlservice` | The header is the public interface: the operation and error codes, the signatures of the get and set functions, the four registration macros, `controlservice_init()` and `controlservice_handle_request_message()`. The source file has [message parsing](#2-control-service-message-parsing), the [GET handler](#5-get-handler), the [SET handler](#6-set-handler) and `controlservice_init()`, which gives the entry table of the linker script to the registry. |
-| `controlservice_detail` | Header only. What the registration macros expand to: `controlservice_entry_t`, the entry macro `CONTROL` and the `_Generic` tables. Only `controlservice.h` includes it. |
 | `controlservice_value` | The value type codes, `controlservice_value_t` and [value encoding and decoding](#3-value-encoding-and-decoding). |
 | `controlservice_registry` | The [registry](#4-entries-and-the-registry): `controlservice_init_registry()` and `controlservice_find_entry()`. The header is shared by the files of the component and the host tests. |
-| `controlservice_helpers` | `controlservice_range_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables refer to. Only `controlservice_detail.h` includes the header. |
+| `controlservice_helpers` | The header has what the registration macros expand to: `controlservice_entry_t`, the entry macro `CONTROL`, the `_Generic` tables, `controlservice_range_t` and the declarations of the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables refer to. Only `controlservice.h` includes the header. The source file defines the get and set functions. |
 | `controlservice_meta` | The `meta.schema_modules` entry and its get function. The header is shared with the host tests. |
 
 The files depend on each other and on the other components as follows. A
@@ -1014,7 +1013,7 @@ A new value type for variables needs:
 1. its type code in `controlservice_value.h` and its field in `controlservice_value_t`
 2. four functions: get and set, plain and with a range, defined in
    `controlservice_helpers.c` and declared in `controlservice_helpers.h`
-3. one line in each of the five `_Generic` tables in `controlservice_detail.h`
+3. one line in each of the five `_Generic` tables in `controlservice_helpers.h`
 
 A type that is missing from a table fails to compile at the first
 registration of a variable with that type.

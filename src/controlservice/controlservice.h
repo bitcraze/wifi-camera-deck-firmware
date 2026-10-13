@@ -34,7 +34,7 @@
 typedef uint8_t (*controlservice_get_fn_t)(const void *ctx, controlservice_value_t *out);
 typedef uint8_t (*controlservice_set_fn_t)(void *ctx, const controlservice_value_t *in);
 
-#include "controlservice_detail.h"
+#include "controlservice_helpers.h"
 
 /* Registration macros. Use one of these at file scope to register a path. */
 
