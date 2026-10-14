@@ -93,11 +93,45 @@ The units of [src/controlservice/](../../src/controlservice/):
 
 | Unit | Content |
 | --- | --- |
-| `controlservice` | The header is the public interface: the operation and error codes, the signatures of the get and set functions, the four registration macros, `controlservice_init()` and `controlservice_handle_request_message()`. The source file has [message parsing](#control-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler) and `controlservice_init()`, which gives the entry table of the linker script to the registry. |
+| `controlservice` | The header is the public interface: the operation and error codes, the four registration macros, `controlservice_init()` and `controlservice_handle_request_message()`. The source file has [message parsing](#control-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler) and `controlservice_init()`, which gives the entry table of the linker script to the registry. |
 | `controlservice_value` | The value type codes, `controlservice_value_t` and [value encoding and decoding](#value-encoding-and-decoding). |
+| `controlservice_entry` | Header only. The signatures of the get and set functions (`controlservice_get_fn_t` and `controlservice_set_fn_t`) and `controlservice_entry_t`, see [Entries](#entries). The registration macros, the registry and the GET and SET handlers all use the entry, so it has a header of its own. |
 | `controlservice_registry` | The [registry](#registry): `controlservice_init_registry()` and `controlservice_find_entry()`. The header is shared by the files of the component and the host tests. |
-| `controlservice_helpers` | The header has what the registration macros expand to: `controlservice_entry_t`, the entry macro `CONTROL`, the `_Generic` tables, `controlservice_range_t` and the declarations of the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables refer to. Only `controlservice.h` includes the header. The source file defines the get and set functions. |
+| `controlservice_helpers` | The header has what the registration macros expand to: the entry macro `CONTROL`, the `_Generic` tables, `controlservice_range_t` and the declarations of the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables refer to. The source file defines the get and set functions. |
 | `controlservice_meta` | The `meta.schema_modules` entry and its get function. The header is shared with the host tests. |
+
+### Include graph
+
+The headers of the component include each other as follows. An arrow means
+"includes". Every header compiles on its own and includes only the headers
+below it, so the include order does not matter. `controlservice.h` includes
+`controlservice_entry.h` directly, although it also gets it through
+`controlservice_helpers.h`, because the get and set functions of `CONTROL_FN`
+must match the signatures in it.
+
+```mermaid
+flowchart TB
+    USER["Files that use the Control Service,<br/>e.g. main.c, uartruntime_core.c"]
+
+    subgraph controlservice
+        CS["controlservice.h"]
+        HELP["controlservice_helpers.h"]
+        REGH["controlservice_registry.h"]
+        ENTRY["controlservice_entry.h"]
+        METAH["controlservice_meta.h"]
+        VALH["controlservice_value.h"]
+    end
+
+    USER --> CS
+    CS --> HELP
+    CS --> ENTRY
+    CS --> VALH
+    HELP --> ENTRY
+    HELP --> VALH
+    REGH --> ENTRY
+    ENTRY --> VALH
+    METAH --> VALH
+```
 
 ### Flow chart
 
@@ -385,6 +419,9 @@ typedef struct {
     void *ctx;                       // passed to get_fn and set_fn
 } controlservice_entry_t;
 ```
+
+The typedefs and the struct are in `controlservice_entry.h`, see
+[Include graph](#include-graph).
 
 An entry is a path, not an operation. `get_fn` and `set_fn` are what can be
 done with the path. Commands will add a function field to the same struct, see

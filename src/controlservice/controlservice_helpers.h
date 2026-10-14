@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "controlservice_entry.h"
 #include "controlservice_value.h"
 
 /* ctx of the get and set functions for a variable with a range. */
@@ -51,15 +52,6 @@ uint8_t controlservice_get_range_u32(const void *ctx, controlservice_value_t *ou
 uint8_t controlservice_set_range_u32(void *ctx, const controlservice_value_t *in);
 uint8_t controlservice_get_range_i32(const void *ctx, controlservice_value_t *out);
 uint8_t controlservice_set_range_i32(void *ctx, const controlservice_value_t *in);
-
-typedef struct {
-    const char *path;
-    size_t path_len;
-    uint8_t type;
-    controlservice_get_fn_t get_fn;  // NULL if not readable
-    controlservice_set_fn_t set_fn;  // NULL if not writable
-    void *ctx;                       // passed to get_fn and set_fn
-} controlservice_entry_t;
 
 /* Entry macro. Only the registration macros use it. */
 #define CONTROL(path_, type_, get, set, ctx)                                   \

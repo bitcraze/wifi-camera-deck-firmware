@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "controlservice_entry.h"
+#include "controlservice_helpers.h"
 #include "controlservice_value.h"
 
 #define CONTROLSERVICE_OP_GET 0x01u
@@ -29,12 +31,6 @@
 #define CONTROLSERVICE_VERSION_MAJOR 0u
 #define CONTROLSERVICE_VERSION_MINOR 0u
 #define CONTROLSERVICE_RX_CREDIT 1u
-
-/* Return 0 on success, otherwise a CONTROLSERVICE_ERROR_* code. */
-typedef uint8_t (*controlservice_get_fn_t)(const void *ctx, controlservice_value_t *out);
-typedef uint8_t (*controlservice_set_fn_t)(void *ctx, const controlservice_value_t *in);
-
-#include "controlservice_helpers.h"
 
 /* Registration macros. Use one of these at file scope to register a path. */
 

@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "controlservice.h"
+#include "controlservice_entry.h"
 
 /* Functions shared by the units of the Control Service and its host tests. */
 
