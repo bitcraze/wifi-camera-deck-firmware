@@ -5,6 +5,8 @@
 set -eu
 
 script=scripts/check-control-paths.sh
+# sizeof(controlservice_entry_t) on the host: six pointer-sized fields.
+entry_size=$(( $(getconf LONG_BIT) / 8 * 6 ))
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -19,7 +21,7 @@ compile() {
 }
 
 expect_pass() {
-    if ! "$script" readelf "$@" > "$work/out" 2>&1; then
+    if ! "$script" readelf "$entry_size" "$@" > "$work/out" 2>&1; then
         echo "check-control-paths.sh failed on valid paths:" >&2
         cat "$work/out" >&2
         exit 1
@@ -30,7 +32,7 @@ expect_pass() {
 expect_fail() {
     expected="$1"
     shift
-    if "$script" readelf "$@" > "$work/out" 2>&1; then
+    if "$script" readelf "$entry_size" "$@" > "$work/out" 2>&1; then
         echo "check-control-paths.sh passed, expected: $expected" >&2
         exit 1
     fi
@@ -58,6 +60,10 @@ compile duplicate_other_file 'CONTROL_VAR("stream.mjpeg_quality", s_b, RW);'
 compile duplicate_same_file 'CONTROL_VAR("stream.twice", s_a, RW);
 CONTROL_VAR("stream.once", s_a, RW);
 CONTROL_VAR("stream.twice", s_b, RW);'
+compile duplicate_every_section 'CONTROL_VAR("stream.twice", s_a, RW);
+CONTROL_VAR("stream.twice", s_b, RW);
+CONTROL_VAR("stream.also_twice", s_a, RW);
+CONTROL_VAR("stream.also_twice", s_b, RW);'
 
 expect_pass "$work/valid.o"
 expect_pass "$work/valid.o" "$work/valid_other.o"
@@ -73,6 +79,15 @@ expect_fail "control path 'stream.mjpeg_quality' is registered more than once" \
     "$work/valid.o" "$work/duplicate_other_file.o"
 expect_fail "control path 'stream.twice' is registered more than once" \
     "$work/duplicate_same_file.o"
+expect_fail "control path 'stream.twice' is registered more than once" \
+    "$work/duplicate_every_section.o"
+expect_fail "control path 'stream.also_twice' is registered more than once" \
+    "$work/duplicate_every_section.o"
+
+# A wrong entry size fails instead of hiding duplicates.
+entry_size=$((entry_size + 4))
+expect_fail "which is not a multiple of the entry size $entry_size" "$work/valid.o"
+entry_size=$((entry_size - 4))
 
 # The firmware build passes a static library.
 ar rcs "$work/libvalid.a" "$work/valid.o" "$work/valid_other.o" "$work/none.o"

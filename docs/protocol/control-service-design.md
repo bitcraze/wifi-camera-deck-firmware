@@ -722,12 +722,14 @@ the object file of `main.c` exists when the script runs. A path registered in
 both `main.c` and another source file is reported as a duplicate, because the
 script compares the paths of all files it is given.
 
-The script takes the `readelf` to use and the files to read as arguments, so
-the host tests run it on host-compiled object files.
+The script takes the `readelf` to use, the entry size and the files to read
+as arguments, so the host tests run it on host-compiled object files. The
+firmware build passes 24, and the host test passes 48 on a 64-bit host.
 
 Two entries with the same path in one source file share one section. The
-script finds them by the size of the section, which is then larger than a
-section with one entry.
+script finds them by the size of the section, which is then larger than the
+entry size. A section that is not a multiple of the entry size fails the
+check, so a wrong entry size cannot hide duplicates.
 
 There is no self-check of the table at startup. Lookup is a linear search, so
 the faults that the build step cannot see do not give wrong answers:
@@ -749,7 +751,8 @@ ASSERT((g_controlservice_end - g_controlservice_start) % 24 == 0,
        "controlservice table is not a multiple of the entry size")
 ```
 
-The linker `ASSERT` and the TOC script (see
+The linker `ASSERT`, the entry size that `CMakeLists.txt` passes to the
+build step, and the TOC script (see
 [Table of contents build artifact](#table-of-contents-build-artifact)) depend
 on the layout of `controlservice_entry_t`. The registry ties them to the
 struct with `_Static_assert`s:
@@ -760,8 +763,8 @@ struct with `_Static_assert`s:
 
 The size is written as a multiple of the pointer size because the registry is
 also compiled for the host tests. A change to the struct fails the build
-until the linker script, the TOC script and these asserts are updated
-together.
+until the linker script, `CMakeLists.txt`, the TOC script and these asserts
+are updated together.
 
 The build step works on `libapp.a` and the object file of `main.c`, not the
 final ELF, because the linker merges the input sections into one output

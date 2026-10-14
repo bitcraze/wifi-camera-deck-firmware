@@ -34,9 +34,11 @@ project(camera_deck_firmware)
 # If it fails, no image is produced.
 # src/main.c is compiled into the ELF target and not into libapp.a, so the
 # object files of the ELF target are checked too.
+# 24 is sizeof(controlservice_entry_t), checked by a _Static_assert in
+# src/controlservice/controlservice_registry.c.
 add_custom_command(TARGET ${proj_name}.elf PRE_LINK
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-control-paths.sh
-            ${CROSS_COMPILE}readelf $<TARGET_FILE:app>
+            ${CROSS_COMPILE}readelf 24 $<TARGET_FILE:app>
             $<TARGET_OBJECTS:${proj_name}.elf>
     COMMENT "Checking Control Service paths"
     VERBATIM

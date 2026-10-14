@@ -9,12 +9,12 @@
 _Static_assert(sizeof(controlservice_entry_t) % 4 == 0,
                "controlservice entry size is not a multiple of its alignment");
 
-/* The linker script (24 bytes on the target) and
+/* The linker script and CMakeLists.txt (24 bytes on the target) and
  * scripts/create-control-service-toc.py assume six pointer-sized fields.
  * Update them together with controlservice_entry_t. */
 _Static_assert(sizeof(controlservice_entry_t) == 6 * sizeof(void *),
                "controlservice entry layout changed, update the linker "
-               "script and create-control-service-toc.py");
+               "script, CMakeLists.txt and create-control-service-toc.py");
 _Static_assert(offsetof(controlservice_entry_t, type) == 2 * sizeof(void *),
                "controlservice entry field type moved");
 _Static_assert(offsetof(controlservice_entry_t, get_fn) == 3 * sizeof(void *),
