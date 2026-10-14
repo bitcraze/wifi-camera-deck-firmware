@@ -56,14 +56,21 @@ test-board:
 test-led:
     @tests/led/run_tests.sh
 
-# Build firmware
-build: fetch-sdk patch-sdk check-sdk
+# Build firmware and the control service table of contents
+build: build-firmware build-toc
+
+# Build firmware only
+build-firmware: fetch-sdk patch-sdk check-sdk
     @board_dir_path="{{board_dir}}"; \
     case "$board_dir_path" in \
         /*) ;; \
         *) board_dir_path="$PWD/$board_dir_path" ;; \
     esac; \
     PATH="$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin:$PATH" QCC74x_SDK_BASE="$PWD/{{sdk_dir}}" BOARD_DIR="$board_dir_path" make CHIP={{chip}} BOARD={{board}} BOARD_DIR="$board_dir_path"
+
+# Create the control service table of contents from the built firmware ELF
+build-toc:
+    @test -f build/build_out/camera_deck_firmware_{{chip}}.elf || (echo "Missing build/build_out/camera_deck_firmware_{{chip}}.elf; run 'just build-firmware' first" >&2; exit 1)
     @python3 scripts/create-control-service-toc.py "$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin/riscv64-unknown-elf-readelf" build/build_out/camera_deck_firmware_{{chip}}.elf build/build_out/control-service-toc.yaml
 
 # Clean-build firmware with TX-only console output on connector UART2

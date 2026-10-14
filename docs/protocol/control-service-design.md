@@ -1139,7 +1139,10 @@ The script treats each entry as six pointer-sized fields and reads `path`,
 order are taken from the ELF header. The layout is checked at compile time,
 see [Checks](#checks).
 
-The script is a part of `just build`. If the script fails, the build fails.
+The script runs as the `just build-toc` recipe. `just build` runs
+`just build-firmware` and then `just build-toc`. If the script fails, the
+build fails. A build with plain `make`, or `just build-firmware`, does not
+update the table of contents; run `just build-toc` afterwards.
 
 The script uses only the Python standard library:
 
