@@ -41,3 +41,12 @@ add_custom_command(TARGET ${proj_name}.elf PRE_LINK
     COMMENT "Checking Control Service paths"
     VERBATIM
     COMMAND_EXPAND_LISTS)
+
+# Write the table of contents of the Control Service paths next to the ELF.
+# If it fails, the build fails.
+add_custom_command(TARGET ${proj_name}.elf POST_BUILD
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/create-control-service-toc.py
+            ${CROSS_COMPILE}readelf $<TARGET_FILE:${proj_name}.elf>
+            $<TARGET_FILE_DIR:${proj_name}.elf>/control-service-toc.yaml
+    COMMENT "Writing Control Service table of contents"
+    VERBATIM)

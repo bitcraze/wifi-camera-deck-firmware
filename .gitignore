@@ -29,3 +29,8 @@ config/wifi_credentials*.h
 *.swp
 *.swo
 .DS_Store
+
+# Python cache
+__pycache__/
+*.py[cod]
+

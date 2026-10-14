@@ -1075,13 +1075,13 @@ the control service paths.
 #### Requirements
 
 The table of contents should be a YAML file. It should be called
-`control-service-toc.yaml`.
+`control-service-toc.yaml` and placed in the same directory as the .elf file.
 
 The first level should be operation (get, set). For each operation, all entries should be listed which allow for that operation.
 
 Each entry should carry this information: path, type (see [Value encoding](common/control-service.md#value-encoding)). Path values and type values should be in quotes.
 
-Within each operation, the paths should be sorted alphabetically, where dot (.) comes first.
+Within each operation, the paths should be sorted in ASCII order from smallest to largest.
 
 An operation with no entries should be written as an empty list.
 
