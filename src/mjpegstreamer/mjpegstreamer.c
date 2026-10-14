@@ -2,7 +2,7 @@
 #include "app_config.h"
 #include "wifi.h"
 #include "camera.h"
-#include "controlservice.h"
+#include "controlservice.h" // Only for testing. Remove.
 #include "udp_registration.h"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -33,8 +33,9 @@ static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t http_frame
 
 static uint8_t current_mjpeg_quality = 60;
 static uint8_t current_fps_divider   = 1;
-static uint8_t s_max_mjpeg_quality = 60;
 
+// Only for testing. Remove.
+static uint8_t s_max_mjpeg_quality = 60;
 CONTROL_VAR("stream.mjpeg_quality", current_mjpeg_quality, R);
 CONTROL_RANGE("stream.max_mjpeg_quality", s_max_mjpeg_quality, 10, 100);
 
@@ -255,14 +256,6 @@ static void mjpegstreamer_task(void *arg)
             }
         }
         #if ADJUST_QUALITY
-        /* Read once: the ceiling can be changed by the Control Service at any time. */
-        const uint8_t quality_ceiling = s_max_mjpeg_quality;
-
-        if (current_mjpeg_quality > quality_ceiling) {
-            current_mjpeg_quality = quality_ceiling;
-            camera_set_mjpeg_quality(current_mjpeg_quality);
-        }
-
         uint8_t reduce_quality = !send_ok || (float) lwip_stats.mem.used / (float) lwip_stats.mem.avail > DECREASE_QUALITY_AT_MEM_USED_PERCENTAGE;
 
         if (reduce_quality) {
@@ -284,13 +277,13 @@ static void mjpegstreamer_task(void *arg)
             && (num_consecutive_successful_sends % (INCREAESE_QUALITY_AFTER_SUCCESSFUL_SENDS / current_fps_divider) == (INCREAESE_QUALITY_AFTER_SUCCESSFUL_SENDS / current_fps_divider) - 1));
 
         if (increase_quality) {
-            if ((PREFER_QUALITY_OVER_FPS && current_mjpeg_quality >= quality_ceiling) || (!PREFER_QUALITY_OVER_FPS && current_fps_divider > 1)) {
+            if ((PREFER_QUALITY_OVER_FPS && current_mjpeg_quality >= 60) || (!PREFER_QUALITY_OVER_FPS && current_fps_divider > 1)) {
                 current_fps_divider--;
                 current_fps_divider = (current_fps_divider > 1) ? current_fps_divider : 1;
             } else {
                 uint8_t old_quality = current_mjpeg_quality;
                 current_mjpeg_quality = (uint8_t)(current_mjpeg_quality * MULTIPLICATIVE_INCREASE_ON_SUCCESS + 1);
-                current_mjpeg_quality = (current_mjpeg_quality < quality_ceiling) ? current_mjpeg_quality : quality_ceiling;
+                current_mjpeg_quality = (current_mjpeg_quality < 60) ? current_mjpeg_quality : 60;
                 if (current_mjpeg_quality != old_quality) {
                     camera_set_mjpeg_quality(current_mjpeg_quality);
                 }
