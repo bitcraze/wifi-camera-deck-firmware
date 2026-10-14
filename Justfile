@@ -64,6 +64,7 @@ build: fetch-sdk patch-sdk check-sdk
         *) board_dir_path="$PWD/$board_dir_path" ;; \
     esac; \
     PATH="$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin:$PATH" QCC74x_SDK_BASE="$PWD/{{sdk_dir}}" BOARD_DIR="$board_dir_path" make CHIP={{chip}} BOARD={{board}} BOARD_DIR="$board_dir_path"
+    @python3 scripts/create-control-service-toc.py "$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin/riscv64-unknown-elf-readelf" build/build_out/camera_deck_firmware_{{chip}}.elf build/build_out/control-service-toc.yaml
 
 # Clean-build firmware with TX-only console output on connector UART2
 build-uart2-console:
