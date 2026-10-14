@@ -30,7 +30,6 @@ static TaskHandle_t mjpegstreamer_task_handle;
 
 static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t http_frame_buf[MAX_JPEG_FRAME_SIZE];
 
-static uint8_t current_mjpeg_quality = 60;
 static uint8_t current_fps_divider   = 1;
 
 extern struct stats_ lwip_stats;
@@ -252,14 +251,15 @@ static void mjpegstreamer_task(void *arg)
         #if ADJUST_QUALITY
         uint8_t reduce_quality = !send_ok || (float) lwip_stats.mem.used / (float) lwip_stats.mem.avail > DECREASE_QUALITY_AT_MEM_USED_PERCENTAGE;
 
+        uint8_t current_mjpeg_quality = camera_get_mjpeg_quality();
+
         if (reduce_quality) {
             if ((PREFER_QUALITY_OVER_FPS && current_fps_divider >= MAX_FPS_DIVIDER) || (!PREFER_QUALITY_OVER_FPS && current_mjpeg_quality > 10)) {
                 skip_next_frame = 0;
-                uint8_t old_quality = current_mjpeg_quality;
-                current_mjpeg_quality = (uint8_t) (current_mjpeg_quality * MULTIPLICATIVE_DECREASE_ON_FAILURE); // +1 to ensure we increase a bit at least.
-                current_mjpeg_quality = (current_mjpeg_quality > 10) ? current_mjpeg_quality : 10;
-                if (current_mjpeg_quality != old_quality) {
-                    camera_set_mjpeg_quality(current_mjpeg_quality);
+                uint8_t new_quality = (uint8_t) (current_mjpeg_quality * MULTIPLICATIVE_DECREASE_ON_FAILURE);
+                new_quality = (new_quality > 10) ? new_quality : 10;
+                if (new_quality != current_mjpeg_quality) {
+                    camera_set_mjpeg_quality(new_quality);
                 }
             } else {
                 current_fps_divider++;
@@ -275,11 +275,10 @@ static void mjpegstreamer_task(void *arg)
                 current_fps_divider--;
                 current_fps_divider = (current_fps_divider > 1) ? current_fps_divider : 1;
             } else {
-                uint8_t old_quality = current_mjpeg_quality;
-                current_mjpeg_quality = (uint8_t)(current_mjpeg_quality * MULTIPLICATIVE_INCREASE_ON_SUCCESS + 1);
-                current_mjpeg_quality = (current_mjpeg_quality < 60) ? current_mjpeg_quality : 60;
-                if (current_mjpeg_quality != old_quality) {
-                    camera_set_mjpeg_quality(current_mjpeg_quality);
+                uint8_t new_quality = (uint8_t)(current_mjpeg_quality * MULTIPLICATIVE_INCREASE_ON_SUCCESS + 1);
+                new_quality = (new_quality < 60) ? new_quality : 60;
+                if (new_quality != current_mjpeg_quality) {
+                    camera_set_mjpeg_quality(new_quality);
                 }
             }
         }

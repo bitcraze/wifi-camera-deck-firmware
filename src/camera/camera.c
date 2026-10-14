@@ -213,6 +213,11 @@ static void camera_restart_mjpeg(struct qcc74x_mjpeg_config_s *config)
     camera_start_mjpeg(config);
 }
 
+uint8_t camera_get_mjpeg_quality(void)
+{
+    return mjpeg_config.quality;
+}
+
 void camera_set_mjpeg_quality(uint8_t quality)
 {
     if (quality < 1) {

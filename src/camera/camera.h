@@ -20,4 +20,6 @@ bool     camera_receive_frame(frame_info_t *frame_info, uint32_t timeout_ms);
 void     camera_discard_pending_frames(void);
 void     camera_pop_frame(void);
 void     camera_set_client_connected(bool connected);
+uint8_t  camera_get_mjpeg_quality(void);
 void     camera_set_mjpeg_quality(uint8_t quality);
+
