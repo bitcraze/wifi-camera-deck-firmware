@@ -285,7 +285,8 @@ SECTIONS
 
     __etext_final = (__psram_load_addr + SIZEOF (.psram_data_region));
     ASSERT(__etext_final <= ORIGIN(xip_memory) + LENGTH(xip_memory), "code memory overflow")
-    /* 24 is sizeof(controlservice_entry_t) */
+    /* 24 is sizeof(controlservice_entry_t), checked by a _Static_assert in
+     * src/controlservice/controlservice_registry.c */
     ASSERT((g_controlservice_end - g_controlservice_start) % 24 == 0,
            "controlservice table is not a multiple of the entry size")
 

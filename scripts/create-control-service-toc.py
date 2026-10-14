@@ -18,7 +18,8 @@ START_SYMBOL = "g_controlservice_start"
 END_SYMBOL = "g_controlservice_end"
 
 # controlservice_entry_t: path, path_len, type, get_fn, set_fn, ctx.
-# Every field takes one pointer-sized slot.
+# Every field takes one pointer-sized slot. The size and the field offsets are
+# checked by _Static_asserts in src/controlservice/controlservice_registry.c.
 ENTRY_FIELDS = 6
 FIELD_PATH = 0
 FIELD_PATH_LEN = 1

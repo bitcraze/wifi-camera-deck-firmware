@@ -689,6 +689,7 @@ and host tests:
 | Access passed to `CONTROL_VAR` is `R`, `W` or `RW` | Compile time | Any other word is pasted into an identifier that does not exist |
 | Range passed to `CONTROL_RANGE` has `min` not greater than `max` | Compile time | `_Static_assert` in the macro |
 | Entry size is a multiple of the section alignment, so there are no gaps | Compile time | `_Static_assert(sizeof(controlservice_entry_t) % 4 == 0)` in the registry |
+| Entry is six pointer-sized fields, with `type`, `get_fn` and `set_fn` in the slots that the linker script and the TOC script assume | Compile time | `_Static_assert` on `sizeof` and `offsetof` in the registry |
 | Table size is a multiple of the entry size | Link time | `ASSERT` in the linker script |
 | Path syntax: `segment("." segment)*`, segment `[A-Za-z0-9][A-Za-z0-9_]*` | Build step | A script lists the `.controlservice.*` section names in the compiled application code and validates each path |
 | Paths are unique | Build step | The same script fails if a path occurs more than once |
@@ -747,6 +748,20 @@ The linker `ASSERT` has to hard-code the entry size, e.g. 24 bytes on the
 ASSERT((g_controlservice_end - g_controlservice_start) % 24 == 0,
        "controlservice table is not a multiple of the entry size")
 ```
+
+The linker `ASSERT` and the TOC script (see
+[Table of contents build artifact](#table-of-contents-build-artifact)) depend
+on the layout of `controlservice_entry_t`. The registry ties them to the
+struct with `_Static_assert`s:
+
+- `sizeof(controlservice_entry_t) == 6 * sizeof(void *)`, which is 24 bytes
+  on the target and 48 bytes on a 64-bit host
+- `type`, `get_fn` and `set_fn` are in pointer-sized slots 2, 3 and 4
+
+The size is written as a multiple of the pointer size because the registry is
+also compiled for the host tests. A change to the struct fails the build
+until the linker script, the TOC script and these asserts are updated
+together.
 
 The build step works on `libapp.a` and the object file of `main.c`, not the
 final ELF, because the linker merges the input sections into one output
@@ -1115,6 +1130,11 @@ The script reads the entries between the symbols `g_controlservice_start` and
 - reads the `type` code
 - lists the entry under `get` if `get_fn` is not `NULL`, and under `set` if
   `set_fn` is not `NULL`
+
+The script treats each entry as six pointer-sized fields and reads `path`,
+`type`, `get_fn` and `set_fn` from fixed slots. The pointer size and byte
+order are taken from the ELF header. The layout is checked at compile time,
+see [Checks](#checks).
 
 The script is a part of `just build`. If the script fails, the build fails.
 
