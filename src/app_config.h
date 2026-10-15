@@ -14,6 +14,8 @@ typedef enum {
     TASK_PRIORITY_LED,
     TASK_PRIORITY_CAMERA,
     TASK_PRIORITY_MJPEGSTREAMER,
+    /* Above the stream so lookups are answered under load, it does little work */
+    TASK_PRIORITY_MDNSRESPONDER,
     TASK_PRIORITY_WIFI,
     /*
      * UART is the required control/liveness path. Keep it above camera, MJPEG,

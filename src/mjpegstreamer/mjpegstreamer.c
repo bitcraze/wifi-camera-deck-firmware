@@ -13,8 +13,6 @@
 #include <string.h>
 #include <stdbool.h>
 
-#define UDP_SERVER_PORT 5005
-
 #define MJPEG_SERVER_STACK_SIZE (4096)
 
 #define CAMERA_DECK_PACKET_PAYLOAD_SIZE 1400U
@@ -46,7 +44,7 @@ static void mjpegstreamer_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(100));
     }
     led_set_on(LED_AP);
-    printf("[UDP] Starting UDP server on port %d\r\n", UDP_SERVER_PORT);
+    printf("[UDP] Starting UDP server on port %d\r\n", MJPEGSTREAMER_UDP_PORT);
 
     conn = netconn_new(NETCONN_UDP);
     if (conn == NULL) {
@@ -56,16 +54,16 @@ static void mjpegstreamer_task(void *arg)
         return;
     }
 
-    err = netconn_bind(conn, IP_ADDR_ANY, UDP_SERVER_PORT);
+    err = netconn_bind(conn, IP_ADDR_ANY, MJPEGSTREAMER_UDP_PORT);
     if (err != ERR_OK) {
-        printf("[UDP] Failed to bind to port %d: %d\r\n", UDP_SERVER_PORT, err);
+        printf("[UDP] Failed to bind to port %d: %d\r\n", MJPEGSTREAMER_UDP_PORT, err);
         netconn_delete(conn);
         led_set_blink(LED_SRV, 500);
         vTaskDelete(NULL);
         return;
     }
 
-    printf("[UDP] Waiting for client on port %d...\r\n", UDP_SERVER_PORT);
+    printf("[UDP] Waiting for client on port %d...\r\n", MJPEGSTREAMER_UDP_PORT);
 
     /* Block until a client sends a packet - used only to discover the destination */
     udp_registration_result_t registration_result = udp_registration_receive(conn, &client, &err);

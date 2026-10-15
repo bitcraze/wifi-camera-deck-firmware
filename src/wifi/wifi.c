@@ -35,6 +35,11 @@ bool wifi_get_network_ready(void)
     return got_ip;
 }
 
+struct netif *wifi_get_netif(void)
+{
+    return (struct netif *)fhost_to_net_if(0);
+}
+
 static int wifi_start_firmware_task(void)
 {
     printf("Starting wifi...\r\n");
