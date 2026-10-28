@@ -13,6 +13,7 @@
 #include "led.h"
 #include <string.h>
 #include <stdbool.h>
+#include <errno.h>
 
 #ifdef CONFIG_DISABLE_CONSOLE
 #define printf(...) ((void)0)
@@ -40,9 +41,16 @@
  * Quality 40 frames (~45 KB) stream at the full 30 fps. Measured on hardware. */
 #define DEFAULT_MJPEG_QUALITY 40
 
+#define SENSOR_TRANSFER_MSG_COUNT 2  /* register address, then data */
+#define SENSOR_REG_ADDR_MAX_SIZE  2  /* bytes */
+#define SENSOR_REG_DATA_SIZE      1  /* bytes; registers are 8 bits */
+
 static struct qcc74x_device_s *i2c0;
 static struct qcc74x_device_s *cam0;
 static struct qcc74x_device_s *mjpeg;
+
+/* Set in camera_task() once image_sensor_scan() has found the sensor; NULL until then. */
+static struct image_sensor_config_s *s_sensor_config = NULL;
 
 static volatile uint32_t total_frame_count = 0;
 static volatile bool     client_connected  = false;
@@ -58,6 +66,60 @@ static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t mjpeg_buff
 
 static void camera_start_mjpeg(struct qcc74x_mjpeg_config_s *config);
 static void camera_restart_mjpeg(struct qcc74x_mjpeg_config_s *config);
+
+/* Register access goes straight to qcc74x_i2c_transfer() instead of the SDK's
+ * image_sensor_write()/image_sensor_read(), because those discard the I2C
+ * error code and a failed write would go unnoticed.
+ *
+ * One register transfer: the register address, then one data byte.
+ * Only call from the camera task: it is the only user of i2c0, so the bus
+ * needs no lock. Can spin for up to 200 ms on failure: do not call from an
+ * interrupt. */
+static int32_t sensor_transfer(uint16_t addr, uint8_t *data, uint16_t data_flags)
+{
+    struct qcc74x_i2c_msg_s msgs[SENSOR_TRANSFER_MSG_COUNT];
+    uint8_t addr_buf[SENSOR_REG_ADDR_MAX_SIZE];
+
+    if (s_sensor_config == NULL) {
+        return -ENODEV;
+    }
+
+    if (s_sensor_config->reg_size == 0 || s_sensor_config->reg_size > SENSOR_REG_ADDR_MAX_SIZE) {
+        return -EINVAL;
+    }
+
+    if (s_sensor_config->reg_size == 1) {
+        addr_buf[0] = addr & 0xFF;
+    } else {
+        addr_buf[0] = addr >> 8;
+        addr_buf[1] = addr & 0xFF;
+    }
+
+    msgs[0].addr   = s_sensor_config->slave_addr;
+    msgs[0].flags  = I2C_M_NOSTOP;
+    msgs[0].buffer = addr_buf;
+    msgs[0].length = s_sensor_config->reg_size;
+
+    msgs[1].addr   = s_sensor_config->slave_addr;
+    msgs[1].flags  = data_flags;
+    msgs[1].buffer = data;
+    msgs[1].length = SENSOR_REG_DATA_SIZE;
+
+    return qcc74x_i2c_transfer(i2c0, msgs, SENSOR_TRANSFER_MSG_COUNT);
+}
+
+static int32_t sensor_write_reg(uint16_t addr, uint8_t value)
+{
+    return sensor_transfer(addr, &value, I2C_M_WRITE);
+}
+
+static int32_t sensor_read_reg(uint16_t addr, uint8_t *value)
+{
+    if (value == NULL) {
+        return -EINVAL;
+    }
+    return sensor_transfer(addr, value, I2C_M_READ);
+}
 
 uint32_t camera_get_total_frames(void)
 {
@@ -128,6 +190,7 @@ static void camera_task(void *pvParameters)
     cam0 = qcc74x_device_get_by_name("cam0");
 
     if (image_sensor_scan(i2c0, &sensor_config)) {
+        s_sensor_config = sensor_config;
         printf("\r\nSensor name: %s\r\n", sensor_config->name);
         printf("[DEBUG] Resolution: %dx%d\r\n", sensor_config->resolution_x, sensor_config->resolution_y);
         printf("[DEBUG] Pixel clock: %d Hz\r\n", sensor_config->pixel_clock);
