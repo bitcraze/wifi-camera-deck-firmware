@@ -17,11 +17,16 @@
 
 #define NT99141_REG_MODE_CONTROL_1 0x3201
 #define NT99141_AE_EN              0x20
+#define NT99141_AWB_EN             0x10
 
 #define NT99141_REG_EXPOSURE_H     0x3012
 #define NT99141_REG_EXPOSURE_L     0x3013
 #define NT99141_REG_ACTIVATE       0x3060
 #define NT99141_ACTIVATE_LOAD      0x01
+
+#define NT99141_REG_WB_GAIN_R_H    0x3290
+#define NT99141_REG_WB_GAIN_B_H    0x3296
+#define NT99141_WB_GAIN_MAX        0x3FF
 
 enum camera_sensor { SENSOR_UNKNOWN, SENSOR_NT99141, SENSOR_OV3660 };
 
@@ -236,4 +241,101 @@ int32_t camera_sensor_get_exposure(uint16_t *rows)
         return -ENOTSUP;
     }
     return sensor_read_pair(NT99141_REG_EXPOSURE_H, rows);
+}
+
+int32_t camera_sensor_set_auto_white_balance(bool enable)
+{
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    return sensor_write_masked(NT99141_REG_MODE_CONTROL_1, NT99141_AWB_EN, enable ? NT99141_AWB_EN : 0);
+}
+
+int32_t camera_sensor_get_auto_white_balance(bool *enable)
+{
+    uint8_t awb_en;
+    int32_t err;
+
+    if (enable == NULL) {
+        return -EINVAL;
+    }
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    err = sensor_read_masked(NT99141_REG_MODE_CONTROL_1, NT99141_AWB_EN, &awb_en);
+    if (err == 0) {
+        *enable = awb_en != 0;
+    }
+    return err;
+}
+
+static int32_t nt99141_set_wb_gain(uint16_t reg_h, uint16_t gain)
+{
+    bool auto_white_balance;
+    int32_t err;
+
+    if (gain > NT99141_WB_GAIN_MAX) {
+        return -EINVAL;
+    }
+    /* Checked under its own lock: auto white balance switched on before the write still overwrites the value. */
+    err = camera_sensor_get_auto_white_balance(&auto_white_balance);
+    if (err != 0) {
+        return err;
+    }
+    if (auto_white_balance) {
+        return -EBUSY;
+    }
+    const struct image_sensor_command_s regs[] = {
+        { reg_h, gain >> 8 },
+        { reg_h + 1, gain & 0xFF },
+    };
+    return sensor_write_latched(regs, sizeof(regs) / sizeof(regs[0]));
+}
+
+static int32_t nt99141_get_wb_gain(uint16_t reg_h, uint16_t *gain)
+{
+    int32_t err = sensor_read_pair(reg_h, gain);
+
+    if (err == 0) {
+        *gain &= NT99141_WB_GAIN_MAX;
+    }
+    return err;
+}
+
+int32_t camera_sensor_set_red_gain(uint16_t gain)
+{
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    return nt99141_set_wb_gain(NT99141_REG_WB_GAIN_R_H, gain);
+}
+
+int32_t camera_sensor_get_red_gain(uint16_t *gain)
+{
+    if (gain == NULL) {
+        return -EINVAL;
+    }
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    return nt99141_get_wb_gain(NT99141_REG_WB_GAIN_R_H, gain);
+}
+
+int32_t camera_sensor_set_blue_gain(uint16_t gain)
+{
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    return nt99141_set_wb_gain(NT99141_REG_WB_GAIN_B_H, gain);
+}
+
+int32_t camera_sensor_get_blue_gain(uint16_t *gain)
+{
+    if (gain == NULL) {
+        return -EINVAL;
+    }
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    return nt99141_get_wb_gain(NT99141_REG_WB_GAIN_B_H, gain);
 }
