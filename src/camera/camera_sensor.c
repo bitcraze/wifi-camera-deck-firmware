@@ -20,6 +20,14 @@
 #define NT99141_EFFECT_NORMAL      0x00
 #define NT99141_EFFECT_BW          0x01
 
+#define NT99141_REG_MODE_CONTROL_1 0x3201
+#define NT99141_AE_EN              0x20
+
+#define NT99141_REG_EXPOSURE_H     0x3012
+#define NT99141_REG_EXPOSURE_L     0x3013
+#define NT99141_REG_ACTIVATE       0x3060
+#define NT99141_ACTIVATE_LOAD      0x01
+
 enum camera_sensor { SENSOR_UNKNOWN, SENSOR_NT99141, SENSOR_OV3660 };
 
 static struct qcc74x_device_s *i2c0;
@@ -84,7 +92,7 @@ static int32_t sensor_read_reg(uint16_t addr, uint8_t *value)
     return sensor_transfer(addr, value, I2C_M_READ);
 }
 
-static int32_t sensor_update_bits(uint16_t addr, uint8_t mask, uint8_t bits)
+static int32_t sensor_write_masked(uint16_t addr, uint8_t mask, uint8_t bits)
 {
     uint8_t value;
     int32_t err;
@@ -96,6 +104,54 @@ static int32_t sensor_update_bits(uint16_t addr, uint8_t mask, uint8_t bits)
         err = sensor_write_reg(addr, value);
     }
     xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
+static int32_t sensor_write_latched(const struct image_sensor_command_s *regs, size_t count)
+{
+    int32_t err = 0;
+
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    for (size_t i = 0; i < count && err == 0; i++) {
+        err = sensor_write_reg(regs[i].address, regs[i].paramete);
+    }
+    if (err == 0) {
+        err = sensor_write_reg(NT99141_REG_ACTIVATE, NT99141_ACTIVATE_LOAD);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
+static int32_t sensor_read_masked(uint16_t addr, uint8_t mask, uint8_t *bits)
+{
+    uint8_t value;
+    int32_t err;
+
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    err = sensor_read_reg(addr, &value);
+    xSemaphoreGive(s_sensor_lock);
+    if (err == 0) {
+        *bits = value & mask;
+    }
+    return err;
+}
+
+/* High byte at addr, low byte at addr + 1, read under one lock. */
+static int32_t sensor_read_pair(uint16_t addr, uint16_t *value)
+{
+    uint8_t high;
+    uint8_t low;
+    int32_t err;
+
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    err = sensor_read_reg(addr, &high);
+    if (err == 0) {
+        err = sensor_read_reg(addr + 1, &low);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    if (err == 0) {
+        *value = (uint16_t)high << 8 | low;
+    }
     return err;
 }
 
@@ -133,12 +189,12 @@ int32_t camera_sensor_set_color(bool enable)
         return -ENOTSUP;
     }
     uint8_t effect = enable ? NT99141_EFFECT_NORMAL : NT99141_EFFECT_BW;
-    return sensor_update_bits(NT99141_REG_SPECIAL_EFFECT, NT99141_EFFECT_MASK, effect);
+    return sensor_write_masked(NT99141_REG_SPECIAL_EFFECT, NT99141_EFFECT_MASK, effect);
 }
 
 int32_t camera_sensor_get_color(bool *enable)
 {
-    uint8_t value;
+    uint8_t effect;
     int32_t err;
 
     if (enable == NULL) {
@@ -147,11 +203,69 @@ int32_t camera_sensor_get_color(bool *enable)
     if (s_sensor != SENSOR_NT99141) {
         return -ENOTSUP;
     }
-    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
-    err = sensor_read_reg(NT99141_REG_SPECIAL_EFFECT, &value);
-    xSemaphoreGive(s_sensor_lock);
+    err = sensor_read_masked(NT99141_REG_SPECIAL_EFFECT, NT99141_EFFECT_MASK, &effect);
     if (err == 0) {
-        *enable = (value & NT99141_EFFECT_MASK) == NT99141_EFFECT_NORMAL;
+        *enable = effect == NT99141_EFFECT_NORMAL;
     }
     return err;
+}
+
+int32_t camera_sensor_set_auto_exposure(bool enable)
+{
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    return sensor_write_masked(NT99141_REG_MODE_CONTROL_1, NT99141_AE_EN, enable ? NT99141_AE_EN : 0);
+}
+
+int32_t camera_sensor_get_auto_exposure(bool *enable)
+{
+    uint8_t ae_en;
+    int32_t err;
+
+    if (enable == NULL) {
+        return -EINVAL;
+    }
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    err = sensor_read_masked(NT99141_REG_MODE_CONTROL_1, NT99141_AE_EN, &ae_en);
+    if (err == 0) {
+        *enable = ae_en != 0;
+    }
+    return err;
+}
+
+int32_t camera_sensor_set_exposure(uint16_t rows)
+{
+    bool auto_exposure;
+    int32_t err;
+
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    /* Checked under its own lock: auto exposure switched on before the write still overwrites the value. */
+    err = camera_sensor_get_auto_exposure(&auto_exposure);
+    if (err != 0) {
+        return err;
+    }
+    if (auto_exposure) {
+        return -EBUSY;
+    }
+    const struct image_sensor_command_s regs[] = {
+        { NT99141_REG_EXPOSURE_H, rows >> 8 },
+        { NT99141_REG_EXPOSURE_L, rows & 0xFF },
+    };
+    return sensor_write_latched(regs, sizeof(regs) / sizeof(regs[0]));
+}
+
+int32_t camera_sensor_get_exposure(uint16_t *rows)
+{
+    if (rows == NULL) {
+        return -EINVAL;
+    }
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    return sensor_read_pair(NT99141_REG_EXPOSURE_H, rows);
 }
