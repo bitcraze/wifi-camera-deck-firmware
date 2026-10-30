@@ -15,11 +15,6 @@
 #define SENSOR_REG_ADDR_MAX_SIZE  2  /* bytes */
 #define SENSOR_REG_DATA_SIZE      1  /* bytes; registers are 8 bits */
 
-#define NT99141_REG_SPECIAL_EFFECT 0x32F1
-#define NT99141_EFFECT_MASK        0x07
-#define NT99141_EFFECT_NORMAL      0x00
-#define NT99141_EFFECT_BW          0x01
-
 #define NT99141_REG_MODE_CONTROL_1 0x3201
 #define NT99141_AE_EN              0x20
 
@@ -181,33 +176,6 @@ struct image_sensor_config_s *camera_sensor_scan(void)
     }
     xSemaphoreGive(s_sensor_lock);
     return s_sensor_config;
-}
-
-int32_t camera_sensor_set_color(bool enable)
-{
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
-    }
-    uint8_t effect = enable ? NT99141_EFFECT_NORMAL : NT99141_EFFECT_BW;
-    return sensor_write_masked(NT99141_REG_SPECIAL_EFFECT, NT99141_EFFECT_MASK, effect);
-}
-
-int32_t camera_sensor_get_color(bool *enable)
-{
-    uint8_t effect;
-    int32_t err;
-
-    if (enable == NULL) {
-        return -EINVAL;
-    }
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
-    }
-    err = sensor_read_masked(NT99141_REG_SPECIAL_EFFECT, NT99141_EFFECT_MASK, &effect);
-    if (err == 0) {
-        *enable = effect == NT99141_EFFECT_NORMAL;
-    }
-    return err;
 }
 
 int32_t camera_sensor_set_auto_exposure(bool enable)
