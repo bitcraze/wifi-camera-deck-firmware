@@ -15,6 +15,7 @@
 #include "led.h"
 #include <string.h>
 #include <stdbool.h>
+#include <errno.h>
 
 #define WIFI_SSID     CAMERA_DECK_WIFI_SSID
 #define WIFI_PASSWORD CAMERA_DECK_WIFI_PASSWORD
@@ -24,6 +25,7 @@
 static TaskHandle_t      wifi_fw_task;
 static volatile bool wifi_connected = false;
 static volatile bool got_ip         = false;
+static bool          auto_reconnect = false;
 
 bool wifi_get_connected(void)
 {
@@ -33,6 +35,26 @@ bool wifi_get_connected(void)
 bool wifi_get_network_ready(void)
 {
     return got_ip;
+}
+
+int32_t wifi_set_auto_reconnect(bool enable)
+{
+    int err = enable ? wifi_mgmr_sta_autoconnect_enable() : wifi_mgmr_sta_autoconnect_disable();
+
+    if (err != 0) {
+        return -EIO;
+    }
+    auto_reconnect = enable;
+    return 0;
+}
+
+int32_t wifi_get_auto_reconnect(bool *enable)
+{
+    if (enable == NULL) {
+        return -EINVAL;
+    }
+    *enable = auto_reconnect;
+    return 0;
 }
 
 struct netif *wifi_get_netif(void)
@@ -77,6 +99,7 @@ void wifi_event_handler(uint32_t code)
 
             printf("[WIFI] Connecting to %s...\r\n", WIFI_SSID);
             wifi_mgmr_sta_connect(&conn_param);
+            wifi_set_auto_reconnect(true);
         } break;
         case CODE_WIFI_ON_CONNECTED: {
             printf("[WIFI] Connected\r\n");
