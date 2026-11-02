@@ -98,13 +98,17 @@ static void mjpegstreamer_task(void *arg)
     while (1) {
         total_frames_captured++;
         if (!wifi_get_network_ready() || !wifi_get_connected()) {
-            printf("[UDP] Lost WiFi - stopping stream\r\n");
+            printf("[UDP] Lost WiFi - pausing stream\r\n");
             camera_set_client_connected(false);
-            netconn_close(conn);
-            netconn_delete(conn);
             led_set_blink(LED_SRV, 500);
-            vTaskDelete(NULL);
-            return;
+            while (!wifi_get_network_ready() || !wifi_get_connected()) {
+                vTaskDelay(pdMS_TO_TICKS(100));
+            }
+            printf("[UDP] WiFi back - resuming stream\r\n");
+            camera_discard_pending_frames();
+            camera_set_client_connected(true);
+            led_set_on(LED_SRV);
+            continue;
         }
 
         udp_client_endpoint_t previous_client = client;
