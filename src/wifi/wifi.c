@@ -2,6 +2,8 @@
 #include "app_config.h"
 #include "FreeRTOS.h"
 #include "task.h"
+#include "semphr.h"
+#include "timers.h"
 #include <lwip/tcpip.h>
 #include <lwip/netif.h>
 #include "export/qcc74x_fw_api.h"
@@ -26,6 +28,11 @@ static TaskHandle_t      wifi_fw_task;
 static volatile bool wifi_connected = false;
 static volatile bool got_ip         = false;
 static bool          auto_reconnect = false;
+
+/* Guards the network name and the disconnect/connect sequence. */
+static SemaphoreHandle_t network_lock;
+static StaticSemaphore_t network_lock_storage;
+static char              network_name[WIFI_NETWORK_NAME_MAX_LEN + 1] = WIFI_SSID;
 
 bool wifi_get_connected(void)
 {
@@ -55,6 +62,60 @@ int32_t wifi_get_auto_reconnect(bool *enable)
     }
     *enable = auto_reconnect;
     return 0;
+}
+
+/* Called with network_lock held. */
+static int wifi_connect(const char *name, const char *password)
+{
+    wifi_mgmr_sta_connect_params_t conn_param = { 0 };
+    strncpy(conn_param.ssid, name, sizeof(conn_param.ssid));
+    conn_param.ssid_len = strlen(name);
+    strncpy(conn_param.key, password, sizeof(conn_param.key));
+    conn_param.key_len  = strlen(password);
+    conn_param.use_dhcp = 1;
+    /* Full scan so the best AP is picked, not the first SSID match */
+    conn_param.scan_mode = 1;
+
+    printf("[WIFI] Connecting to %s...\r\n", name);
+    return wifi_mgmr_sta_connect(&conn_param);
+}
+
+int32_t wifi_set_network(const char *name, const char *password)
+{
+    int32_t err = 0;
+
+    if (name == NULL || password == NULL || name[0] == '\0' ||
+        strlen(name) > WIFI_NETWORK_NAME_MAX_LEN || strlen(password) > MGMR_KEY_LEN) {
+        return -EINVAL;
+    }
+    xSemaphoreTake(network_lock, portMAX_DELAY);
+    strcpy(network_name, name);
+    /* Fails when not connected, which is fine here. */
+    wifi_sta_disconnect();
+    if (wifi_connect(name, password) != 0) {
+        err = -EIO;
+    }
+    xSemaphoreGive(network_lock);
+    return err;
+}
+
+int32_t wifi_get_network_name(char *name, size_t size)
+{
+    if (name == NULL || size < WIFI_NETWORK_NAME_MAX_LEN + 1) {
+        return -EINVAL;
+    }
+    xSemaphoreTake(network_lock, portMAX_DELAY);
+    strcpy(name, network_name);
+    xSemaphoreGive(network_lock);
+    return 0;
+}
+
+static void wifi_startup_connect(void *unused1, uint32_t unused2)
+{
+    xSemaphoreTake(network_lock, portMAX_DELAY);
+    wifi_connect(network_name, WIFI_PASSWORD);
+    xSemaphoreGive(network_lock);
+    wifi_set_auto_reconnect(true);
 }
 
 struct netif *wifi_get_netif(void)
@@ -87,19 +148,8 @@ void wifi_event_handler(uint32_t code)
         } break;
         case CODE_WIFI_ON_MGMR_DONE: {
             printf("[WIFI] Manager done\r\n");
-
-            wifi_mgmr_sta_connect_params_t conn_param = { 0 };
-            strncpy(conn_param.ssid, WIFI_SSID, sizeof(conn_param.ssid));
-            conn_param.ssid_len = strlen(WIFI_SSID);
-            strncpy(conn_param.key, WIFI_PASSWORD, sizeof(conn_param.key));
-            conn_param.key_len  = strlen(WIFI_PASSWORD);
-            conn_param.use_dhcp = 1;
-            /* Full scan so the best AP is picked, not the first SSID match */
-            conn_param.scan_mode = 1;
-
-            printf("[WIFI] Connecting to %s...\r\n", WIFI_SSID);
-            wifi_mgmr_sta_connect(&conn_param);
-            wifi_set_auto_reconnect(true);
+            bool startup_connect_queued = xTimerPendFunctionCall(wifi_startup_connect, NULL, 0, 0) == pdPASS;
+            configASSERT(startup_connect_queued);
         } break;
         case CODE_WIFI_ON_CONNECTED: {
             printf("[WIFI] Connected\r\n");
@@ -135,6 +185,7 @@ void wifi_event_handler(uint32_t code)
 
 void wifi_init(void)
 {
+    network_lock = xSemaphoreCreateMutexStatic(&network_lock_storage);
     printf("[INIT] Initializing PHY RF...\r\n");
     if (0 != rfparam_init(0, NULL, 0)) {
         printf("PHY RF init failed!\r\n");
