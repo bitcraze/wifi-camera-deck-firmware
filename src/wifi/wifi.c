@@ -9,6 +9,7 @@
 #include "export/qcc74x_fw_api.h"
 #include "wifi_mgmr_ext.h"
 #include "wifi_mgmr.h"
+#include "fhost_wpa.h"
 #include "qcc74x_irq.h"
 #include "qcc743_glb.h"
 #include "rfparam_adapter.h"
@@ -90,8 +91,10 @@ int32_t wifi_set_network(const char *name, const char *password)
     }
     xSemaphoreTake(network_lock, portMAX_DELAY);
     strcpy(network_name, name);
-    /* Fails when not connected, which is fine here. */
-    wifi_sta_disconnect();
+    if (wifi_sta_disconnect() != 0) {
+        /* Not connected, but a join may still be running; stop it so the new one starts now. */
+        fhost_wpa_remove_vif(0);
+    }
     if (wifi_connect(name, password) != 0) {
         err = -EIO;
     }
