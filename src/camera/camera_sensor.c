@@ -136,18 +136,25 @@ static int32_t sensor_read_masked(uint16_t addr, uint8_t mask, uint8_t *bits)
     return err;
 }
 
-/* High byte at addr, low byte at addr + 1, read under one lock. */
+/* High byte at addr, low byte at addr + 1, read under one lock. The high byte is
+ * read again, so a value the sensor changes in between doesn't come out torn. */
 static int32_t sensor_read_pair(uint16_t addr, uint16_t *value)
 {
     uint8_t high;
     uint8_t low;
+    uint8_t high_again;
     int32_t err;
 
     xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
-    err = sensor_read_reg(addr, &high);
-    if (err == 0) {
-        err = sensor_read_reg(addr + 1, &low);
-    }
+    do {
+        err = sensor_read_reg(addr, &high);
+        if (err == 0) {
+            err = sensor_read_reg(addr + 1, &low);
+        }
+        if (err == 0) {
+            err = sensor_read_reg(addr, &high_again);
+        }
+    } while (err == 0 && high != high_again);
     xSemaphoreGive(s_sensor_lock);
     if (err == 0) {
         *value = (uint16_t)high << 8 | low;
