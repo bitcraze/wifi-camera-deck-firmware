@@ -297,9 +297,10 @@ void camera_set_mjpeg_quality(uint8_t quality)
         quality = 100;
     }
 
+    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
     mjpeg_config.quality = quality;
-
     camera_restart_mjpeg(&mjpeg_config);
+    xSemaphoreGive(s_pipeline_lock);
     printf("[CAM] MJPEG quality set to %d\r\n", quality);
 }
 
