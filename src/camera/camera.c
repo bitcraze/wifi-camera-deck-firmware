@@ -280,6 +280,9 @@ int32_t camera_get_color(bool *enable)
     if (enable == NULL) {
         return -EINVAL;
     }
+    if (!s_pipeline_started) {
+        return -ENODEV;
+    }
     *enable = mjpeg_config.format != MJPEG_FORMAT_GRAY;
     return 0;
 }
