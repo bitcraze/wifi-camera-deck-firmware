@@ -101,11 +101,12 @@ The units of [src/controlservice/](../../src/controlservice/):
 
 | Unit | Content |
 | --- | --- |
-| `controlservice` | The header is the public interface: the operation and error codes, the four registration macros, `controlservice_init()`, `controlservice_start()`, `controlservice_submit_request()` and `controlservice_handle_request_message()`. The source file has [message parsing](#control-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), `controlservice_init()`, which gives the entry table of the linker script to the registry, and [the control task](#the-control-task): `controlservice_start()`, `controlservice_submit_request()`, the request buffer and the task that calls `controlservice_handle_request_message()` and hands the response back to the runtime. It is the only unit of the component that uses FreeRTOS. |
+| `controlservice` | The header is the public interface: the four registration macros, `controlservice_init()`, `controlservice_start()`, `controlservice_submit_request()` and `controlservice_handle_request_message()`. The source file has [message parsing](#control-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), `controlservice_init()`, which gives the entry table of the linker script to the registry, and [the control task](#the-control-task): `controlservice_start()`, `controlservice_submit_request()`, the request buffer and the task that calls `controlservice_handle_request_message()` and hands the response back to the runtime. It is the only unit of the component that uses FreeRTOS. |
+| `controlservice_protocol` | Header only. The operation codes and error codes of the [Control Service protocol](common/control-service.md), which is their source of truth. |
 | `controlservice_value` | The value type codes, `controlservice_value_t` and [value encoding and decoding](#value-encoding-and-decoding). |
 | `controlservice_entry` | Header only. The signatures of the get and set functions (`controlservice_get_fn_t` and `controlservice_set_fn_t`) and `controlservice_entry_t`, see [Entries](#entries). The registration macros, the registry and the GET and SET handlers all use the entry, so it has a header of its own. |
 | `controlservice_registry` | The [registry](#registry): `controlservice_init_registry()` and `controlservice_find_entry()`. The header is shared by the files of the component and the host tests. |
-| `controlservice_helpers` | The header has what the registration macros expand to: the entry macro `CONTROL`, the `_Generic` tables, `controlservice_range_t` and the declarations of the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables refer to. The source file defines the get and set functions. |
+| `controlservice_helpers` | The header has what the registration macros expand to: the entry macro `CONTROL`, the `_Generic` tables, `controlservice_range_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables refer to. |
 | `controlservice_meta` | The `meta.schema_modules` entry and its get function. The header is shared with the host tests. |
 
 ### Compile dependencies
@@ -120,7 +121,9 @@ Every header compiles on its own and includes only the headers below it, so
 the include order does not matter. `controlservice.h` includes
 `controlservice_entry.h` directly, although it also gets it through
 `controlservice_helpers.h`, because the get and set functions of `CONTROL_FN`
-must match the signatures in it. `controlservice_helpers.h` must be reachable
+must match the signatures in it. `controlservice.h` includes
+`controlservice_protocol.h`, because the get and set functions of `CONTROL_FN`
+return its error codes. `controlservice_helpers.h` must be reachable
 from `controlservice.h`, because the registration macros expand in the file
 that uses them. `controlservice_registry.h` is not reachable from
 `controlservice.h`, so the registry is not part of the public interface.
@@ -133,17 +136,18 @@ flowchart TB
     HELP["controlservice_helpers"]
     ENTRY["controlservice_entry"]
     VAL["controlservice_value"]
+    PROTO["controlservice_protocol"]
 
     META -.-> CS
     META --> VAL
     CS --> HELP
+    HELP --> ENTRY
     CS --> ENTRY
     CS --> VAL
+    CS --> PROTO
     CS -.-> REG
-    REG -.-> CS
     REG --> ENTRY
-    HELP -.-> CS
-    HELP --> ENTRY
+    HELP -.-> PROTO
     HELP --> VAL
     ENTRY --> VAL
 ```

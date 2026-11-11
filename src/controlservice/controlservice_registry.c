@@ -1,4 +1,3 @@
-#include "controlservice.h"
 #include "controlservice_registry.h"
 
 #include <stddef.h>

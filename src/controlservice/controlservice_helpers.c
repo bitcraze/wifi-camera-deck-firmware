@@ -1,4 +1,5 @@
-#include "controlservice.h"
+#include "controlservice_helpers.h"
+#include "controlservice_protocol.h"
 
 /* One get and one set function per value type, written out so that each can
  * be read and stepped through. They only differ in the type. */
