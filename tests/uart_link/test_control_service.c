@@ -1,4 +1,6 @@
 #include "test_support.h"
+#include "app_config.h"
+#include "controlservice_task_fake.h"
 #include "control_test_table.h"
 #include "controlservice.h"
 #include "controlservice_registry.h"
@@ -661,6 +663,273 @@ static void test_cmd_returns_unknown_operation_error(void) {
     TEST_ASSERT_EQ_INT(1, control_test_u8_rw);
 }
 
+/* The control task. Requests go through controlservice_submit_request() and
+ * the task, and the response through the response handler of the task fake.
+ * Each test runs the task until it blocks, so the Control Service is idle for
+ * the next test. */
+
+/* The capacity that the runtime passes: the payload that the Crazyflie
+ * negotiates. */
+#define TASK_TEST_CAPACITY 64u
+
+static void test_submit_before_start_is_refused(void) {
+    const uint8_t request[] = { CONTROLSERVICE_OP_GET, 0x01, 0x01, 'a' };
+
+    TEST_ASSERT_TRUE(!controlservice_submit_request(request, sizeof(request),
+                                                    TASK_TEST_CAPACITY));
+    TEST_ASSERT_EQ_INT(0u, g_controlservice_task_fake.notifications);
+}
+
+static void test_start_creates_the_control_task(void) {
+    controlservice_start();
+    TEST_ASSERT_EQ_INT(1u, g_controlservice_task_fake.tasks_created);
+    TEST_ASSERT_EQ_INT(TASK_PRIORITY_CONTROL, g_controlservice_task_fake.priority);
+    /* The task waits for the first request. */
+    controlservice_task_fake_run_until_blocked();
+    TEST_ASSERT_EQ_INT(0u, g_controlservice_task_fake.response_calls);
+}
+
+static void test_submit_without_response_handler_is_refused(void) {
+    const uint8_t request[] = { CONTROLSERVICE_OP_GET, 0x01, 0x01, 'a' };
+
+    TEST_ASSERT_TRUE(!controlservice_submit_request(request, sizeof(request),
+                                                    TASK_TEST_CAPACITY));
+    TEST_ASSERT_EQ_INT(0u, g_controlservice_task_fake.notifications);
+
+    /* Removing the handler refuses requests again. */
+    controlservice_set_response_handler(controlservice_task_fake_response_handler);
+    controlservice_set_response_handler(NULL);
+    TEST_ASSERT_TRUE(!controlservice_submit_request(request, sizeof(request),
+                                                    TASK_TEST_CAPACITY));
+    TEST_ASSERT_EQ_INT(0u, g_controlservice_task_fake.notifications);
+}
+
+/* Submit one request, run the task and check that exactly one response was
+ * submitted. Returns the response length. */
+static size_t submit_and_run(const uint8_t *request, uint16_t request_len,
+                             size_t capacity) {
+    const uint32_t calls = g_controlservice_task_fake.response_calls;
+
+    TEST_ASSERT_TRUE(controlservice_submit_request(request, request_len,
+                                                   capacity));
+    TEST_ASSERT_EQ_INT(calls, g_controlservice_task_fake.response_calls);
+    controlservice_task_fake_run_until_blocked();
+    TEST_ASSERT_EQ_INT(calls + 1u, g_controlservice_task_fake.response_calls);
+    return g_controlservice_task_fake.response_len;
+}
+
+static void task_expect(const uint8_t *request, uint16_t request_len,
+                        const uint8_t *expected, uint16_t expected_len) {
+    TEST_ASSERT_EQ_INT(expected_len,
+                       submit_and_run(request, request_len, TASK_TEST_CAPACITY));
+    TEST_ASSERT_BYTES_EQ(expected, g_controlservice_task_fake.response,
+                         expected_len);
+}
+
+static void task_expect_error(const uint8_t *request, uint16_t request_len,
+                              uint8_t error_code) {
+    const uint8_t expected[] = {
+        CONTROLSERVICE_OP_ERROR, request[1], error_code, 0x00,
+    };
+
+    task_expect(request, request_len, expected, sizeof(expected));
+}
+
+static void task_set_u8_ok(uint8_t request_id, const char *path, uint8_t value) {
+    uint8_t request[64];
+    const uint8_t expected[] = { CONTROLSERVICE_OP_OK, request_id };
+
+    task_expect(request,
+                make_set(request, request_id, path,
+                         CONTROLSERVICE_VALUE_TYPE_U8, &value, 1u),
+                expected, sizeof(expected));
+}
+
+static void task_get_u8(uint8_t request_id, const char *path, uint8_t value) {
+    uint8_t request[64];
+    const uint8_t expected[] = {
+        CONTROLSERVICE_OP_VALUE, request_id, CONTROLSERVICE_VALUE_TYPE_U8, 1u, value,
+    };
+
+    task_expect(request, make_get(request, request_id, path),
+                expected, sizeof(expected));
+}
+
+static void test_set_response_handler_receives_the_response(void) {
+    const uint8_t cmd[] = { CONTROLSERVICE_OP_CMD, 0x9f };
+
+    controlservice_set_response_handler(controlservice_task_fake_response_handler);
+    TEST_ASSERT_EQ_INT(0u, g_controlservice_task_fake.response_calls);
+    task_expect_error(cmd, sizeof(cmd), CONTROLSERVICE_ERROR_UNKNOWN_OPERATION);
+    TEST_ASSERT_EQ_INT(1u, g_controlservice_task_fake.response_calls);
+}
+
+static void test_task_copies_the_request(void) {
+    uint8_t request[64];
+    const uint16_t request_len = make_get(request, 0xa0, "test.u8_rw");
+    const uint8_t expected[] = {
+        CONTROLSERVICE_OP_VALUE, 0xa0, CONTROLSERVICE_VALUE_TYPE_U8, 1u, 0x11,
+    };
+
+    control_test_use_table();
+    control_test_u8_rw = 0x11u;
+    TEST_ASSERT_TRUE(controlservice_submit_request(request, request_len,
+                                                   TASK_TEST_CAPACITY));
+    /* The request is only borrowed for the call. */
+    memset(request, 0xff, sizeof(request));
+    controlservice_task_fake_run_until_blocked();
+    TEST_ASSERT_EQ_INT(sizeof(expected), g_controlservice_task_fake.response_len);
+    TEST_ASSERT_BYTES_EQ(expected, g_controlservice_task_fake.response,
+                         sizeof(expected));
+}
+
+static void test_task_refuses_a_second_request_until_the_first_is_handled(void) {
+    uint8_t first[64];
+    uint8_t second[64];
+    const uint16_t first_len = make_get(first, 0xa1, "test.u8_rw");
+    const uint16_t second_len = make_get(second, 0xa2, "test.u8_r");
+    const uint32_t calls = g_controlservice_task_fake.response_calls;
+
+    control_test_use_table();
+    control_test_u8_rw = 1u;
+    control_test_u8_r = 2u;
+    TEST_ASSERT_TRUE(controlservice_submit_request(first, first_len,
+                                                   TASK_TEST_CAPACITY));
+    TEST_ASSERT_TRUE(!controlservice_submit_request(second, second_len,
+                                                    TASK_TEST_CAPACITY));
+    TEST_ASSERT_EQ_INT(1u, g_controlservice_task_fake.notifications);
+
+    /* Only the first request is answered. */
+    controlservice_task_fake_run_until_blocked();
+    TEST_ASSERT_EQ_INT(calls + 1u, g_controlservice_task_fake.response_calls);
+    TEST_ASSERT_BYTES_EQ(((const uint8_t[]){
+                             CONTROLSERVICE_OP_VALUE, 0xa1,
+                             CONTROLSERVICE_VALUE_TYPE_U8, 1u, 1u }),
+                         g_controlservice_task_fake.response, 5u);
+
+    /* After the response, the next request is accepted. */
+    task_expect(second, second_len,
+                ((const uint8_t[]){ CONTROLSERVICE_OP_VALUE, 0xa2,
+                                    CONTROLSERVICE_VALUE_TYPE_U8, 1u, 2u }),
+                5u);
+}
+
+static void test_task_answers_every_request_once(void) {
+    uint8_t request[64];
+    uint16_t request_len;
+    const uint8_t too_short[] = { CONTROLSERVICE_OP_GET };
+    const uint8_t cmd[] = { CONTROLSERVICE_OP_CMD, 0xa5 };
+
+    control_test_use_table();
+    request_len = make_get(request, 0xa3, "no.such_path");
+    task_expect_error(request, request_len, CONTROLSERVICE_ERROR_UNKNOWN_PATH);
+    request_len = make_get(request, 0xa4, "test.u8_rw.");
+    task_expect_error(request, request_len, CONTROLSERVICE_ERROR_MALFORMED_MESSAGE);
+    task_expect_error(cmd, sizeof(cmd), CONTROLSERVICE_ERROR_UNKNOWN_OPERATION);
+    control_test_error_code = CONTROLSERVICE_ERROR_BUSY;
+    request_len = make_get(request, 0xa6, "test.error_fn");
+    task_expect_error(request, request_len, CONTROLSERVICE_ERROR_BUSY);
+    control_test_error_code = 0u;
+
+    /* A request without a request_id cannot be answered. The response has
+     * length 0, so that the runtime releases the RX slot. */
+    TEST_ASSERT_EQ_INT(0u, submit_and_run(too_short, sizeof(too_short),
+                                          TASK_TEST_CAPACITY));
+    TEST_ASSERT_EQ_INT(0u, submit_and_run(too_short, 0u, TASK_TEST_CAPACITY));
+
+    /* The service still works after the errors. */
+    task_set_u8_ok(0xa7, "test.u8_rw", 5u);
+    task_get_u8(0xa8, "test.u8_rw", 5u);
+}
+
+static void test_task_notification_without_request_gives_no_response(void) {
+    const uint32_t calls = g_controlservice_task_fake.response_calls;
+
+    g_controlservice_task_fake.notifications = 1u;
+    controlservice_task_fake_run_until_blocked();
+    TEST_ASSERT_EQ_INT(calls, g_controlservice_task_fake.response_calls);
+}
+
+/* A SET request that fills the request buffer exactly: a long path and a
+ * string value. One byte more is refused. */
+static void test_task_request_buffer_size(void) {
+    uint8_t request[CONTROLSERVICE_MAX_MESSAGE_BYTES + 1u];
+    uint16_t len = 0u;
+    const uint8_t path_len = (uint8_t)((CONTROLSERVICE_MAX_MESSAGE_BYTES - 5u) / 2u);
+    const uint8_t value_len =
+        (uint8_t)(CONTROLSERVICE_MAX_MESSAGE_BYTES - 5u - path_len);
+
+    control_test_use_table();
+    request[len++] = CONTROLSERVICE_OP_SET;
+    request[len++] = 0xb0;
+    request[len++] = path_len;
+    memcpy(&request[len], "test.", 5u);
+    memset(&request[len + 5u], 'x', path_len - 5u);
+    len = (uint16_t)(len + path_len);
+    request[len++] = CONTROLSERVICE_VALUE_TYPE_STRING;
+    request[len++] = value_len;
+    memset(&request[len], 'v', value_len);
+    len = (uint16_t)(len + value_len);
+    TEST_ASSERT_EQ_INT(CONTROLSERVICE_MAX_MESSAGE_BYTES, len);
+
+    task_expect_error(request, len, CONTROLSERVICE_ERROR_UNKNOWN_PATH);
+
+    request[len] = 0u;
+    TEST_ASSERT_TRUE(!controlservice_submit_request(request, len + 1u,
+                                                    TASK_TEST_CAPACITY));
+    TEST_ASSERT_TRUE(!controlservice_submit_request(NULL, 0u,
+                                                    TASK_TEST_CAPACITY));
+    TEST_ASSERT_EQ_INT(0u, g_controlservice_task_fake.notifications);
+    task_get_u8(0xb1, "test.u8_rw", 1u);
+}
+
+/* The response is limited by the capacity that comes with the request, and
+ * by the response buffer. A VALUE response is 4 bytes plus the value. */
+static void test_task_response_capacity(void) {
+    uint8_t request[64];
+    const uint16_t u8_len = make_get(request, 0xb2, "test.u8_rw");
+    const uint8_t internal_error[] = {
+        CONTROLSERVICE_OP_ERROR, 0xb2, CONTROLSERVICE_ERROR_INTERNAL_ERROR, 0x00,
+    };
+
+    control_test_use_table();
+    /* VALUE u8 is 5 bytes. */
+    TEST_ASSERT_EQ_INT(4u, submit_and_run(request, u8_len, 4u));
+    TEST_ASSERT_BYTES_EQ(internal_error, g_controlservice_task_fake.response, 4u);
+    TEST_ASSERT_EQ_INT(5u, submit_and_run(request, u8_len, 5u));
+
+    /* A capacity larger than the response buffer is limited to it. */
+    const uint16_t string_len = make_get(request, 0xb3, "test.string_fn");
+    control_test_string_len = CONTROLSERVICE_MAX_MESSAGE_BYTES - 4u;
+    TEST_ASSERT_EQ_INT(CONTROLSERVICE_MAX_MESSAGE_BYTES,
+                       submit_and_run(request, string_len, 1000u));
+    TEST_ASSERT_EQ_INT('a', g_controlservice_task_fake.response[
+                                CONTROLSERVICE_MAX_MESSAGE_BYTES - 1u]);
+    control_test_string_len = CONTROLSERVICE_MAX_MESSAGE_BYTES - 3u;
+    TEST_ASSERT_EQ_INT(4u, submit_and_run(request, string_len, 1000u));
+    TEST_ASSERT_EQ_INT(CONTROLSERVICE_ERROR_INTERNAL_ERROR,
+                       g_controlservice_task_fake.response[2]);
+}
+
+/* SET followed by GET on the same path, many times, while the request_id
+ * wraps. */
+static void test_task_request_sequence_and_request_id_wrap(void) {
+    uint8_t request_id = 0xf0u;
+
+    control_test_use_table();
+    for (unsigned int i = 0u; i < 40u; i++) {
+        const uint8_t value = (uint8_t)(i * 3u);
+
+        task_set_u8_ok(request_id++, "test.u8_rw", value);
+        TEST_ASSERT_EQ_INT(value, control_test_u8_rw);
+        task_get_u8(request_id++, "test.u8_rw", value);
+    }
+    /* 80 requests from 0xf0: the request_id passed 0xff and 0x00. */
+    TEST_ASSERT_EQ_INT(0x40, request_id);
+    task_get_u8(0xff, "test.u8_rw", 117u);
+    task_get_u8(0x00, "test.u8_rw", 117u);
+}
+
 int main(void) {
     /* Must run first: the registry has not been given a table yet. */
     test_no_table_answers_unknown_path();
@@ -695,6 +964,18 @@ int main(void) {
     test_set_malformed_value();
     test_set_unknown_path();
     test_cmd_returns_unknown_operation_error();
+
+    test_submit_before_start_is_refused();
+    test_start_creates_the_control_task();
+    test_submit_without_response_handler_is_refused();
+    test_set_response_handler_receives_the_response();
+    test_task_copies_the_request();
+    test_task_refuses_a_second_request_until_the_first_is_handled();
+    test_task_answers_every_request_once();
+    test_task_notification_without_request_gives_no_response();
+    test_task_request_buffer_size();
+    test_task_response_capacity();
+    test_task_request_sequence_and_request_id_wrap();
 
     /* An empty table again answers unknown_path. */
     controlservice_init_registry(NULL, 0u);

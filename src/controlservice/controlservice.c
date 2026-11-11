@@ -3,6 +3,13 @@
 
 #include <string.h>
 
+#include "FreeRTOS.h"
+#include "task.h"
+
+#include "app_config.h"
+
+#define CONTROLSERVICE_TASK_STACK_WORDS 1024u
+
 /* A request or response starts with one operation byte and one request id
  * byte. */
 #define CONTROLSERVICE_MESSAGE_HEADER_SIZE 2u
@@ -249,20 +256,6 @@ static bool handle_set(uint8_t request_id,
     return write_ok(request_id, response, response_capacity, response_len);
 }
 
-/* Symbols of the linker script, at the start and the end of the entry table.
- * They are an accepted exception to the coding rule that global variables
- * may not be defined: the linker script defines them, and this file only
- * declares them. The host tests get them from a linker script fragment. */
-extern const controlservice_entry_t g_controlservice_start[];
-extern const controlservice_entry_t g_controlservice_end[];
-
-void controlservice_init(void)
-{
-    controlservice_init_registry(
-        g_controlservice_start,
-        (size_t)(g_controlservice_end - g_controlservice_start));
-}
-
 bool controlservice_handle_request_message(const uint8_t *request,
                                            size_t request_len,
                                            uint8_t *response,
@@ -326,4 +319,105 @@ bool controlservice_handle_request_message(const uint8_t *request,
                            response_capacity,
                            response_len);
     }
+}
+
+/* The control task. With one Control RX slot, at most one request exists at
+ * any time, so one request buffer and one response buffer are enough. */
+static TaskHandle_t s_control_task;
+static uint8_t s_request[CONTROLSERVICE_MAX_MESSAGE_BYTES];
+static size_t s_request_len;
+static size_t s_response_capacity;
+static uint8_t s_response[CONTROLSERVICE_MAX_MESSAGE_BYTES];
+/* Set before the first request is submitted, so the control task reads it
+ * without a lock. */
+static controlservice_response_handler_t s_response_handler;
+/* Set by controlservice_submit_request(), cleared by the control task. */
+static volatile bool s_request_in_progress;
+
+static void controlservice_task(void *context)
+{
+    (void)context;
+    while (1) {
+        (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        if (!s_request_in_progress) {
+            continue;
+        }
+
+        size_t response_len = 0u;
+        if (!controlservice_handle_request_message(s_request,
+                                                   s_request_len,
+                                                   s_response,
+                                                   s_response_capacity,
+                                                   &response_len)) {
+            response_len = 0u;
+        }
+
+        /* Accept the next request before the response is handed over. Once
+         * the runtime has the response, it can send it and give the client
+         * new credit, and the next request can arrive before this task runs
+         * again. The buffers are free: the next request cannot arrive before
+         * the runtime has copied the response. */
+        s_request_in_progress = false;
+        s_response_handler(s_response, response_len);
+    }
+}
+
+/* Symbols of the linker script, at the start and the end of the entry table.
+ * They are an accepted exception to the coding rule that global variables
+ * may not be defined: the linker script defines them, and this file only
+ * declares them. The host tests get them from a linker script fragment. */
+extern const controlservice_entry_t g_controlservice_start[];
+extern const controlservice_entry_t g_controlservice_end[];
+
+void controlservice_init(void)
+{
+    controlservice_init_registry(
+        g_controlservice_start,
+        (size_t)(g_controlservice_end - g_controlservice_start));
+}
+
+void controlservice_start(void)
+{
+    if (xTaskCreate(controlservice_task,
+                    "control",
+                    CONTROLSERVICE_TASK_STACK_WORDS,
+                    NULL,
+                    TASK_PRIORITY_CONTROL,
+                    &s_control_task) != pdPASS) {
+        while (1) {
+        }
+    }
+}
+
+void controlservice_set_response_handler(
+    controlservice_response_handler_t handler)
+{
+    s_response_handler = handler;
+}
+
+bool controlservice_submit_request(const uint8_t *request,
+                                   size_t request_len,
+                                   size_t response_capacity)
+{
+    bool in_progress;
+
+    if (s_control_task == NULL || s_response_handler == NULL ||
+        request == NULL || request_len > sizeof(s_request)) {
+        return false;
+    }
+
+    taskENTER_CRITICAL();
+    in_progress = s_request_in_progress;
+    s_request_in_progress = true;
+    taskEXIT_CRITICAL();
+    if (in_progress) {
+        return false;
+    }
+
+    memcpy(s_request, request, request_len);
+    s_request_len = request_len;
+    s_response_capacity = response_capacity < sizeof(s_response) ?
+                              response_capacity : sizeof(s_response);
+    xTaskNotifyGive(s_control_task);
+    return true;
 }

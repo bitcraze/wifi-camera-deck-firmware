@@ -44,6 +44,10 @@ typedef struct uartruntime_core_t {
     bool control_response_pending;
     bool control_response_waiting_for_tx_ack;
     bool control_credit_replenish_pending;
+    /* A request is with the Control Service, from the hand-over until its
+     * response is submitted. It survives a new Link session. */
+    bool control_request_in_progress;
+    uint16_t control_request_session_generation;
     uint16_t observed_link_session_generation;
 } uartruntime_core_t;
 
@@ -68,6 +72,15 @@ uartruntime_core_tx_result_t uartruntime_core_send_try(
     uint8_t service,
     const uint8_t *payload,
     uint16_t payload_len);
+
+/*
+ * Takes the response to the Control request in progress. It is sent by the
+ * next uartruntime_core_process(). A response_len of 0 only releases the RX
+ * slot. A response to a request from an older Link session is dropped.
+ */
+void uartruntime_core_submit_control_response(uartruntime_core_t *runtime,
+                                              const uint8_t *response,
+                                              size_t response_len);
 
 /* Records loss of RX stream integrity and faults an Active link. */
 void uartruntime_core_note_rx_overflow(uartruntime_core_t *runtime);

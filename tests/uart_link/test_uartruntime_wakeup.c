@@ -1,5 +1,6 @@
 #include "test_support.h"
 #include "consoleservice.h"
+#include "controlservice_mock.h"
 #include "uartruntime.h"
 #include "uarttransport.h"
 #include "uartlink_initiator_fixture.h"
@@ -224,5 +225,37 @@ int main(void)
     expect_console(console, "busy");
     TEST_ASSERT_EQ_INT(0u,
         consoleservice_get_spool_pending_size(consoleservice_get_spool()));
+
+    /* A Control request goes to the Control Service. The response that the
+     * control task submits wakes the runtime task, which sends it. */
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartlink_initiator_fixture_make_get_service_descriptor(
+        &s_peer, 0u, frame, sizeof(frame), &length));
+    receive_frame(frame, length);
+    const uint8_t control = s_peer.descriptors[0].handle;
+    TEST_ASSERT_TRUE(uartlink_initiator_fixture_bind_service(&s_peer, control));
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartlink_initiator_fixture_make_credit_update(
+        &s_peer, control, 1u, frame, sizeof(frame), &length));
+    receive_frame(frame, length);
+    const uint8_t request[] = { 0x01u, 0x07u, 0x01u, 'a' };
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartlink_initiator_fixture_make_normal_frame(
+        &s_peer, control, request, sizeof(request), frame, sizeof(frame), &length));
+    receive_frame(frame, length);
+    TEST_ASSERT_EQ_INT(1u, g_controlservice_mock.submit_calls);
+    TEST_ASSERT_BYTES_EQ(request, g_controlservice_mock.request, sizeof(request));
+
+    const uint32_t notifications_before = s_task_notifications;
+    const uint8_t response[] = { 0x80u, 0x07u };
+    uartruntime_submit_control_response(response, sizeof(response));
+    TEST_ASSERT_EQ_INT(notifications_before + 1u, s_task_notifications);
+    run_console_until_blocked();
+    uint8_t service;
+    uint8_t payload[UARTLINK_NORMAL_MAX_PAYLOAD];
+    uint16_t payload_len;
+    TEST_ASSERT_TRUE(uartlink_initiator_fixture_take_rx(
+        &s_peer, &service, payload, sizeof(payload), &payload_len));
+    TEST_ASSERT_EQ_INT(control, service);
+    TEST_ASSERT_EQ_INT(sizeof(response), payload_len);
+    TEST_ASSERT_BYTES_EQ(response, payload, payload_len);
+    TEST_ASSERT_EQ_INT(1u, uartlink_initiator_fixture_get_tx_credit(&s_peer, control));
     return 0;
 }

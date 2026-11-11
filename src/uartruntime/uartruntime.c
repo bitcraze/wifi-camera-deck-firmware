@@ -29,6 +29,8 @@ static SemaphoreHandle_t s_blocking_tx_mutex;
 static volatile bool s_rx_fault_pending;
 static volatile bool s_tx_ready_pending;
 static uarttransport_tx_slot_t *s_reserved_tx_slot;
+/* Sends the console output and the pending Control response. */
+static TaskHandle_t s_console_task;
 
 _Static_assert(UARTTRANSPORT_MAX_PACKET_BYTES >=
                    (UARTRUNTIME_MAX_PAYLOAD_BYTES + UARTLINK_FRAME_OVERHEAD),
@@ -265,17 +267,33 @@ void uartruntime_start(void)
         runtime_halt("Failed to create blocking TX mutex!");
     }
     uarttransport_start();
-    TaskHandle_t console_task = NULL;
     if (xTaskCreate(runtime_console_task,
                     "uart_console",
                     UART_CONSOLE_TASK_STACK_WORDS,
                     NULL,
                     TASK_PRIORITY_UART_CONSOLE,
-                    &console_task) != pdPASS) {
+                    &s_console_task) != pdPASS) {
         runtime_halt("Failed to create console task!");
     }
     /* Registration also wakes the task for output captured before startup. */
-    consoleservice_set_output_callback(runtime_console_output_ready, console_task);
+    consoleservice_set_output_callback(runtime_console_output_ready,
+                                       s_console_task);
+}
+
+void uartruntime_submit_control_response(const uint8_t *response,
+                                         size_t response_len)
+{
+    if (s_runtime_mutex == NULL || s_console_task == NULL) {
+        runtime_halt("Control response submitted before runtime start!");
+    }
+
+    /* Only copy under the lock. The runtime task sends the response. */
+    runtime_lock_wait();
+    uartruntime_core_submit_control_response(&s_runtime_core, response,
+                                             response_len);
+    runtime_report_state_change();
+    runtime_unlock();
+    xTaskNotifyGive(s_console_task);
 }
 
 static bool runtime_send_arguments_are_valid(uint8_t service,

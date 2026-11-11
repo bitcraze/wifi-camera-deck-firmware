@@ -40,6 +40,7 @@ int main(void)
     wifi_start();
     camera_start();
     mjpegstreamer_start();
+    controlservice_start();
 
 #ifdef CONFIG_ENABLE_UART_RUNTIME
     if (uartruntime_init() != 0) {
@@ -47,6 +48,9 @@ int main(void)
         while (1) {
         }
     }
+    /* The runtime receives the Control Service responses. Set before
+     * uartruntime_start(), so before the first Control request. */
+    controlservice_set_response_handler(uartruntime_submit_control_response);
     uartruntime_start();
 #else
     printf("[UART] Camera Deck Control Link runtime disabled on connector UART1\r\n");

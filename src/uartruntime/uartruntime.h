@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define UARTRUNTIME_MAX_PAYLOAD_BYTES 64u
@@ -30,3 +31,13 @@ uartruntime_tx_result_t uartruntime_send_wait(uint8_t service,
 uartruntime_tx_result_t uartruntime_send_try(uint8_t service,
                                              const uint8_t *payload,
                                              uint16_t payload_len);
+
+/*
+ * Task-context only. The response handler of the Control Service. The control
+ * task should call it once for every request that
+ * controlservice_submit_request() accepts.A response_len of 0 sends nothing
+ * and only releases the RX slot. A response to a request from an older Link
+ * session is dropped.
+ */
+void uartruntime_submit_control_response(const uint8_t *response,
+                                         size_t response_len);

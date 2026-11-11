@@ -6,6 +6,11 @@
 
 #define UARTRUNTIME_CONSOLE_HANDLE 2u
 
+/* A request is at most the negotiated payload, and the Control Service must
+ * be able to take any request that arrives. */
+_Static_assert(UARTRUNTIME_MAX_PAYLOAD_BYTES <= CONTROLSERVICE_MAX_MESSAGE_BYTES,
+               "Control Service request buffer is smaller than the Link MTU");
+
 static const uartlink_service_descriptor_t s_uart_services[] = {
     {
         .handle = UARTRUNTIME_CONTROL_SERVICE_HANDLE,
@@ -95,7 +100,10 @@ static void runtime_maybe_send_console(uartruntime_core_t *runtime)
 
 static void runtime_maybe_open_control_credit(uartruntime_core_t *runtime)
 {
-    if (runtime->control_response_pending ||
+    /* While a request is in progress, also one from an older session, the
+     * request buffer of the Control Service is not free. */
+    if (runtime->control_request_in_progress ||
+        runtime->control_response_pending ||
         runtime->control_response_waiting_for_tx_ack ||
         runtime->control_credit_replenish_pending ||
         uartlink_get_state(&runtime->endpoint) != UARTLINK_LINK_ACTIVE ||
@@ -162,25 +170,25 @@ static uartlink_rx_action_t runtime_control_rx_callback(
     uint16_t request_len)
 {
     uartruntime_core_t *runtime = context;
-    uint8_t response[UARTLINK_NORMAL_MAX_PAYLOAD];
-    size_t response_len = 0u;
     /* A response that fits in the negotiated payload fits in one Link unit,
      * so the send is never refused because of its size. */
     const uint16_t response_capacity =
         uartlink_get_negotiated_payload(&runtime->endpoint);
 
-    if (controlservice_handle_request_message(request,
-                                              request_len,
-                                              response,
-                                              response_capacity,
-                                              &response_len) &&
-        response_len > 0u) {
-        memcpy(runtime->pending_control_response, response, response_len);
-        runtime->pending_control_response_len = (uint16_t)response_len;
-        runtime->control_response_pending = true;
+    /* With one RX slot, and no credit while a request is in progress, the
+     * Control Service is always free here. A refusal is a runtime fault. */
+    if (runtime->control_request_in_progress ||
+        !controlservice_submit_request(request, request_len,
+                                       response_capacity)) {
+        uartlink_force_fault(&runtime->endpoint);
         return UARTLINK_RX_RETAIN;
     }
-    return UARTLINK_RX_RELEASE;
+
+    runtime->control_request_in_progress = true;
+    runtime->control_request_session_generation =
+        uartlink_get_session_generation(&runtime->endpoint);
+    /* Keep the RX slot until the response has been sent. */
+    return UARTLINK_RX_RETAIN;
 }
 
 static void runtime_note_tx_accepted(uartruntime_core_t *runtime,
@@ -436,6 +444,38 @@ uartruntime_core_tx_result_t uartruntime_core_send_try(
         return UARTRUNTIME_CORE_TX_INVARIANT_FAULT;
     }
     return UARTRUNTIME_CORE_TX_ACCEPTED;
+}
+
+void uartruntime_core_submit_control_response(uartruntime_core_t *runtime,
+                                              const uint8_t *response,
+                                              size_t response_len)
+{
+    if (runtime == NULL) {
+        return;
+    }
+    if (!runtime->control_request_in_progress ||
+        response_len > sizeof(runtime->pending_control_response) ||
+        (response_len > 0u && response == NULL)) {
+        (void)runtime_enter_invariant_fault(runtime);
+        return;
+    }
+
+    runtime->control_request_in_progress = false;
+    if (runtime->control_request_session_generation !=
+        uartlink_get_session_generation(&runtime->endpoint)) {
+        /* The Link was established again. A SET that completed is still
+         * applied; only the answer is lost. The RX slot belonged to the old
+         * session, and credit is opened by the next process pass. */
+        return;
+    }
+    if (response_len == 0u) {
+        runtime->control_credit_replenish_pending = true;
+        return;
+    }
+
+    memcpy(runtime->pending_control_response, response, response_len);
+    runtime->pending_control_response_len = (uint16_t)response_len;
+    runtime->control_response_pending = true;
 }
 
 void uartruntime_core_note_rx_overflow(uartruntime_core_t *runtime)

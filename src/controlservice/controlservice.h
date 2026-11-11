@@ -15,6 +15,11 @@
 #define CONTROLSERVICE_VERSION_MINOR 0u
 #define CONTROLSERVICE_RX_CREDIT 1u
 
+/* Size of the request buffer and of the response buffer of the control task.
+ * A request or a response is at most one Link unit, and the deck never
+ * negotiates a payload larger than this. */
+#define CONTROLSERVICE_MAX_MESSAGE_BYTES 64u
+
 /* Registration macros. Use one of these at file scope to register a path. */
 
 /* Get and set functions written for this entry. Pass NULL for a function
@@ -43,6 +48,59 @@
  * path is unknown.
  */
 void controlservice_init(void);
+
+/**
+ * @brief Create the control task.
+ *
+ * Call this once, after controlservice_init() and before the transport starts
+ * to submit requests, so that the task exists before the first request can
+ * arrive.
+ */
+void controlservice_start(void);
+
+/**
+ * @brief Receives the response to one request.
+ *
+ * Called in the control task. The response is only borrowed for the call.
+ * A response_len of 0 means that there is nothing to send.
+ */
+typedef void (*controlservice_response_handler_t)(const uint8_t *response,
+                                                  size_t response_len);
+
+/**
+ * @brief Set the function that receives the responses.
+ *
+ * Set it once, before the transport that submits requests is started. Until a
+ * handler is set, every request is refused.
+ *
+ * @param handler The response handler, or NULL to remove it.
+ */
+void controlservice_set_response_handler(
+    controlservice_response_handler_t handler);
+
+/**
+ * @brief Hand one request over to the control task.
+ *
+ * Copies the request into the request buffer, notifies the control task and
+ * returns. It never blocks. The request is only borrowed for the call.
+ *
+ * For every accepted request, the control task calls the response handler
+ * exactly once, with the response, or with a response length of 0 when there
+ * is nothing to send.
+ *
+ * @param request           Buffer holding the encoded request.
+ * @param request_len       Length of request in bytes.
+ * @param response_capacity Maximum length of the response in bytes. Limited
+ *                          to CONTROLSERVICE_MAX_MESSAGE_BYTES.
+ *
+ * @return true if the request was accepted. false if the control task is not
+ *         started, no response handler is set, the previous request is still
+ *         being handled, request is
+ *         NULL, or request_len is larger than CONTROLSERVICE_MAX_MESSAGE_BYTES.
+ */
+bool controlservice_submit_request(const uint8_t *request,
+                                   size_t request_len,
+                                   size_t response_capacity);
 
 /**
  * @brief Handle one request message and write the response message.
