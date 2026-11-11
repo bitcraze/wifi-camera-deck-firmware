@@ -40,12 +40,17 @@ consumer is enabled and ready. See [Console Service](common/console-service.md).
 The Control service is usable immediately after Link Establishment, subject to
 Frame-Slot Credit. Normal-service credit starts at zero after every accepted
 establishment. The Target advertises its one Control RX slot in direct response
-to establishment, after the reply has been accepted by the UART TX queue.
+to establishment, after the reply has been accepted by the UART TX queue. If a
+Control request from the previous session is still being handled, the Target
+advertises the slot only after that request has completed; its response is
+dropped.
 
 Control RX is dispatched synchronously on the dedicated UART RX task. The
 callback must not block and the packet payload is borrowed only for the call.
-Control retains its single RX slot while a response is pending and releases it
-after the response has been accepted for ordered transmission.
+The callback copies the request and hands it to the Control Service task.
+Control retains its single RX slot while the request is handled and its
+response is pending, and releases it after the response has been accepted for
+ordered transmission.
 
 Task-originated normal-service TX uses the UART runtime interface. Its blocking
 form returns only accepted or no credit; its nonblocking form may also return

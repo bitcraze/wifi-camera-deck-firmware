@@ -46,14 +46,22 @@ build time.
 ### Request path
 
 A request arrives as a UART Link unit addressed to the Control Service
-handle. The UART runtime passes the payload on, unparsed, to
-`controlservice_handle_request_message()`. The Control Service parses the
-operation, the request id and the path, and for a `SET` also decodes the
-value. The GET or SET handler then asks the registry for the entry of the
-path, checks that the operation and the value type are allowed, and calls the
-get or set function of the entry. The result is written as a `VALUE`, `OK` or
-`ERROR` response into a buffer, which the runtime sends back on the same
-service handle. See [Request design](#request-design) for the details.
+handle. The UART runtime copies the payload, unparsed, to the Control Service
+with `controlservice_submit_request()` and returns at once. The Control
+Service handles the request in a task of its own, the control task. It
+parses the operation, the request id and the path, and for a `SET` also
+decodes the value. The GET or SET handler then asks the registry for the
+entry of the path, checks that the operation and the value type are allowed,
+and calls the get or set function of the entry. The result is written as a
+`VALUE`, `OK` or `ERROR` response into a buffer, which the control task hands
+back to the runtime with `uartruntime_submit_control_response()`. The runtime
+sends it on the same service handle. See [Request design](#request-design)
+for the details.
+
+The get and set functions run in the control task, not in the UART runtime.
+They are synchronous and may block, for example on an I2C transfer, without
+delaying the UART Link. See
+[Guidelines for implementing get and set functions](#guidelines-for-implementing-get-and-set-functions).
 
 ### Registration
 
@@ -78,10 +86,10 @@ These are the components that are involved in the control service:
 
 | Component | Part of the design |
 | --- | --- |
-| `uartlink`, `uartruntime` | [Link dispatch](#link-dispatch). `uartruntime_core.c` calls `controlservice_handle_request_message()`. |
-| `controlservice` | The request design and the registration design: message parsing, value encoding and decoding, the registry, the handlers, the get and set functions for variables and the registration macros. |
+| `uartlink`, `uartruntime` | [Link dispatch](#link-dispatch). `uartruntime_core.c` calls `controlservice_submit_request()`, and `uartruntime.c` provides `uartruntime_submit_control_response()`. |
+| `controlservice` | The request design and the registration design: the control task, message parsing, value encoding and decoding, the registry, the handlers, the get and set functions for variables and the registration macros. |
 | A component that owns a value, e.g. `mjpegstreamer` | The registration line for the value, next to the code that owns it. |
-| `main.c` | Calls `controlservice_init()`, see [Linking](#linking). |
+| `main.c` | Calls `controlservice_init()` and `controlservice_start()`, see [Linking](#linking) and [The control task](#the-control-task). |
 
 Two parts of the [entry table](#entry-table) are outside `src`: the linker
 script `bsp/camera_deck/qcc743_flash.ld` collects the entries into the table,
@@ -93,7 +101,8 @@ The units of [src/controlservice/](../../src/controlservice/):
 
 | Unit | Content |
 | --- | --- |
-| `controlservice` | The header is the public interface: the operation and error codes, the four registration macros, `controlservice_init()` and `controlservice_handle_request_message()`. The source file has [message parsing](#control-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler) and `controlservice_init()`, which gives the entry table of the linker script to the registry. |
+| `controlservice` | The header is the public interface: the operation and error codes, the four registration macros, `controlservice_init()`, `controlservice_start()`, `controlservice_submit_request()` and `controlservice_handle_request_message()`. The source file has [message parsing](#control-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler) and `controlservice_init()`, which gives the entry table of the linker script to the registry. |
+| `controlservice_task` | [The control task](#the-control-task): `controlservice_start()`, `controlservice_submit_request()`, the request buffer and the task that calls `controlservice_handle_request_message()` and hands the response back to the runtime. It is the only unit of the component that uses FreeRTOS, so the host tests of the other units do not need it. |
 | `controlservice_value` | The value type codes, `controlservice_value_t` and [value encoding and decoding](#value-encoding-and-decoding). |
 | `controlservice_entry` | Header only. The signatures of the get and set functions (`controlservice_get_fn_t` and `controlservice_set_fn_t`) and `controlservice_entry_t`, see [Entries](#entries). The registration macros, the registry and the GET and SET handlers all use the entry, so it has a header of its own. |
 | `controlservice_registry` | The [registry](#registry): `controlservice_init_registry()` and `controlservice_find_entry()`. The header is shared by the files of the component and the host tests. |
@@ -126,11 +135,11 @@ flowchart TB
     CS --> HELP
     CS --> ENTRY
     CS --> VALH
-    HELP --> ENTRY
     HELP --> VALH
     REGH --> ENTRY
     ENTRY --> VALH
     METAH --> VALH
+    HELP --> ENTRY
 ```
 
 ### Flow chart
@@ -145,9 +154,11 @@ symbols of the linker script, or through a pointer to the table.
 ```mermaid
 flowchart LR
     RT["uartruntime_core.c"]
+    RTT["uartruntime.c"]
     MAIN["main.c"]
 
     subgraph controlservice
+        TASK["controlservice_task.c"]
         CS["controlservice.c"]
         VAL["controlservice_value.c"]
         REG["controlservice_registry.c"]
@@ -161,8 +172,11 @@ flowchart LR
         OWN["File that registers the entry"]
     end
 
-    RT -->|"controlservice_handle_request_message()"| CS
+    RT -->|"controlservice_submit_request()"| TASK
+    TASK -->|"controlservice_handle_request_message()"| CS
+    TASK -->|"uartruntime_submit_control_response()"| RTT
     MAIN -->|"controlservice_init()"| CS
+    MAIN -->|"controlservice_start()"| TASK
 
     CS -->|"controlservice_decode_value()<br/>controlservice_encode_value()"| VAL
     CS -->|"controlservice_find_entry()"| REG
@@ -191,6 +205,7 @@ sequenceDiagram
         participant RT as uartruntime_core.c
     end
     box controlservice
+        participant TASK as controlservice_task.c
         participant CS as controlservice.c
         participant VAL as controlservice_value.c
         participant REG as controlservice_registry.c
@@ -201,7 +216,12 @@ sequenceDiagram
     end
 
     C->>RT: Link unit with the request
-    RT->>CS: controlservice_handle_request_message()
+    RT->>TASK: controlservice_submit_request()
+    Note over TASK: copies the request,<br/>notifies the control task
+    TASK-->>RT: accepted
+    Note over RT: retains the RX slot
+    Note over TASK: control task wakes up
+    TASK->>CS: controlservice_handle_request_message()
     Note over CS: parses operation, request_id and path
     alt GET
         CS->>REG: controlservice_find_entry()
@@ -223,9 +243,17 @@ sequenceDiagram
         VAR-->>CS: no error
         Note over CS: writes the OK response
     end
-    CS-->>RT: response
+    CS-->>TASK: response
+    TASK->>RT: uartruntime_submit_control_response()
+    Note over RT: stores the response as pending
     RT-->>C: Link unit with the response
+    Note over RT: releases the RX slot<br/>after the TX ack
 ```
+
+`controlservice_submit_request()` and the RX callback run in the UART
+runtime. Everything from "control task wakes up" until
+`uartruntime_submit_control_response()` runs in the control task, without the
+runtime lock.
 
 A step that fails ends the request with an ERROR response instead. For an
 entry registered with `CONTROL_FN`, the get and set functions are in the file
@@ -237,7 +265,8 @@ This is the overview of the request:
 
 ```text
 UART Link unit
-  → Link dispatch                      passes the payload on, unparsed
+  → Link dispatch                      copies the payload, unparsed
+  → control task                       picks up the request
   → message parsing                    operation, request_id, path, value
   → value decoding                     wire TLV → controlservice_value_t
   → GET or SET handler
@@ -245,10 +274,13 @@ UART Link unit
       → get_fn or set_fn of the entry
   → value encoding                     controlservice_value_t → wire TLV
   → OK, VALUE or ERROR response
+  → Link dispatch                      sends the response
 ```
 
 - [Link dispatch](#link-dispatch) hands each Link unit for the Control
   Service handle to the Control Service and sends back the response.
+- [The control task](#the-control-task) handles one request at a time, from
+  message parsing to the response, outside the UART runtime.
 - [Message parsing](#control-service-message-parsing) turns the bytes into
   an `(operation, request_id, path, value)` tuple and routes by operation. It
   does not know which paths exist.
@@ -269,22 +301,103 @@ path is in its entry.
 ### Link dispatch
 
 The UART Link (`uartlink`, `uartruntime`) delivers each normal-service Link
-unit addressed to the Control Service handle to
-`controlservice_handle_request_message()`. The Link layer does not look inside
-the payload. The Control Service fills in a response buffer, and the runtime
-sends it back on the same service handle.
+unit addressed to the Control Service handle to the Control RX callback in
+`uartruntime_core.c`. The callback runs on the UART RX task with the runtime
+lock held, and the payload is only borrowed for the call, see
+[Service Catalog](uart-profile.md#service-catalog). The Link layer does not look inside the
+payload.
+
+The callback passes the payload to `controlservice_submit_request()`, which
+copies it into the request buffer of the Control Service, notifies the
+control task and returns. It never blocks. The callback then returns
+`UARTLINK_RX_RETAIN`, so the runtime keeps the single Control RX slot while
+the request is handled.
+
+When the control task has a response, it calls
+`uartruntime_submit_control_response()`. That function takes the runtime lock
+for a short time, copies the response into the pending Control response of the
+runtime and wakes the runtime task. From there, the runtime works as before:
+it sends the pending response, and releases the RX slot, which gives the
+client new credit, after the TX ack of the response.
+
+With one RX slot, at most one Control request exists in the deck at any time:
+in the request buffer, in the control task, or as a pending response in the
+runtime. The Control Service therefore needs one request buffer, and the
+runtime one pending response.
+
+`controlservice_submit_request()` refuses a request while the previous one is
+still being handled. That cannot happen while the client respects its credit,
+so a refusal is a fault of the runtime, not of the client.
 
 The runtime passes the payload size that was negotiated for the Link as the
-capacity of the response buffer, from `uartlink_get_negotiated_payload()`. It
-does not pass the size of its own buffer, which is larger. A response that the
-Control Service writes then always fits in one Link unit, so the send is never
-refused because of its size.
+capacity of the response buffer, from `uartlink_get_negotiated_payload()`,
+together with the request. It does not pass the size of its own buffer, which
+is larger. A response that the Control Service writes then always fits in one
+Link unit, so the send is never refused because of its size.
 
 The Crazyflie negotiates a payload of 64 bytes. A request or a response is
 then at most 64 bytes.
 
-The Control Service only sees a buffer and a capacity. It does not call
-`uartlink` and does not know about the negotiated payload.
+The Control Service only sees a request, a buffer and a capacity. It does not
+call `uartlink` and does not know about the negotiated payload.
+
+#### Link re-established during a request
+
+The Link can be established again while the control task is handling a
+request. Today the runtime clears its Control state when the session
+generation changes, in `runtime_sync_link_session()`. With the control task,
+the runtime also has to handle the request that is still in progress:
+
+- When the callback hands a request over, the runtime records that a Control
+  request is in progress, and the session generation it belongs to.
+- When `uartruntime_submit_control_response()` is called for a request from an
+  older session, the runtime drops the response. A `SET` that completed is
+  still applied in the deck; only the answer is lost.
+- The runtime opens Control credit in the new session only when no request is
+  in progress. The request buffer is then free before a new request can
+  arrive.
+
+The first Control request in a new session therefore waits until the get or
+set function of the old request has returned.
+
+### The control task
+
+The control task is owned by the `controlservice` component. Following
+[Application Software Architecture](../application-software-architecture.md),
+the component has one init function and one start function:
+
+- `controlservice_init()` gives the entry table to the registry, see
+  [Linking](#linking).
+- `controlservice_start()` creates the control task.
+
+`main.c` calls both before `uartruntime_start()`, so the task exists before
+the first request can arrive.
+
+The control task waits for a notification from
+`controlservice_submit_request()`. It then calls
+`controlservice_handle_request_message()` with the request buffer, hands the
+response to the runtime with `uartruntime_submit_control_response()`, and
+waits for the next request. It handles one request at a time.
+
+The task priority and the stack size are decided in the implementation. The
+stack must have room for the deepest get or set function.
+
+`controlservice_handle_request_message()` itself does not change. It is still
+called with a request, a response buffer and a capacity, and the host tests
+call it directly.
+
+#### A function that does not return
+
+A get or set function that never returns stops the control task. With one RX
+slot, no further Control request is answered, and establishing the Link again
+does not help, because the runtime waits for the request in progress before it
+opens credit. Only a reboot recovers.
+
+The Control Service does not detect this. A blocking function should therefore
+use a timeout on each blocking call, see
+[Guidelines for implementing get and set functions](#guidelines-for-implementing-get-and-set-functions).
+The client needs a request timeout of its own, so that it does not wait
+forever for a response.
 
 ### Control Service message parsing
 
@@ -1308,8 +1421,7 @@ CONTROL_FN("led.ap_blink_period_ms", CONTROLSERVICE_VALUE_TYPE_U16,
 ```
 
 `wifi_get_connected()` and `led_set_blink()` are existing functions in the
-firmware. Both return at once, as the guidelines below require. The two paths
-are examples and are not registered in version `0.0`.
+firmware. The two paths are examples and are not registered in version `0.0`.
 
 #### Guidelines for implementing get and set functions
 
@@ -1331,12 +1443,24 @@ are examples and are not registered in version `0.0`.
   the response after the call.
 - The set function receives a value that already has the entry's type. It only
   has to check the range and meaning.
-- Functions run in the UART runtime's receive context while the runtime lock
-  is held. They must be short and non-blocking, and must not call
-  `uartruntime_send_wait()` or anything else that waits for the UART runtime.
-  Work that takes time is handed over to the owning task, for example by
-  storing the new value atomically or posting it to a queue.
-- The value is read or written from the runtime context while its owner may
-  be using it. On the 32-bit QCC743, Aligned values up to 32 bits can be 
+- A function is synchronous: it returns when the operation is complete, and
+  its return value is the result that is sent to the client. A set function
+  that writes to a device, for example over I2C, returns `0` only when the
+  write has succeeded.
+- A function runs in the [control task](#the-control-task), not in the UART
+  runtime, and may block, for example on a blocking I2C transfer, a mutex or
+  a queue. A function that blocks should use a timeout on each blocking call
+  and return `CONTROLSERVICE_ERROR_BUSY` or
+  `CONTROLSERVICE_ERROR_INTERNAL_ERROR` when it runs out. The Control Service
+  does not enforce a time limit. A function that never returns stops the
+  Control Service, see [A function that does not return](#a-function-that-does-not-return).
+- While a function runs, the client waits for the response, and no other
+  Control request can be handled. Keep functions as short as the operation
+  allows.
+- A function may call `uartruntime_send_wait()` for another service, for
+  example the Console. It must not send on the Control Service handle; the
+  response is sent by the control task.
+- The value is read or written from the control task while its owner may be
+  using it. On the 32-bit QCC743, aligned values up to 32 bits can be
   accessed directly; 64-bit, string and bytes values need a lock or another way
   to access them atomically.
