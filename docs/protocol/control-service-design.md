@@ -101,45 +101,51 @@ The units of [src/controlservice/](../../src/controlservice/):
 
 | Unit | Content |
 | --- | --- |
-| `controlservice` | The header is the public interface: the operation and error codes, the four registration macros, `controlservice_init()`, `controlservice_start()`, `controlservice_submit_request()` and `controlservice_handle_request_message()`. The source file has [message parsing](#control-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler) and `controlservice_init()`, which gives the entry table of the linker script to the registry. |
-| `controlservice_task` | [The control task](#the-control-task): `controlservice_start()`, `controlservice_submit_request()`, the request buffer and the task that calls `controlservice_handle_request_message()` and hands the response back to the runtime. It is the only unit of the component that uses FreeRTOS, so the host tests of the other units do not need it. |
+| `controlservice` | The header is the public interface: the operation and error codes, the four registration macros, `controlservice_init()`, `controlservice_start()`, `controlservice_submit_request()` and `controlservice_handle_request_message()`. The source file has [message parsing](#control-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), `controlservice_init()`, which gives the entry table of the linker script to the registry, and [the control task](#the-control-task): `controlservice_start()`, `controlservice_submit_request()`, the request buffer and the task that calls `controlservice_handle_request_message()` and hands the response back to the runtime. It is the only unit of the component that uses FreeRTOS. |
 | `controlservice_value` | The value type codes, `controlservice_value_t` and [value encoding and decoding](#value-encoding-and-decoding). |
 | `controlservice_entry` | Header only. The signatures of the get and set functions (`controlservice_get_fn_t` and `controlservice_set_fn_t`) and `controlservice_entry_t`, see [Entries](#entries). The registration macros, the registry and the GET and SET handlers all use the entry, so it has a header of its own. |
 | `controlservice_registry` | The [registry](#registry): `controlservice_init_registry()` and `controlservice_find_entry()`. The header is shared by the files of the component and the host tests. |
 | `controlservice_helpers` | The header has what the registration macros expand to: the entry macro `CONTROL`, the `_Generic` tables, `controlservice_range_t` and the declarations of the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables refer to. The source file defines the get and set functions. |
 | `controlservice_meta` | The `meta.schema_modules` entry and its get function. The header is shared with the host tests. |
 
-### Include graph
+### Compile dependencies
 
-The headers of the component include each other as follows. An arrow means
-"includes". Every header compiles on its own and includes only the headers
-below it, so the include order does not matter. `controlservice.h` includes
+The units depend on each other at compile time as follows. An arrow from A to
+B means that a file of A includes the header of B. A solid arrow is an include
+in the header of A, so B is also visible to every file that includes the
+header of A. A dashed arrow is an include in the source file of A, so B stays
+private to A.
+
+Every header compiles on its own and includes only the headers below it, so
+the include order does not matter. `controlservice.h` includes
 `controlservice_entry.h` directly, although it also gets it through
 `controlservice_helpers.h`, because the get and set functions of `CONTROL_FN`
-must match the signatures in it.
+must match the signatures in it. `controlservice_helpers.h` must be reachable
+from `controlservice.h`, because the registration macros expand in the file
+that uses them. `controlservice_registry.h` is not reachable from
+`controlservice.h`, so the registry is not part of the public interface.
 
 ```mermaid
 flowchart TB
-    USER["Files that use the Control Service,<br/>e.g. main.c, uartruntime_core.c"]
+    META["controlservice_meta"]
+    CS["controlservice"]
+    REG["controlservice_registry"]
+    HELP["controlservice_helpers"]
+    ENTRY["controlservice_entry"]
+    VAL["controlservice_value"]
 
-    subgraph controlservice
-        CS["controlservice.h"]
-        HELP["controlservice_helpers.h"]
-        REGH["controlservice_registry.h"]
-        ENTRY["controlservice_entry.h"]
-        METAH["controlservice_meta.h"]
-        VALH["controlservice_value.h"]
-    end
-
-    USER --> CS
+    META -.-> CS
+    META --> VAL
     CS --> HELP
     CS --> ENTRY
-    CS --> VALH
-    HELP --> VALH
-    REGH --> ENTRY
-    ENTRY --> VALH
-    METAH --> VALH
+    CS --> VAL
+    CS -.-> REG
+    REG -.-> CS
+    REG --> ENTRY
+    HELP -.-> CS
     HELP --> ENTRY
+    HELP --> VAL
+    ENTRY --> VAL
 ```
 
 ### Flow chart
@@ -158,7 +164,6 @@ flowchart LR
     MAIN["main.c"]
 
     subgraph controlservice
-        TASK["controlservice_task.c"]
         CS["controlservice.c"]
         VAL["controlservice_value.c"]
         REG["controlservice_registry.c"]
@@ -172,11 +177,9 @@ flowchart LR
         OWN["File that registers the entry"]
     end
 
-    RT -->|"controlservice_submit_request()"| TASK
-    TASK -->|"controlservice_handle_request_message()"| CS
-    TASK -->|"uartruntime_submit_control_response()"| RTT
-    MAIN -->|"controlservice_init()"| CS
-    MAIN -->|"controlservice_start()"| TASK
+    RT -->|"controlservice_submit_request()"| CS
+    CS -->|"uartruntime_submit_control_response()"| RTT
+    MAIN -->|"controlservice_init()<br/>controlservice_start()"| CS
 
     CS -->|"controlservice_decode_value()<br/>controlservice_encode_value()"| VAL
     CS -->|"controlservice_find_entry()"| REG
@@ -205,7 +208,6 @@ sequenceDiagram
         participant RT as uartruntime_core.c
     end
     box controlservice
-        participant TASK as controlservice_task.c
         participant CS as controlservice.c
         participant VAL as controlservice_value.c
         participant REG as controlservice_registry.c
@@ -216,12 +218,12 @@ sequenceDiagram
     end
 
     C->>RT: Link unit with the request
-    RT->>TASK: controlservice_submit_request()
-    Note over TASK: copies the request,<br/>notifies the control task
-    TASK-->>RT: accepted
+    RT->>CS: controlservice_submit_request()
+    Note over CS: copies the request,<br/>notifies the control task
+    CS-->>RT: accepted
     Note over RT: retains the RX slot
-    Note over TASK: control task wakes up
-    TASK->>CS: controlservice_handle_request_message()
+    Note over CS: control task wakes up
+    CS->>CS: controlservice_handle_request_message()
     Note over CS: parses operation, request_id and path
     alt GET
         CS->>REG: controlservice_find_entry()
@@ -243,8 +245,7 @@ sequenceDiagram
         VAR-->>CS: no error
         Note over CS: writes the OK response
     end
-    CS-->>TASK: response
-    TASK->>RT: uartruntime_submit_control_response()
+    CS->>RT: uartruntime_submit_control_response()
     Note over RT: stores the response as pending
     RT-->>C: Link unit with the response
     Note over RT: releases the RX slot<br/>after the TX ack
@@ -534,7 +535,7 @@ typedef struct {
 ```
 
 The typedefs and the struct are in `controlservice_entry.h`, see
-[Include graph](#include-graph).
+[Compile dependencies](#compile-dependencies).
 
 An entry is a path, not an operation. `get_fn` and `set_fn` are what can be
 done with the path. Commands will add a function field to the same struct, see
