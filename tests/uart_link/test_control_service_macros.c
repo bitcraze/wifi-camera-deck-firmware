@@ -236,8 +236,10 @@ static void test_get_and_set_through_the_handler(void)
     TEST_ASSERT_EQ_INT(64, control_test_u8_range);
     assert_response(set_out_of_range, sizeof(set_out_of_range),
                     (const uint8_t[]){ CONTROLSERVICE_OP_ERROR, 0x02,
-                                       CONTROLSERVICE_ERROR_INVALID_VALUE, 0x00 },
-                    4u);
+                                       CONTROLSERVICE_ERROR_INVALID_VALUE, 13,
+                                       '1', '0', '1', ' ', '>', ' ',
+                                       'm', 'a', 'x', ' ', '1', '0', '0' },
+                    17u);
     assert_response(get, sizeof(get),
                     (const uint8_t[]){ CONTROLSERVICE_OP_VALUE, 0x03,
                                        CONTROLSERVICE_VALUE_TYPE_U8, 0x01, 64 },

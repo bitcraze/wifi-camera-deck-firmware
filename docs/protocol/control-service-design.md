@@ -111,6 +111,7 @@ The units of [src/controlservice/](../../src/controlservice/):
 | `controlservice_registry` | The [registry](#registry): `controlservice_init_registry()` and `controlservice_find_entry()`. The header is shared by the files of the component and the host tests. |
 | `controlservice_helpers` | The header has what the registration macros expand to: the entry macro `CONTROL`, the `_Generic` tables, `controlservice_range_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables refer to. |
 | `controlservice_meta` | The `meta.schema_modules` entry and its get function. The header is shared with the host tests. |
+| `controlservice_error` | The [error detail](#error-detail) of the current request: `controlservice_error_detail()`, declared in `controlservice.h`, and the functions the handlers use to clear, read and cut it. |
 
 ### Compile dependencies
 
@@ -541,7 +542,8 @@ is established again.
 1. Look up the path with `controlservice_find_entry`. Not found → `ERROR unknown_path`.
 2. `set_fn` is `NULL` → `ERROR operation_not_supported`.
 3. The value's type must equal the entry's type exactly. Otherwise →
-   `ERROR unsupported_value_type`. No implicit widening or narrowing.
+   `ERROR unsupported_value_type`, with the detail `expected <type>, got
+   <type>`. No implicit widening or narrowing.
 4. Call `set_fn(entry->ctx, &in)`. A non-zero return is sent as `ERROR` with
    that code.
 5. Send `OK`.
@@ -552,6 +554,36 @@ The error codes used by the handlers are the v1 error codes defined in
 The handlers send the code that a get or set function returns unchanged. They
 do not check that it is one of the codes a function is allowed to return, see
 [Guidelines for implementing get and set functions](#guidelines-for-implementing-get-and-set-functions).
+
+### Error detail
+
+An `ERROR` response carries a UTF-8 `detail` that tells a person why the
+request failed. A get or set function sets it by calling
+`controlservice_error_detail(fmt, ...)` just before it returns an error code:
+
+```c
+if (streaming) {
+    controlservice_error_detail("stop the stream before changing resolution");
+    return CONTROLSERVICE_ERROR_BUSY;
+}
+```
+
+- The text is formatted like `printf()` into one buffer of
+  `CONTROLSERVICE_ERROR_DETAIL_MAX_BYTES` (60) bytes, which is what fits in an
+  `ERROR` with the 64-byte message limit. Longer text is cut, and never inside a
+  UTF-8 character.
+- `controlservice_handle_request_message()` clears the detail before and after
+  each request, so a detail is only sent with the request that set it.
+- `write_error()` sends the detail with every `ERROR`, cut to the response
+  capacity. A detail set by a function that returns `0` is not sent, and a
+  call outside a get or set function does nothing.
+- The range functions of `CONTROL_RANGE` set `"<value> < min <min>"` or
+  `"<value> > max <max>"`.
+- The detail is diagnostic text for people, not a stable API: clients must not
+  parse it.
+
+The buffer is in `controlservice_error.c` and needs no lock, because only the
+control task handles requests.
 
 ## Registration design
 
@@ -1472,7 +1504,9 @@ firmware. The two paths are examples and are not registered in version `0.0`.
 
 #### Guidelines for implementing get and set functions
 
-- The return value is `0` on success, otherwise one of these error codes:
+- The return value is `0` on success, otherwise one of these error codes. A
+  function that fails can say why with `controlservice_error_detail()`, see
+  [Error detail](#error-detail).
 
   | Error code | Get function | Set function | Use |
   | --- | --- | --- | --- |

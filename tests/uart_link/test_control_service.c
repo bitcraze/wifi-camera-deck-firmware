@@ -152,13 +152,23 @@ static uint16_t make_set(uint8_t *request, uint8_t request_id, const char *path,
     return (uint16_t)(len + data_len);
 }
 
+static void expect_error_detail(const uint8_t *request, uint16_t request_len,
+                                uint8_t error_code, const char *detail) {
+    uint8_t expected[300];
+    const size_t detail_len = strlen(detail);
+
+    expected[0] = CONTROLSERVICE_OP_ERROR;
+    expected[1] = request[1];
+    expected[2] = error_code;
+    expected[3] = (uint8_t)detail_len;
+    memcpy(&expected[4], detail, detail_len);
+    assert_control_response(request, request_len, expected,
+                            (uint16_t)(4u + detail_len));
+}
+
 static void expect_error(const uint8_t *request, uint16_t request_len,
                          uint8_t error_code) {
-    const uint8_t expected[] = {
-        CONTROLSERVICE_OP_ERROR, request[1], error_code, 0x00,
-    };
-
-    assert_control_response(request, request_len, expected, sizeof(expected));
+    expect_error_detail(request, request_len, error_code, "");
 }
 
 static void expect_ok(const uint8_t *request, uint16_t request_len) {
@@ -198,14 +208,22 @@ static void expect_set_ok(uint8_t request_id, const char *path, uint8_t type,
     expect_ok(request, make_set(request, request_id, path, type, data, data_len));
 }
 
+static void expect_set_error_detail(uint8_t request_id, const char *path,
+                                    uint8_t type, const uint8_t *data,
+                                    uint8_t data_len, uint8_t error_code,
+                                    const char *detail) {
+    uint8_t request[600];
+
+    expect_error_detail(request,
+                        make_set(request, request_id, path, type, data, data_len),
+                        error_code, detail);
+}
+
 static void expect_set_error(uint8_t request_id, const char *path, uint8_t type,
                              const uint8_t *data, uint8_t data_len,
                              uint8_t error_code) {
-    uint8_t request[600];
-
-    expect_error(request,
-                 make_set(request, request_id, path, type, data, data_len),
-                 error_code);
+    expect_set_error_detail(request_id, path, type, data, data_len, error_code,
+                            "");
 }
 
 /* Registry */
@@ -460,24 +478,30 @@ static void test_set_write_only_path(void) {
 static void test_set_wrong_value_type(void) {
     control_test_use_table();
     /* No implicit widening or narrowing, and no change of signedness. */
-    expect_set_error(0x60, "test.u8_rw", CONTROLSERVICE_VALUE_TYPE_U16,
+    expect_set_error_detail(0x60, "test.u8_rw", CONTROLSERVICE_VALUE_TYPE_U16,
                      (const uint8_t[]){ 5, 0 }, 2u,
-                     CONTROLSERVICE_ERROR_UNSUPPORTED_VALUE_TYPE);
-    expect_set_error(0x61, "test.u8_rw", CONTROLSERVICE_VALUE_TYPE_I8,
+                     CONTROLSERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
+                            "expected u8, got u16");
+    expect_set_error_detail(0x61, "test.u8_rw", CONTROLSERVICE_VALUE_TYPE_I8,
                      (const uint8_t[]){ 5 }, 1u,
-                     CONTROLSERVICE_ERROR_UNSUPPORTED_VALUE_TYPE);
-    expect_set_error(0x62, "test.u8_rw", CONTROLSERVICE_VALUE_TYPE_BOOL,
+                     CONTROLSERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
+                            "expected u8, got i8");
+    expect_set_error_detail(0x62, "test.u8_rw", CONTROLSERVICE_VALUE_TYPE_BOOL,
                      (const uint8_t[]){ 1 }, 1u,
-                     CONTROLSERVICE_ERROR_UNSUPPORTED_VALUE_TYPE);
-    expect_set_error(0x63, "test.i32_rw", CONTROLSERVICE_VALUE_TYPE_U32,
+                     CONTROLSERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
+                            "expected u8, got bool");
+    expect_set_error_detail(0x63, "test.i32_rw", CONTROLSERVICE_VALUE_TYPE_U32,
                      (const uint8_t[]){ 5, 0, 0, 0 }, 4u,
-                     CONTROLSERVICE_ERROR_UNSUPPORTED_VALUE_TYPE);
-    expect_set_error(0x64, "test.u8_rw", CONTROLSERVICE_VALUE_TYPE_STRING,
+                     CONTROLSERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
+                            "expected i32, got u32");
+    expect_set_error_detail(0x64, "test.u8_rw", CONTROLSERVICE_VALUE_TYPE_STRING,
                      (const uint8_t[]){ '5' }, 1u,
-                     CONTROLSERVICE_ERROR_UNSUPPORTED_VALUE_TYPE);
-    expect_set_error(0x65, "test.u64_fn", CONTROLSERVICE_VALUE_TYPE_I64,
+                     CONTROLSERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
+                            "expected u8, got string");
+    expect_set_error_detail(0x65, "test.u64_fn", CONTROLSERVICE_VALUE_TYPE_I64,
                      (const uint8_t[]){ 1, 2, 3, 4, 5, 6, 7, 8 }, 8u,
-                     CONTROLSERVICE_ERROR_UNSUPPORTED_VALUE_TYPE);
+                     CONTROLSERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
+                            "expected u64, got i64");
     TEST_ASSERT_EQ_INT(1, control_test_u8_rw);
     TEST_ASSERT_EQ_INT(0, control_test_i32_rw);
     TEST_ASSERT_TRUE(control_test_u64 == 0u);
@@ -485,8 +509,9 @@ static void test_set_wrong_value_type(void) {
 
 static void test_set_null_value_is_unsupported_not_malformed(void) {
     control_test_use_table();
-    expect_set_error(0x66, "test.u8_rw", CONTROLSERVICE_VALUE_TYPE_NULL, NULL, 0u,
-                     CONTROLSERVICE_ERROR_UNSUPPORTED_VALUE_TYPE);
+    expect_set_error_detail(0x66, "test.u8_rw", CONTROLSERVICE_VALUE_TYPE_NULL, NULL, 0u,
+                     CONTROLSERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
+                            "expected u8, got null");
     TEST_ASSERT_EQ_INT(1, control_test_u8_rw);
 }
 
@@ -494,15 +519,18 @@ static void test_set_range(void) {
     control_test_use_table();
 
     /* test.u8_range: 10 to 100, starts at 50. */
-    expect_set_error(0x70, "test.u8_range", CONTROLSERVICE_VALUE_TYPE_U8,
+    expect_set_error_detail(0x70, "test.u8_range", CONTROLSERVICE_VALUE_TYPE_U8,
                      (const uint8_t[]){ 9 }, 1u,
-                     CONTROLSERVICE_ERROR_INVALID_VALUE);
-    expect_set_error(0x71, "test.u8_range", CONTROLSERVICE_VALUE_TYPE_U8,
+                     CONTROLSERVICE_ERROR_INVALID_VALUE,
+                            "9 < min 10");
+    expect_set_error_detail(0x71, "test.u8_range", CONTROLSERVICE_VALUE_TYPE_U8,
                      (const uint8_t[]){ 101 }, 1u,
-                     CONTROLSERVICE_ERROR_INVALID_VALUE);
-    expect_set_error(0x72, "test.u8_range", CONTROLSERVICE_VALUE_TYPE_U8,
+                     CONTROLSERVICE_ERROR_INVALID_VALUE,
+                            "101 > max 100");
+    expect_set_error_detail(0x72, "test.u8_range", CONTROLSERVICE_VALUE_TYPE_U8,
                      (const uint8_t[]){ 255 }, 1u,
-                     CONTROLSERVICE_ERROR_INVALID_VALUE);
+                     CONTROLSERVICE_ERROR_INVALID_VALUE,
+                            "255 > max 100");
     TEST_ASSERT_EQ_INT(50, control_test_u8_range);
     expect_set_ok(0x73, "test.u8_range", CONTROLSERVICE_VALUE_TYPE_U8,
                   (const uint8_t[]){ 10 }, 1u);
@@ -512,12 +540,14 @@ static void test_set_range(void) {
     TEST_ASSERT_EQ_INT(100, control_test_u8_range);
 
     /* test.i16_range: -500 to 500, starts at 0. -501 is 0xfe0b. */
-    expect_set_error(0x75, "test.i16_range", CONTROLSERVICE_VALUE_TYPE_I16,
+    expect_set_error_detail(0x75, "test.i16_range", CONTROLSERVICE_VALUE_TYPE_I16,
                      (const uint8_t[]){ 0x0b, 0xfe }, 2u,
-                     CONTROLSERVICE_ERROR_INVALID_VALUE);
-    expect_set_error(0x76, "test.i16_range", CONTROLSERVICE_VALUE_TYPE_I16,
+                     CONTROLSERVICE_ERROR_INVALID_VALUE,
+                            "-501 < min -500");
+    expect_set_error_detail(0x76, "test.i16_range", CONTROLSERVICE_VALUE_TYPE_I16,
                      (const uint8_t[]){ 0xf5, 0x01 }, 2u, /* 501 */
-                     CONTROLSERVICE_ERROR_INVALID_VALUE);
+                     CONTROLSERVICE_ERROR_INVALID_VALUE,
+                            "501 > max 500");
     TEST_ASSERT_EQ_INT(0, control_test_i16_range);
     expect_set_ok(0x77, "test.i16_range", CONTROLSERVICE_VALUE_TYPE_I16,
                   (const uint8_t[]){ 0x0c, 0xfe }, 2u); /* -500 */
@@ -930,6 +960,129 @@ static void test_task_request_sequence_and_request_id_wrap(void) {
     task_get_u8(0x00, "test.u8_rw", 117u);
 }
 
+/* Error detail */
+
+static void test_set_function_detail_is_sent_with_the_error(void) {
+    control_test_use_table();
+    control_test_error_code = CONTROLSERVICE_ERROR_BUSY;
+    control_test_error_detail = "stop the stream first";
+    expect_set_error_detail(0xa0, "test.error_fn", CONTROLSERVICE_VALUE_TYPE_U8,
+                            (const uint8_t[]){ 5 }, 1u,
+                            CONTROLSERVICE_ERROR_BUSY, "stop the stream first");
+}
+
+static void test_get_function_detail_is_sent_with_the_error(void) {
+    uint8_t request[32];
+
+    control_test_use_table();
+    control_test_error_code = CONTROLSERVICE_ERROR_INTERNAL_ERROR;
+    control_test_error_detail = "sensor not answering";
+    expect_error_detail(request, make_get(request, 0xa1, "test.error_fn"),
+                        CONTROLSERVICE_ERROR_INTERNAL_ERROR,
+                        "sensor not answering");
+}
+
+static void test_detail_is_ignored_on_success_and_cleared_per_request(void) {
+    control_test_use_table();
+    control_test_error_detail = "not an error";
+    expect_set_ok(0xa2, "test.error_fn", CONTROLSERVICE_VALUE_TYPE_U8,
+                  (const uint8_t[]){ 7 }, 1u);
+    TEST_ASSERT_EQ_INT(7, control_test_error_value);
+
+    /* The detail of an earlier request is not sent with a later error. */
+    control_test_error_detail = "first";
+    control_test_error_code = CONTROLSERVICE_ERROR_BUSY;
+    expect_set_error_detail(0xa3, "test.error_fn", CONTROLSERVICE_VALUE_TYPE_U8,
+                            (const uint8_t[]){ 7 }, 1u,
+                            CONTROLSERVICE_ERROR_BUSY, "first");
+    control_test_error_detail = NULL;
+    expect_set_error(0xa4, "test.error_fn", CONTROLSERVICE_VALUE_TYPE_U8,
+                     (const uint8_t[]){ 7 }, 1u, CONTROLSERVICE_ERROR_BUSY);
+}
+
+static void test_detail_outside_a_request_is_ignored(void) {
+    control_test_use_table();
+    controlservice_error_detail("outside");
+    control_test_error_code = CONTROLSERVICE_ERROR_BUSY;
+    expect_set_error(0xa5, "test.error_fn", CONTROLSERVICE_VALUE_TYPE_U8,
+                     (const uint8_t[]){ 7 }, 1u, CONTROLSERVICE_ERROR_BUSY);
+}
+
+static void test_long_detail_is_cut_to_the_message_limit(void) {
+    char long_detail[101];
+    char expected[61];
+
+    memset(long_detail, 'x', 100u);
+    long_detail[100] = '\0';
+    memset(expected, 'x', 60u);
+    expected[60] = '\0';
+    control_test_use_table();
+    control_test_error_code = CONTROLSERVICE_ERROR_BUSY;
+    control_test_error_detail = long_detail;
+    expect_set_error_detail(0xa6, "test.error_fn", CONTROLSERVICE_VALUE_TYPE_U8,
+                            (const uint8_t[]){ 7 }, 1u,
+                            CONTROLSERVICE_ERROR_BUSY, expected);
+    /* The longest ERROR fits in the 64-byte message limit. */
+    TEST_ASSERT_EQ_INT(64u, 4u + strlen(expected));
+}
+
+static void test_detail_is_never_cut_inside_a_utf8_character(void) {
+    /* 59 ASCII bytes and a two-byte character: 61 bytes, one too many. The
+     * character is left out whole. */
+    char detail[64];
+    char expected[64];
+
+    memset(detail, 'a', 59u);
+    memcpy(&detail[59], "\xc3\xa9", 3u);
+    memcpy(expected, detail, 59u);
+    expected[59] = '\0';
+    control_test_use_table();
+    control_test_error_code = CONTROLSERVICE_ERROR_BUSY;
+    control_test_error_detail = detail;
+    expect_set_error_detail(0xa7, "test.error_fn", CONTROLSERVICE_VALUE_TYPE_U8,
+                            (const uint8_t[]){ 7 }, 1u,
+                            CONTROLSERVICE_ERROR_BUSY, expected);
+
+    /* 58 ASCII bytes and the character: 60 bytes, it fits. */
+    memset(detail, 'a', 58u);
+    memcpy(&detail[58], "\xc3\xa9", 3u);
+    expect_set_error_detail(0xa8, "test.error_fn", CONTROLSERVICE_VALUE_TYPE_U8,
+                            (const uint8_t[]){ 7 }, 1u,
+                            CONTROLSERVICE_ERROR_BUSY, detail);
+}
+
+static void test_detail_is_cut_to_the_response_capacity(void) {
+    uint8_t request[32];
+    uint8_t response[10];
+    size_t response_len = 0u;
+    const uint16_t request_len = make_set(request, 0xa9, "test.error_fn",
+                                          CONTROLSERVICE_VALUE_TYPE_U8,
+                                          (const uint8_t[]){ 7 }, 1u);
+
+    control_test_use_table();
+    control_test_error_code = CONTROLSERVICE_ERROR_BUSY;
+    control_test_error_detail = "abcd\xc3\xa9" "fgh";
+    TEST_ASSERT_TRUE(controlservice_handle_request_message(
+        request, request_len, response, sizeof(response), &response_len));
+    /* 6 bytes of room: "abcd" and the whole two-byte character. */
+    TEST_ASSERT_EQ_INT(10u, response_len);
+    TEST_ASSERT_BYTES_EQ(((const uint8_t[]){
+                             CONTROLSERVICE_OP_ERROR, 0xa9,
+                             CONTROLSERVICE_ERROR_BUSY, 6,
+                             'a', 'b', 'c', 'd', 0xc3, 0xa9 }),
+                         response, 10u);
+
+    /* 5 bytes of room: the character does not fit and is left out. */
+    TEST_ASSERT_TRUE(controlservice_handle_request_message(
+        request, request_len, response, 9u, &response_len));
+    TEST_ASSERT_EQ_INT(8u, response_len);
+    TEST_ASSERT_BYTES_EQ(((const uint8_t[]){
+                             CONTROLSERVICE_OP_ERROR, 0xa9,
+                             CONTROLSERVICE_ERROR_BUSY, 4,
+                             'a', 'b', 'c', 'd' }),
+                         response, 8u);
+}
+
 int main(void) {
     /* Must run first: the registry has not been given a table yet. */
     test_no_table_answers_unknown_path();
@@ -964,6 +1117,13 @@ int main(void) {
     test_set_malformed_value();
     test_set_unknown_path();
     test_cmd_returns_unknown_operation_error();
+    test_set_function_detail_is_sent_with_the_error();
+    test_get_function_detail_is_sent_with_the_error();
+    test_detail_is_ignored_on_success_and_cleared_per_request();
+    test_detail_outside_a_request_is_ignored();
+    test_long_detail_is_cut_to_the_message_limit();
+    test_detail_is_never_cut_inside_a_utf8_character();
+    test_detail_is_cut_to_the_response_capacity();
 
     test_submit_before_start_is_refused();
     test_start_creates_the_control_task();

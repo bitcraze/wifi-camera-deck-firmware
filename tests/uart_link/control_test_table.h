@@ -25,6 +25,9 @@ extern uint8_t control_test_error_code;
 extern uint8_t control_test_error_value;
 extern unsigned int control_test_error_get_calls;
 extern unsigned int control_test_error_set_calls;
+/* Detail that the functions of test.error_fn give with
+ * controlservice_error_detail(), whatever they return. NULL gives none. */
+extern const char *control_test_error_detail;
 
 extern const controlservice_range_t control_test_u8_range_ctx;
 extern const controlservice_range_t control_test_i16_range_ctx;

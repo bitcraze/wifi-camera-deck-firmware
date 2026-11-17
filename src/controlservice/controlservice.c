@@ -1,4 +1,5 @@
 #include "controlservice.h"
+#include "controlservice_error.h"
 #include "controlservice_registry.h"
 
 #include <string.h>
@@ -15,8 +16,13 @@
 #define CONTROLSERVICE_MESSAGE_HEADER_SIZE 2u
 
 /* An ERROR response is the header, one error code byte and one detail length
- * byte. The detail is always empty. */
+ * byte, followed by the detail. */
 #define CONTROLSERVICE_ERROR_RESPONSE_SIZE 4u
+
+_Static_assert(CONTROLSERVICE_ERROR_DETAIL_MAX_BYTES ==
+                   CONTROLSERVICE_MAX_MESSAGE_BYTES -
+                       CONTROLSERVICE_ERROR_RESPONSE_SIZE,
+               "the longest detail must fill an ERROR response");
 
 static bool is_letter(uint8_t ch)
 {
@@ -105,22 +111,53 @@ static bool has_trailing_bytes(size_t message_len, size_t cursor)
     return cursor != message_len;
 }
 
+/* The detail set with controlservice_error_detail() during the request is
+ * sent with the error, cut to what fits in response. */
 static bool write_error(uint8_t request_id,
                         uint8_t error_code,
                         uint8_t *response,
                         size_t response_capacity,
                         size_t *response_len)
 {
+    const uint8_t *detail = NULL;
+    size_t detail_len = controlservice_error_detail_get(&detail);
+
     if (response_capacity < CONTROLSERVICE_ERROR_RESPONSE_SIZE) {
         return false;
     }
 
+    detail_len = controlservice_utf8_prefix_len(
+        detail, detail_len,
+        response_capacity - CONTROLSERVICE_ERROR_RESPONSE_SIZE);
     response[0] = CONTROLSERVICE_OP_ERROR;
     response[1] = request_id;
     response[2] = error_code;
-    response[3] = 0u;
-    *response_len = CONTROLSERVICE_ERROR_RESPONSE_SIZE;
+    response[3] = (uint8_t)detail_len;
+    if (detail_len > 0u) {
+        memcpy(&response[CONTROLSERVICE_ERROR_RESPONSE_SIZE], detail, detail_len);
+    }
+    *response_len = CONTROLSERVICE_ERROR_RESPONSE_SIZE + detail_len;
     return true;
+}
+
+/* Name of a value type, as the client libraries call it. */
+static const char *type_name(uint8_t type)
+{
+    switch (type) {
+    case CONTROLSERVICE_VALUE_TYPE_NULL: return "null";
+    case CONTROLSERVICE_VALUE_TYPE_BOOL: return "bool";
+    case CONTROLSERVICE_VALUE_TYPE_U8: return "u8";
+    case CONTROLSERVICE_VALUE_TYPE_I8: return "i8";
+    case CONTROLSERVICE_VALUE_TYPE_U16: return "u16";
+    case CONTROLSERVICE_VALUE_TYPE_I16: return "i16";
+    case CONTROLSERVICE_VALUE_TYPE_U32: return "u32";
+    case CONTROLSERVICE_VALUE_TYPE_I32: return "i32";
+    case CONTROLSERVICE_VALUE_TYPE_U64: return "u64";
+    case CONTROLSERVICE_VALUE_TYPE_I64: return "i64";
+    case CONTROLSERVICE_VALUE_TYPE_STRING: return "string";
+    case CONTROLSERVICE_VALUE_TYPE_BYTES: return "bytes";
+    default: return "unknown";
+    }
 }
 
 static bool write_ok(uint8_t request_id,
@@ -242,6 +279,8 @@ static bool handle_set(uint8_t request_id,
                            response, response_capacity, response_len);
     }
     if (in->type != entry->type) {
+        controlservice_error_detail("expected %s, got %s",
+                                    type_name(entry->type), type_name(in->type));
         return write_error(request_id,
                            CONTROLSERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
                            response, response_capacity, response_len);
@@ -256,11 +295,11 @@ static bool handle_set(uint8_t request_id,
     return write_ok(request_id, response, response_capacity, response_len);
 }
 
-bool controlservice_handle_request_message(const uint8_t *request,
-                                           size_t request_len,
-                                           uint8_t *response,
-                                           size_t response_capacity,
-                                           size_t *response_len)
+static bool handle_request(const uint8_t *request,
+                           size_t request_len,
+                           uint8_t *response,
+                           size_t response_capacity,
+                           size_t *response_len)
 {
     size_t cursor = CONTROLSERVICE_MESSAGE_HEADER_SIZE;
     const uint8_t *path = NULL;
@@ -319,6 +358,22 @@ bool controlservice_handle_request_message(const uint8_t *request,
                            response_capacity,
                            response_len);
     }
+}
+
+bool controlservice_handle_request_message(const uint8_t *request,
+                                           size_t request_len,
+                                           uint8_t *response,
+                                           size_t response_capacity,
+                                           size_t *response_len)
+{
+    bool written;
+
+    /* A detail belongs to one request: clear it before and after. */
+    controlservice_error_detail_begin();
+    written = handle_request(request, request_len, response, response_capacity,
+                             response_len);
+    controlservice_error_detail_end();
+    return written;
 }
 
 /* The control task. With one Control RX slot, at most one request exists at
