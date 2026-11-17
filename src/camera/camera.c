@@ -1,18 +1,21 @@
 #include "camera.h"
 #include "app_config.h"
 #include "qcc74x_mtimer.h"
-#include "qcc74x_i2c.h"
+#include "camera_sensor.h"
 #include "qcc74x_cam.h"
 #include "qcc74x_mjpeg.h"
+#include "hardware/mjpeg_reg.h"
 #include "image_sensor.h"
 #include "jpeg_head.h"
 #include "qcc74x_irq.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "queue.h"
+#include "semphr.h"
 #include "led.h"
 #include <string.h>
 #include <stdbool.h>
+#include <errno.h>
 
 #ifdef CONFIG_DISABLE_CONSOLE
 #define printf(...) ((void)0)
@@ -40,7 +43,10 @@
  * Quality 40 frames (~45 KB) stream at the full 30 fps. Measured on hardware. */
 #define DEFAULT_MJPEG_QUALITY 40
 
-static struct qcc74x_device_s *i2c0;
+/* The encoder counts waiting frames in 5 bits, so a drain never needs more pops.
+ * The cap only ends the loop if pops have no effect. */
+#define RESTART_DRAIN_MAX_POPS (MJPEG_FRAME_VALID_CNT_MASK >> MJPEG_FRAME_VALID_CNT_SHIFT)
+
 static struct qcc74x_device_s *cam0;
 static struct qcc74x_device_s *mjpeg;
 
@@ -52,6 +58,14 @@ static QueueHandle_t frame_queue = NULL;
 static uint8_t  jpg_head_buf[800] = { 0 };
 static uint32_t jpg_head_len;
 static struct qcc74x_mjpeg_config_s mjpeg_config;
+static struct qcc74x_cam_config_s   cam_config;
+
+static volatile uint32_t s_restart = 0;
+static bool              s_pipeline_started = false;
+
+/* Guards the CAM block, the encoder and its pops against a restart. */
+static SemaphoreHandle_t s_pipeline_lock;
+static StaticSemaphore_t s_pipeline_lock_storage;
 
 static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t dvp_buffer[1600 * 2 * ROW_NUM];
 static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t mjpeg_buffer[MAX_JPEG_FRAME_SIZE * CAM_FRAME_COUNT_USE];
@@ -73,13 +87,22 @@ void camera_discard_pending_frames(void)
 {
     frame_info_t discard;
     while (xQueueReceive(frame_queue, &discard, 0) == pdTRUE) {
-        camera_pop_frame();
+        camera_release_frame(&discard);
     }
 }
 
-void camera_pop_frame(void)
+/* Pops only frames from the current pipeline run; a restart already freed older ones. */
+bool camera_release_frame(const frame_info_t *frame_info)
 {
-    qcc74x_mjpeg_pop_one_frame(mjpeg);
+    bool current;
+
+    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    current = frame_info->restart == s_restart;
+    if (current) {
+        qcc74x_mjpeg_pop_one_frame(mjpeg);
+    }
+    xSemaphoreGive(s_pipeline_lock);
+    return current;
 }
 
 void camera_set_client_connected(bool connected)
@@ -101,7 +124,8 @@ static void mjpeg_isr(int irq, void *arg)
         total_frame_count++;
 
         if (client_connected && jpeg_len > 0 && jpeg_len <= MAX_JPEG_FRAME_SIZE && total_frame_count % 1 == 0) {
-            frame_info_t info = { .data = pic, .len = jpeg_len, .frame_number = total_frame_count };
+            frame_info_t info = { .data = pic, .len = jpeg_len, .frame_number = total_frame_count,
+                                  .restart = s_restart };
             if (xQueueSendFromISR(frame_queue, &info, &xHigherPriorityTaskWoken) == pdTRUE) {
                 /* Consumer task will pop after copying the data */
                 portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
@@ -118,16 +142,15 @@ static void mjpeg_isr(int irq, void *arg)
 static void camera_task(void *pvParameters)
 {
     led_set_off(LED_SYS);
-    struct qcc74x_cam_config_s    cam_config;
     struct image_sensor_config_s *sensor_config;
 
 
     printf("\r\nCamera task starting...\r\n");
 
-    i2c0 = qcc74x_device_get_by_name("i2c0");
     cam0 = qcc74x_device_get_by_name("cam0");
 
-    if (image_sensor_scan(i2c0, &sensor_config)) {
+    sensor_config = camera_sensor_scan();
+    if (sensor_config != NULL) {
         printf("\r\nSensor name: %s\r\n", sensor_config->name);
         printf("[DEBUG] Resolution: %dx%d\r\n", sensor_config->resolution_x, sensor_config->resolution_y);
         printf("[DEBUG] Pixel clock: %d Hz\r\n", sensor_config->pixel_clock);
@@ -173,6 +196,10 @@ static void camera_task(void *pvParameters)
 
     camera_start_mjpeg(&mjpeg_config);
 
+    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    s_pipeline_started = true;
+    xSemaphoreGive(s_pipeline_lock);
+
     while (total_frame_count < CAM_FRAME_COUNT_USE) {
         printf("total frames captured: %d\r\n", total_frame_count);
         vTaskDelay(pdMS_TO_TICKS(200));
@@ -191,7 +218,8 @@ static void camera_start_mjpeg(struct qcc74x_mjpeg_config_s *config)
     qcc74x_mjpeg_init(mjpeg, config);
     printf("[DEBUG] MJPEG initialized\r\n");
 
-    jpg_head_len = jpeg_head_create(YUV_MODE_422, config->quality,
+    jpg_head_len = jpeg_head_create(config->format == MJPEG_FORMAT_GRAY ? YUV_MODE_400 : YUV_MODE_422,
+                                  config->quality,
                                   config->resolution_x, config->resolution_y,
                                   jpg_head_buf);
     printf("[DEBUG] JPEG header created, length=%d\r\n", jpg_head_len);
@@ -213,6 +241,52 @@ static void camera_restart_mjpeg(struct qcc74x_mjpeg_config_s *config)
     camera_start_mjpeg(config);
 }
 
+/* Caller holds s_pipeline_lock. */
+static void camera_restart_pipeline(void)
+{
+    qcc74x_irq_disable(mjpeg->irq_num);
+    qcc74x_mjpeg_stop(mjpeg);
+    qcc74x_cam_stop(cam0);
+    for (int i = 0; i < RESTART_DRAIN_MAX_POPS && qcc74x_mjpeg_get_frame_count(mjpeg) > 0; i++) {
+        qcc74x_mjpeg_pop_one_frame(mjpeg);
+    }
+    xQueueReset(frame_queue);
+    s_restart++;
+
+    qcc74x_cam_init(cam0, &cam_config);
+    qcc74x_cam_start(cam0);
+    camera_start_mjpeg(&mjpeg_config);
+}
+
+int32_t camera_set_color(bool enable)
+{
+    int32_t err = 0;
+
+    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    if (!s_pipeline_started) {
+        err = -ENODEV;
+    } else if (enable != (mjpeg_config.format != MJPEG_FORMAT_GRAY)) {
+        cam_config.output_format  = enable ? CAM_OUTPUT_FORMAT_AUTO : CAM_OUTPUT_FORMAT_GRAY;
+        cam_config.output_bufsize = cam_config.resolution_x * (enable ? 2 : 1) * ROW_NUM;
+        mjpeg_config.format       = enable ? MJPEG_FORMAT_YUV422_YUYV : MJPEG_FORMAT_GRAY;
+        camera_restart_pipeline();
+    }
+    xSemaphoreGive(s_pipeline_lock);
+    return err;
+}
+
+int32_t camera_get_color(bool *enable)
+{
+    if (enable == NULL) {
+        return -EINVAL;
+    }
+    if (!s_pipeline_started) {
+        return -ENODEV;
+    }
+    *enable = mjpeg_config.format != MJPEG_FORMAT_GRAY;
+    return 0;
+}
+
 uint8_t camera_get_mjpeg_quality(void)
 {
     return mjpeg_config.quality;
@@ -226,9 +300,10 @@ void camera_set_mjpeg_quality(uint8_t quality)
         quality = 100;
     }
 
+    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
     mjpeg_config.quality = quality;
-
     camera_restart_mjpeg(&mjpeg_config);
+    xSemaphoreGive(s_pipeline_lock);
     printf("[CAM] MJPEG quality set to %d\r\n", quality);
 }
 
@@ -245,6 +320,15 @@ void camera_init(void)
         }
     }
     printf("[INIT] Frame queue created (size: %d frames)\r\n", FRAME_QUEUE_SIZE);
+
+    camera_sensor_init();
+
+    s_pipeline_lock = xSemaphoreCreateMutexStatic(&s_pipeline_lock_storage);
+    if (s_pipeline_lock == NULL) {
+        printf("Failed to create pipeline lock!\r\n");
+        while (1) {
+        }
+    }
 }
 
 void camera_start(void)

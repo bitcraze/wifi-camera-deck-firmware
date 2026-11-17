@@ -135,13 +135,15 @@ static void mjpegstreamer_task(void *arg)
         uint32_t frame_len = frame_info.len;
         if (frame_len == 0 || frame_len > MAX_JPEG_FRAME_SIZE) {
             printf("[UDP] Invalid frame length: %u\r\n", frame_len);
-            camera_pop_frame();
+            camera_release_frame(&frame_info);
             continue;
         }
 
         /* Copy frame from MJPEG hardware buffer and release the slot */
         memcpy(http_frame_buf, frame_info.data, frame_len);
-        camera_pop_frame();
+        if (!camera_release_frame(&frame_info)) {
+            continue;  /* a restart happened; the copy may be overwritten */
+        }
 
         if (frame_info.frame_number % current_fps_divider != 0) {
             continue;
