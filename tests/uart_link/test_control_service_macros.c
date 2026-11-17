@@ -22,6 +22,8 @@ CONTROL_RANGE("test.i16_range", control_test_i16_range, -500, 500);
 CONTROL_DEBUG(dbg_var);
 CONTROL_FN("test.error_fn", CONTROLSERVICE_VALUE_TYPE_U8,
            control_test_get_error, control_test_set_error);
+CONTROL_FN("test.u8_notify", CONTROLSERVICE_VALUE_TYPE_U8,
+           control_test_get_notify, control_test_set_notify);
 
 /* A static variable of every supported C type, to check the type lookup. */
 static bool s_bool;
@@ -54,9 +56,9 @@ static void test_table_has_one_entry_per_registration_with_no_gaps(void)
     const size_t bytes = (size_t)((const char *)g_controlservice_end -
                                   (const char *)g_controlservice_start);
 
-    /* 11 registrations above and meta.schema_modules. */
-    TEST_ASSERT_EQ_INT(12u, table_count());
-    TEST_ASSERT_EQ_INT(12u * sizeof(controlservice_entry_t), bytes);
+    /* 12 registrations above and meta.schema_modules. */
+    TEST_ASSERT_EQ_INT(13u, table_count());
+    TEST_ASSERT_EQ_INT(13u * sizeof(controlservice_entry_t), bytes);
     TEST_ASSERT_EQ_INT(control_test_table_count, table_count());
 
     /* A gap would show as an entry with no path or a wrong path_len. */

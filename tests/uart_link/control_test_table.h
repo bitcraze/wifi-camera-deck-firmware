@@ -14,6 +14,9 @@ extern int32_t control_test_i32_rw;
 extern uint8_t control_test_u8_range;
 extern int16_t control_test_i16_range;
 extern uint8_t dbg_var;
+/* Backing state of test.u8_notify, whose set function also stores the value
+ * in test.u8_r and notifies test.u8_r. */
+extern uint8_t control_test_u8_notify;
 
 /* Backing state of test.u64_fn. */
 extern uint64_t control_test_u64;
@@ -37,6 +40,8 @@ uint8_t control_test_set_u64(void *ctx, const controlservice_value_t *in);
 uint8_t control_test_get_string(const void *ctx, controlservice_value_t *out);
 uint8_t control_test_get_error(const void *ctx, controlservice_value_t *out);
 uint8_t control_test_set_error(void *ctx, const controlservice_value_t *in);
+uint8_t control_test_get_notify(const void *ctx, controlservice_value_t *out);
+uint8_t control_test_set_notify(void *ctx, const controlservice_value_t *in);
 
 extern const controlservice_entry_t control_test_table[];
 extern const size_t control_test_table_count;

@@ -296,6 +296,26 @@ void uartruntime_submit_control_response(const uint8_t *response,
     xTaskNotifyGive(s_console_task);
 }
 
+bool uartruntime_submit_control_notify(const uint8_t *message,
+                                       size_t message_len)
+{
+    bool taken;
+
+    if (s_runtime_mutex == NULL || s_console_task == NULL) {
+        runtime_halt("Control notification submitted before runtime start!");
+    }
+
+    /* Only copy under the lock. The runtime task sends the message. */
+    runtime_lock_wait();
+    taken = uartruntime_core_submit_control_notify(&s_runtime_core, message,
+                                                   message_len);
+    runtime_unlock();
+    if (taken) {
+        xTaskNotifyGive(s_console_task);
+    }
+    return taken;
+}
+
 static bool runtime_send_arguments_are_valid(uint8_t service,
                                              const uint8_t *payload,
                                              uint16_t payload_len)

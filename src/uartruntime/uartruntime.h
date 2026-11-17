@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -41,3 +42,10 @@ uartruntime_tx_result_t uartruntime_send_try(uint8_t service,
  */
 void uartruntime_submit_control_response(const uint8_t *response,
                                          size_t response_len);
+
+/*
+ * Task-context only. The notify handler of the Control Service: takes one
+ * NOTIFY message, or returns false while the previous one is not sent yet.
+ */
+bool uartruntime_submit_control_notify(const uint8_t *message,
+                                       size_t message_len);

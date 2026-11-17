@@ -3,6 +3,7 @@
 #include "controlservice_task_fake.h"
 #include "control_test_table.h"
 #include "controlservice.h"
+#include "controlservice_notify.h"
 #include "controlservice_registry.h"
 #include "controlservice_value.h"
 
@@ -1083,6 +1084,173 @@ static void test_detail_is_cut_to_the_response_capacity(void) {
                          response, 8u);
 }
 
+/* NOTIFY. These run after the task tests: the task is started and the
+ * response handler is set. */
+
+static void reset_notify_fake(void) {
+    g_controlservice_task_fake.notify_busy = false;
+    g_controlservice_task_fake.notify_calls = 0u;
+    g_controlservice_task_fake.notify_taken = 0u;
+    g_controlservice_task_fake.notify_len = 0u;
+    g_controlservice_task_fake.order_len = 0u;
+    g_controlservice_task_fake.notifications = 0u;
+}
+
+static void expect_notify_u8(const char *path, uint8_t value) {
+    uint8_t expected[64];
+    const size_t path_len = strlen(path);
+
+    expected[0] = CONTROLSERVICE_OP_NOTIFY;
+    expected[1] = (uint8_t)path_len;
+    memcpy(&expected[2], path, path_len);
+    expected[2 + path_len] = CONTROLSERVICE_VALUE_TYPE_U8;
+    expected[3 + path_len] = 1u;
+    expected[4 + path_len] = value;
+    TEST_ASSERT_EQ_INT(5u + path_len, g_controlservice_task_fake.notify_len);
+    TEST_ASSERT_BYTES_EQ(expected, g_controlservice_task_fake.notify,
+                         5u + path_len);
+}
+
+static void test_notify_waits_for_a_notify_handler(void) {
+    control_test_use_table();
+    reset_notify_fake();
+    controlservice_set_notify_handler(NULL);
+
+    controlservice_notify("test.u8_rw");
+    TEST_ASSERT_EQ_INT(1u, g_controlservice_task_fake.notifications);
+    controlservice_task_fake_run_until_blocked();
+    TEST_ASSERT_EQ_INT(0u, g_controlservice_task_fake.notify_calls);
+
+    controlservice_set_notify_handler(controlservice_task_fake_notify_handler);
+    controlservice_notify_handler_ready();
+    controlservice_task_fake_run_until_blocked();
+    TEST_ASSERT_EQ_INT(1u, g_controlservice_task_fake.notify_taken);
+    expect_notify_u8("test.u8_rw", 1u);
+}
+
+static void test_notify_sends_the_latest_value_once(void) {
+    control_test_use_table();
+    reset_notify_fake();
+
+    control_test_u8_rw = 3u;
+    controlservice_notify("test.u8_rw");
+    control_test_u8_rw = 9u;
+    controlservice_notify("test.u8_rw");
+    controlservice_task_fake_run_until_blocked();
+    TEST_ASSERT_EQ_INT(1u, g_controlservice_task_fake.notify_taken);
+    expect_notify_u8("test.u8_rw", 9u);
+
+    /* Nothing is left pending. */
+    controlservice_notify_handler_ready();
+    controlservice_task_fake_run_until_blocked();
+    TEST_ASSERT_EQ_INT(1u, g_controlservice_task_fake.notify_calls);
+}
+
+static void test_notify_unknown_or_unreadable_path_is_ignored(void) {
+    control_test_use_table();
+    reset_notify_fake();
+
+    controlservice_notify("test.missing");
+    controlservice_notify("test.u8_w");
+    controlservice_notify(NULL);
+    TEST_ASSERT_EQ_INT(3u, controlservice_notify_get_ignored());
+    TEST_ASSERT_EQ_INT(0u, g_controlservice_task_fake.notifications);
+}
+
+static void test_notify_stays_pending_while_the_handler_is_busy(void) {
+    control_test_use_table();
+    reset_notify_fake();
+
+    g_controlservice_task_fake.notify_busy = true;
+    controlservice_notify("test.u8_rw");
+    controlservice_task_fake_run_until_blocked();
+    TEST_ASSERT_EQ_INT(1u, g_controlservice_task_fake.notify_calls);
+    TEST_ASSERT_EQ_INT(0u, g_controlservice_task_fake.notify_taken);
+
+    /* The value changes meanwhile: the latest one is sent. */
+    control_test_u8_rw = 4u;
+    g_controlservice_task_fake.notify_busy = false;
+    controlservice_notify_handler_ready();
+    controlservice_task_fake_run_until_blocked();
+    TEST_ASSERT_EQ_INT(1u, g_controlservice_task_fake.notify_taken);
+    expect_notify_u8("test.u8_rw", 4u);
+}
+
+static void test_set_that_notifies_answers_before_the_notify(void) {
+    uint8_t request[64];
+    const uint8_t value = 5u;
+    const uint8_t expected[] = { CONTROLSERVICE_OP_OK, 0xb0 };
+
+    control_test_use_table();
+    reset_notify_fake();
+    task_expect(request,
+                make_set(request, 0xb0, "test.u8_notify",
+                         CONTROLSERVICE_VALUE_TYPE_U8, &value, 1u),
+                expected, sizeof(expected));
+    TEST_ASSERT_EQ_INT(2u, g_controlservice_task_fake.order_len);
+    TEST_ASSERT_BYTES_EQ((const uint8_t *)"RN",
+                         (const uint8_t *)g_controlservice_task_fake.order, 2u);
+    /* The SET does not notify its own path, only the one it changed. */
+    TEST_ASSERT_EQ_INT(1u, g_controlservice_task_fake.notify_taken);
+    expect_notify_u8("test.u8_r", 5u);
+}
+
+static void test_notify_with_a_failing_get_is_dropped(void) {
+    control_test_use_table();
+    reset_notify_fake();
+
+    control_test_error_code = CONTROLSERVICE_ERROR_BUSY;
+    controlservice_notify("test.error_fn");
+    controlservice_notify("test.u8_rw");
+    controlservice_task_fake_run_until_blocked();
+    TEST_ASSERT_EQ_INT(1u, controlservice_notify_get_dropped());
+    TEST_ASSERT_EQ_INT(1u, g_controlservice_task_fake.notify_taken);
+    expect_notify_u8("test.u8_rw", 1u);
+}
+
+static void test_notify_too_large_for_a_message_is_dropped(void) {
+    control_test_use_table();
+    reset_notify_fake();
+
+    control_test_string_len = 100u;
+    controlservice_notify("test.string_fn");
+    controlservice_task_fake_run_until_blocked();
+    TEST_ASSERT_EQ_INT(1u, controlservice_notify_get_dropped());
+    TEST_ASSERT_EQ_INT(0u, g_controlservice_task_fake.notify_calls);
+}
+
+static void test_notify_sends_every_pending_path(void) {
+    control_test_use_table();
+    reset_notify_fake();
+
+    controlservice_notify("test.u8_rw");
+    controlservice_notify("test.bool_rw");
+    controlservice_notify("test.u8_r");
+    controlservice_task_fake_run_until_blocked();
+    TEST_ASSERT_EQ_INT(3u, g_controlservice_task_fake.notify_taken);
+}
+
+static void test_notify_takes_paths_in_turn(void) {
+    size_t first = 0u;
+    size_t second = 0u;
+    size_t third = 0u;
+
+    control_test_use_table();
+    reset_notify_fake();
+
+    /* A path whose NOTIFY is put back, because the handler was busy, does
+     * not keep another pending path waiting. */
+    controlservice_notify("test.u8_rw");
+    controlservice_notify("test.bool_rw");
+    TEST_ASSERT_TRUE(controlservice_notify_take(&first));
+    controlservice_notify_restore(first);
+    TEST_ASSERT_TRUE(controlservice_notify_take(&second));
+    TEST_ASSERT_TRUE(second != first);
+    TEST_ASSERT_TRUE(controlservice_notify_take(&third));
+    TEST_ASSERT_EQ_INT(first, third);
+    TEST_ASSERT_TRUE(!controlservice_notify_take(&third));
+}
+
 int main(void) {
     /* Must run first: the registry has not been given a table yet. */
     test_no_table_answers_unknown_path();
@@ -1136,6 +1304,15 @@ int main(void) {
     test_task_request_buffer_size();
     test_task_response_capacity();
     test_task_request_sequence_and_request_id_wrap();
+    test_notify_waits_for_a_notify_handler();
+    test_notify_sends_the_latest_value_once();
+    test_notify_unknown_or_unreadable_path_is_ignored();
+    test_notify_stays_pending_while_the_handler_is_busy();
+    test_set_that_notifies_answers_before_the_notify();
+    test_notify_with_a_failing_get_is_dropped();
+    test_notify_too_large_for_a_message_is_dropped();
+    test_notify_sends_every_pending_path();
+    test_notify_takes_paths_in_turn();
 
     /* An empty table again answers unknown_path. */
     controlservice_init_registry(NULL, 0u);

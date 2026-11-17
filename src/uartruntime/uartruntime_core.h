@@ -44,6 +44,14 @@ typedef struct uartruntime_core_t {
     bool control_response_pending;
     bool control_response_waiting_for_tx_ack;
     bool control_credit_replenish_pending;
+    /* One NOTIFY from the Control Service, sent when no request or response
+     * is in progress. It is not tied to a request, so it survives a new Link
+     * session. */
+    uint8_t pending_control_notify[UARTLINK_NORMAL_MAX_PAYLOAD];
+    uint16_t pending_control_notify_len;
+    bool control_notify_pending;
+    bool control_notify_waiting_for_tx_ack;
+    uint32_t control_notify_dropped;
     /* A request is with the Control Service, from the hand-over until its
      * response is submitted. It survives a new Link session. */
     bool control_request_in_progress;
@@ -81,6 +89,16 @@ uartruntime_core_tx_result_t uartruntime_core_send_try(
 void uartruntime_core_submit_control_response(uartruntime_core_t *runtime,
                                               const uint8_t *response,
                                               size_t response_len);
+
+/*
+ * Takes one NOTIFY message from the Control Service. Returns false, without
+ * taking it, while the previous one has not been handed to the transport;
+ * controlservice_notify_handler_ready() is called when it has. A message larger
+ * than the negotiated payload is dropped and counted, and true is returned.
+ */
+bool uartruntime_core_submit_control_notify(uartruntime_core_t *runtime,
+                                            const uint8_t *message,
+                                            size_t message_len);
 
 /* Records loss of RX stream integrity and faults an Active link. */
 void uartruntime_core_note_rx_overflow(uartruntime_core_t *runtime);
