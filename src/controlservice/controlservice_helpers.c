@@ -1,4 +1,5 @@
 #include "controlservice_helpers.h"
+#include "controlservice.h"
 #include "controlservice_protocol.h"
 
 /* One get and one set function per value type, written out so that each can
@@ -120,6 +121,19 @@ uint8_t controlservice_set_var_i32(void *ctx, const controlservice_value_t *in)
 
 /* Variable with a range: ctx points to a controlservice_range_t. */
 
+/* Say which limit value is outside of, as the detail of the error. */
+static uint8_t out_of_range(int64_t value, const controlservice_range_t *range)
+{
+    if (value < range->min) {
+        controlservice_error_detail("%lld < min %lld", (long long)value,
+                                    (long long)range->min);
+    } else {
+        controlservice_error_detail("%lld > max %lld", (long long)value,
+                                    (long long)range->max);
+    }
+    return CONTROLSERVICE_ERROR_INVALID_VALUE;
+}
+
 uint8_t controlservice_get_range_bool(const void *ctx, controlservice_value_t *out)
 {
     const controlservice_range_t *range = ctx;
@@ -135,7 +149,7 @@ uint8_t controlservice_set_range_bool(void *ctx, const controlservice_value_t *i
     bool *var = range->var;
 
     if (in->b < range->min || in->b > range->max) {
-        return CONTROLSERVICE_ERROR_INVALID_VALUE;
+        return out_of_range(in->b, range);
     }
     *var = in->b;
     return 0;
@@ -156,7 +170,7 @@ uint8_t controlservice_set_range_u8(void *ctx, const controlservice_value_t *in)
     uint8_t *var = range->var;
 
     if (in->u8 < range->min || in->u8 > range->max) {
-        return CONTROLSERVICE_ERROR_INVALID_VALUE;
+        return out_of_range(in->u8, range);
     }
     *var = in->u8;
     return 0;
@@ -177,7 +191,7 @@ uint8_t controlservice_set_range_i8(void *ctx, const controlservice_value_t *in)
     int8_t *var = range->var;
 
     if (in->i8 < range->min || in->i8 > range->max) {
-        return CONTROLSERVICE_ERROR_INVALID_VALUE;
+        return out_of_range(in->i8, range);
     }
     *var = in->i8;
     return 0;
@@ -198,7 +212,7 @@ uint8_t controlservice_set_range_u16(void *ctx, const controlservice_value_t *in
     uint16_t *var = range->var;
 
     if (in->u16 < range->min || in->u16 > range->max) {
-        return CONTROLSERVICE_ERROR_INVALID_VALUE;
+        return out_of_range(in->u16, range);
     }
     *var = in->u16;
     return 0;
@@ -219,7 +233,7 @@ uint8_t controlservice_set_range_i16(void *ctx, const controlservice_value_t *in
     int16_t *var = range->var;
 
     if (in->i16 < range->min || in->i16 > range->max) {
-        return CONTROLSERVICE_ERROR_INVALID_VALUE;
+        return out_of_range(in->i16, range);
     }
     *var = in->i16;
     return 0;
@@ -240,7 +254,7 @@ uint8_t controlservice_set_range_u32(void *ctx, const controlservice_value_t *in
     uint32_t *var = range->var;
 
     if (in->u32 < range->min || in->u32 > range->max) {
-        return CONTROLSERVICE_ERROR_INVALID_VALUE;
+        return out_of_range(in->u32, range);
     }
     *var = in->u32;
     return 0;
@@ -261,7 +275,7 @@ uint8_t controlservice_set_range_i32(void *ctx, const controlservice_value_t *in
     int32_t *var = range->var;
 
     if (in->i32 < range->min || in->i32 > range->max) {
-        return CONTROLSERVICE_ERROR_INVALID_VALUE;
+        return out_of_range(in->i32, range);
     }
     *var = in->i32;
     return 0;

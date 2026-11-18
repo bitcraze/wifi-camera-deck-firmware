@@ -42,6 +42,25 @@
 #define CONTROL_DEBUG(var_) CONTROL_VAR("debug." #var_, var_, RW)
 
 /**
+ * @brief Give a reason for the error that a get or set function returns.
+ *
+ * Call it from a get or set function, just before it returns an error code.
+ * The text is sent as the detail of the ERROR response, so the client can
+ * show why the request failed. It is formatted like printf() and cut to
+ * fit in the response (60 bytes with the 64-byte message limit), never
+ * inside a UTF-8 character.
+ *
+ * The detail is cleared before each request. It is ignored when the function
+ * returns 0, and a call outside a get or set function does nothing.
+ *
+ * Example: controlservice_error_detail("stop the stream first");
+ *
+ * @param fmt printf() format of the text, followed by its arguments.
+ */
+void controlservice_error_detail(const char *fmt, ...)
+    __attribute__((format(printf, 1, 2)));
+
+/**
  * @brief Initialize the control service.
  *
  * Call this once before the first request is handled. Until then every

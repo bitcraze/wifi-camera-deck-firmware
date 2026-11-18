@@ -19,6 +19,7 @@ uint8_t control_test_error_code;
 uint8_t control_test_error_value;
 unsigned int control_test_error_get_calls;
 unsigned int control_test_error_set_calls;
+const char *control_test_error_detail;
 
 static uint8_t s_string[UINT8_MAX];
 
@@ -55,6 +56,9 @@ uint8_t control_test_get_error(const void *ctx, controlservice_value_t *out)
 {
     (void)ctx;
     control_test_error_get_calls++;
+    if (control_test_error_detail != NULL) {
+        controlservice_error_detail("%s", control_test_error_detail);
+    }
     if (control_test_error_code != 0u) {
         return control_test_error_code;
     }
@@ -66,6 +70,9 @@ uint8_t control_test_set_error(void *ctx, const controlservice_value_t *in)
 {
     (void)ctx;
     control_test_error_set_calls++;
+    if (control_test_error_detail != NULL) {
+        controlservice_error_detail("%s", control_test_error_detail);
+    }
     if (control_test_error_code != 0u) {
         return control_test_error_code;
     }
@@ -129,6 +136,7 @@ void control_test_reset(void)
     control_test_error_value = 0u;
     control_test_error_get_calls = 0u;
     control_test_error_set_calls = 0u;
+    control_test_error_detail = NULL;
     memset(s_string, 'a', sizeof(s_string));
 }
 
