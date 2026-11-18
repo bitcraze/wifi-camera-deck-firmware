@@ -131,11 +131,16 @@ return its error codes. `controlservice_helpers.h` must be reachable
 from `controlservice.h`, because the registration macros expand in the file
 that uses them. `controlservice_registry.h` is not reachable from
 `controlservice.h`, so the registry is not part of the public interface.
+`controlservice_error.h` is not reachable from `controlservice.h` either: a get
+or set function sets the [error detail](#error-detail) with
+`controlservice_error_detail()`, which is declared in `controlservice.h`, and
+only `controlservice.c` uses the functions that clear, read and cut it.
 
 ```mermaid
 flowchart TB
     META["controlservice_meta"]
     CS["controlservice"]
+    ERR["controlservice_error"]
     REG["controlservice_registry"]
     HELP["controlservice_helpers"]
     ENTRY["controlservice_entry"]
@@ -150,7 +155,10 @@ flowchart TB
     CS --> VAL
     CS --> PROTO
     CS -.-> REG
+    CS -.-> ERR
+    ERR -.-> CS
     REG --> ENTRY
+    HELP -.-> CS
     HELP -.-> PROTO
     HELP --> VAL
     ENTRY --> VAL
@@ -178,6 +186,7 @@ flowchart LR
         REG["controlservice_registry.c"]
         VAR["controlservice_helpers.c"]
         META["controlservice_meta.c"]
+        ERR["controlservice_error.c"]
     end
 
     TABLE[("Entry table,<br/>collected by the linker script")]
@@ -193,6 +202,9 @@ flowchart LR
     CS -->|"controlservice_decode_value()<br/>controlservice_encode_value()"| VAL
     CS -->|"controlservice_find_entry()"| REG
     CS -->|"controlservice_init_registry()"| REG
+    CS -->|"controlservice_error_detail_begin()<br/>controlservice_error_detail_end()<br/>controlservice_error_detail_get()<br/>controlservice_utf8_prefix_len()<br/>controlservice_error_detail()"| ERR
+    VAR -->|"controlservice_error_detail()"| ERR
+    OWN -->|"controlservice_error_detail()"| ERR
     CS ==>|"g_controlservice_start<br/>g_controlservice_end"| TABLE
     REG ==>|"finds the entry"| TABLE
 
@@ -926,6 +938,9 @@ and host tests:
 | Lookup and handler logic | Host test | The registry is given a pointer and a count, so it can be tested with hand-written tables |
 | Get and set functions for variables return only `0` or `invalid_value` | Host test | Each function is called with values inside and outside its range |
 | Macros produce one sorted table with no gaps | Host test | One test registers paths with the macros and is linked with a linker script fragment |
+| The longest error detail fills an `ERROR` response with the message limit | Compile time | `_Static_assert` in `controlservice.c` that `CONTROLSERVICE_ERROR_DETAIL_MAX_BYTES` is `CONTROLSERVICE_MAX_MESSAGE_BYTES` minus the four bytes before the detail |
+| The [error detail](#error-detail) is sent with the error of a get or set function, is ignored on success and outside a request, and is cleared per request | Host test | Get and set functions that set a detail and return an error code or `0` |
+| The error detail is cut to 60 bytes and to the response capacity, never inside a UTF-8 character | Host test | Long details, with multi-byte characters at the cut, and responses with a small capacity |
 
 The build step is a shell script, `scripts/check-control-paths.sh`. It runs as
 a pre-link command in the project's `CMakeLists.txt`, just before the firmware
