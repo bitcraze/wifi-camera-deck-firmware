@@ -2,7 +2,6 @@
 #include "app_config.h"
 #include "wifi.h"
 #include "camera.h"
-#include "controlservice.h" // Only for testing. Remove.
 #include "udp_registration.h"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -30,11 +29,6 @@ static TaskHandle_t mjpegstreamer_task_handle;
 static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t http_frame_buf[MAX_JPEG_FRAME_SIZE];
 
 static uint8_t current_fps_divider   = 1;
-
-// Only for testing. Remove.
-static uint8_t s_max_mjpeg_quality = 60;
-CONTROL_VAR("stream.mjpeg_quality", current_mjpeg_quality, R);
-CONTROL_RANGE("stream.max_mjpeg_quality", s_max_mjpeg_quality, 10, 100);
 
 extern struct stats_ lwip_stats;
 
