@@ -8,6 +8,16 @@ Schema Modules are out of scope for now. The only exception is that
 `meta.schema_modules` is provided and returns an empty table, see
 [The `meta.schema_modules` entry](#the-metaschema_modules-entry).
 
+The deck sends `NOTIFY` messages, see [Notification design](#notification-design).
+`NOTIFY` is not part of version `0.0` of the
+[Control Service protocol](common/control-service.md), which otherwise
+describes what the deck implements. Everything else in this document is
+version `0.0`. The protocol does not say what a `0.0` client does with a
+`NOTIFY`. The Crazyflie firmware classifies every message with a kind of
+`0xc0` or above as unsolicited and drops it after it has taken it from its
+receive slot (`syslink2_control_service.c`), so a `NOTIFY` does not disturb
+its requests.
+
 ## Definitions
 
 **Component**:
@@ -36,10 +46,13 @@ registration macros use it.
 
 The Control Service exposes values in the firmware to a client as paths, e.g.
 `stream.mjpeg_quality`. A client reads a value with `GET` and writes it with
-`SET`. The design has two parts: 
+`SET`. The deck tells the client that a value changed with `NOTIFY`. The
+design has three parts:
 
 - the request path, which every request passes
-through at runtime, and 
+through at runtime,
+- the notification path, which sends a `NOTIFY` when application code says
+that a value changed, and
 - registration, which builds the entry table at
 build time.
 
@@ -66,6 +79,17 @@ They are synchronous and may block, for example on an I2C transfer, without
 delaying the UART Link. See
 [Guidelines for implementing get and set functions](#guidelines-for-implementing-get-and-set-functions).
 
+### Notification path
+
+Code that changes a value calls `controlservice_notify(path)`. It marks the
+entry as changed and wakes the control task, and never blocks. Between
+requests, the control task reads the current value with the get function of
+the entry, builds a `NOTIFY` message and hands it to the runtime through the
+notify handler. `main.c` sets `uartruntime_submit_control_notify()` as the
+notify handler with `controlservice_set_notify_handler()`. The runtime sends
+the `NOTIFY` on the Control Service handle when no request or response is in
+progress. See [Notification design](#notification-design) for the details.
+
 ### Registration
 
 A path is registered in application code with one of the registration
@@ -89,10 +113,10 @@ These are the components that are involved in the control service:
 
 | Component | Part of the design |
 | --- | --- |
-| `uartlink`, `uartruntime` | [Link dispatch](#link-dispatch). `uartruntime_core.c` calls `controlservice_submit_request()`. `uartruntime.c` provides `uartruntime_submit_control_response()`, which `main.c` sets as the response handler. The dependency goes one way: the runtime depends on the Control Service, not the other way around. |
-| `controlservice` | The request design and the registration design: the control task, message parsing, value encoding and decoding, the registry, the handlers, the get and set functions for variables and the registration macros. |
-| A component that owns a value, e.g. `mjpegstreamer` | The registration line for the value, next to the code that owns it. |
-| `main.c` | Calls `controlservice_init()` and `controlservice_start()`, see [Linking](#linking) and [The control task](#the-control-task). Wires the runtime to the Control Service: sets `uartruntime_submit_control_response()` as the response handler with `controlservice_set_response_handler()`, before `uartruntime_start()`, see [Link dispatch](#link-dispatch). |
+| `uartlink`, `uartruntime` | [Link dispatch](#link-dispatch) and the sending of `NOTIFY` messages, see [Notification design](#notification-design). `uartruntime_core.c` calls `controlservice_submit_request()` and `controlservice_notify_handler_ready()`. `uartruntime.c` provides `uartruntime_submit_control_response()`, which `main.c` sets as the response handler, and `uartruntime_submit_control_notify()`, which `main.c` sets as the notify handler. The dependency goes one way: the runtime depends on the Control Service, not the other way around. |
+| `controlservice` | The request design, the notification design and the registration design: the control task, message parsing, value encoding and decoding, the registry, the handlers, the notification flags, the get and set functions for variables and the registration macros. |
+| A component that owns a value, e.g. `mjpegstreamer` | The registration line for the value, next to the code that owns it, and the calls of `controlservice_notify()` where the value changes. |
+| `main.c` | Calls `controlservice_init()` and `controlservice_start()`, see [Linking](#linking) and [The control task](#the-control-task). Wires the runtime to the Control Service: sets `uartruntime_submit_control_response()` as the response handler with `controlservice_set_response_handler()` and `uartruntime_submit_control_notify()` as the notify handler with `controlservice_set_notify_handler()`, before `uartruntime_start()`, see [Link dispatch](#link-dispatch). |
 
 Two parts of the [entry table](#entry-table) are outside `src`: the linker
 script `bsp/camera_deck/qcc743_flash.ld` collects the entries into the table,
@@ -104,14 +128,14 @@ The units of [src/controlservice/](../../src/controlservice/):
 
 | Unit | Content |
 | --- | --- |
-| `controlservice` | The header is the public interface: the four registration macros, `controlservice_init()`, `controlservice_start()`, `controlservice_response_handler_t`, `controlservice_set_response_handler()`, `controlservice_submit_request()` and `controlservice_handle_request_message()`. The source file has [message parsing](#control-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), `controlservice_init()`, which gives the entry table of the linker script to the registry, and [the control task](#the-control-task): `controlservice_start()`, `controlservice_set_response_handler()`, `controlservice_submit_request()`, the request buffer and the task that calls `controlservice_handle_request_message()` and hands the response to the response handler. It is the only unit of the component that uses FreeRTOS. |
+| `controlservice` | The header is the public interface: the four registration macros, `controlservice_init()`, `controlservice_start()`, `controlservice_response_handler_t`, `controlservice_set_response_handler()`, `controlservice_submit_request()`, `controlservice_handle_request_message()`, `controlservice_error_detail()`, `controlservice_notify()`, `controlservice_notify_handler_t`, `controlservice_set_notify_handler()` and `controlservice_notify_handler_ready()`. The source file has [message parsing](#control-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), `controlservice_init()`, which gives the entry table of the linker script to the registry and clears the notification flags, and [the control task](#the-control-task): `controlservice_start()`, `controlservice_set_response_handler()`, `controlservice_submit_request()`, `controlservice_set_notify_handler()`, `controlservice_notify_handler_ready()`, `controlservice_wake_task()`, the request buffer, the `NOTIFY` message buffer and the task that calls `controlservice_handle_request_message()`, hands the response to the response handler and then hands pending `NOTIFY` messages to the notify handler. It and `controlservice_notify` are the units of the component that use FreeRTOS: this unit for the task, `controlservice_notify` for critical sections around the flags. |
 | `controlservice_protocol` | Header only. The operation codes and error codes of the [Control Service protocol](common/control-service.md), which is their source of truth. |
 | `controlservice_value` | The value type codes, `controlservice_value_t` and [value encoding and decoding](#value-encoding-and-decoding). |
 | `controlservice_entry` | Header only. The signatures of the get and set functions (`controlservice_get_fn_t` and `controlservice_set_fn_t`) and `controlservice_entry_t`, see [Entries](#entries). The registration macros, the registry and the GET and SET handlers all use the entry, so it has a header of its own. |
-| `controlservice_registry` | The [registry](#registry): `controlservice_init_registry()` and `controlservice_find_entry()`. The header is shared by the files of the component and the host tests. |
+| `controlservice_registry` | The [registry](#registry): `controlservice_init_registry()` and `controlservice_find_entry()`, and for the notification flags `controlservice_entry_count()`, `controlservice_entry_at()` and `controlservice_entry_index()`, which map between an entry and its index in the table. The header is shared by the files of the component and the host tests. |
 | `controlservice_helpers` | The header has what the registration macros expand to: the entry macro `CONTROL`, the `_Generic` tables, `controlservice_range_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables refer to. |
 | `controlservice_meta` | The `meta.schema_modules` entry and its get function. The header is shared with the host tests. |
-| `controlservice_notify` | The [notification](#notification-design) flags: `controlservice_notify()`, declared in `controlservice.h`, and the functions the control task uses to take a flag and build the `NOTIFY` message. |
+| `controlservice_notify` | The [notification](#notification-design) flags: `controlservice_notify()`, declared in `controlservice.h`, and the functions the control task uses to take a flag and build the `NOTIFY` message: `controlservice_notify_reset()`, `controlservice_notify_take()`, `controlservice_notify_restore()` and `controlservice_notify_build()`, and the counters `controlservice_notify_get_ignored()` and `controlservice_notify_get_dropped()`. The header also declares `controlservice_wake_task()`, which `controlservice.c` implements. The header is shared by `controlservice.c` and the host tests. |
 | `controlservice_error` | The [error detail](#error-detail) of the current request: `controlservice_error_detail()`, declared in `controlservice.h`, and the functions the handlers use to clear, read and cut it. |
 
 ### Compile dependencies
@@ -136,12 +160,17 @@ that uses them. `controlservice_registry.h` is not reachable from
 or set function sets the [error detail](#error-detail) with
 `controlservice_error_detail()`, which is declared in `controlservice.h`, and
 only `controlservice.c` uses the functions that clear, read and cut it.
+`controlservice_notify.h` is not reachable from `controlservice.h` either:
+application code calls `controlservice_notify()`, which is declared in
+`controlservice.h`, and only `controlservice.c` and the host tests use the
+functions that take, restore and build a notification.
 
 ```mermaid
 flowchart TB
     META["controlservice_meta"]
     CS["controlservice"]
     ERR["controlservice_error"]
+    NOTIFY["controlservice_notify"]
     REG["controlservice_registry"]
     HELP["controlservice_helpers"]
     ENTRY["controlservice_entry"]
@@ -158,6 +187,9 @@ flowchart TB
     CS -.-> REG
     CS -.-> ERR
     ERR -.-> CS
+    CS -.-> NOTIFY
+    NOTIFY -.-> CS
+    NOTIFY -.-> REG
     REG --> ENTRY
     HELP -.-> CS
     HELP -.-> PROTO
@@ -171,7 +203,7 @@ The units and components depend on each other and on the other components as fol
 solid arrow is a function call by name. A dashed arrow is a dependency through
 an entry: either a registration macro that places the entry in the entry table
 at build time, or a call through the `get_fn` or `set_fn` pointer of the
-entry, or a call through the response handler pointer. A thick arrow is
+entry, or a call through the response handler or notify handler pointer. A thick arrow is
 direct access to the entry table: either through the
 symbols of the linker script, or through a pointer to the table.
 
@@ -188,6 +220,7 @@ flowchart LR
         VAR["controlservice_helpers.c"]
         META["controlservice_meta.c"]
         ERR["controlservice_error.c"]
+        NOTIFY["controlservice_notify.c"]
     end
 
     TABLE[("Entry table,<br/>collected by the linker script")]
@@ -197,8 +230,10 @@ flowchart LR
     end
 
     RT -->|"controlservice_submit_request()"| CS
+    RT -->|"controlservice_notify_handler_ready()"| CS
     CS -.->|"response handler<br/>(uartruntime_submit_control_response)"| RTT
-    MAIN -->|"controlservice_init()<br/>controlservice_start()<br/>controlservice_set_response_handler()"| CS
+    CS -.->|"notify handler<br/>(uartruntime_submit_control_notify)"| RTT
+    MAIN -->|"controlservice_init()<br/>controlservice_start()<br/>controlservice_set_response_handler()<br/>controlservice_set_notify_handler()"| CS
 
     CS -->|"controlservice_decode_value()<br/>controlservice_encode_value()"| VAL
     CS -->|"controlservice_find_entry()"| REG
@@ -206,6 +241,11 @@ flowchart LR
     CS -->|"controlservice_error_detail_begin()<br/>controlservice_error_detail_end()<br/>controlservice_error_detail_get()<br/>controlservice_utf8_prefix_len()<br/>controlservice_error_detail()"| ERR
     VAR -->|"controlservice_error_detail()"| ERR
     OWN -->|"controlservice_error_detail()"| ERR
+    OWN -->|"controlservice_notify()"| NOTIFY
+    NOTIFY -->|"controlservice_wake_task()"| CS
+    CS -->|"controlservice_notify_reset()<br/>controlservice_notify_take()<br/>controlservice_notify_restore()<br/>controlservice_notify_build()"| NOTIFY
+    NOTIFY -->|"controlservice_find_entry()<br/>controlservice_entry_count()<br/>controlservice_entry_at()<br/>controlservice_entry_index()"| REG
+    NOTIFY -->|"controlservice_encode_value()"| VAL
     CS ==>|"g_controlservice_start<br/>g_controlservice_end"| TABLE
     REG ==>|"finds the entry"| TABLE
 
@@ -215,6 +255,7 @@ flowchart LR
     CS -.->|"get_fn, set_fn<br/>(CONTROL_VAR, CONTROL_RANGE)"| VAR
     CS -.->|"get_fn, set_fn<br/>(CONTROL_FN)"| OWN
     CS -.->|"get_fn<br/>(meta.schema_modules)"| META
+    NOTIFY -.->|"get_fn<br/>(for the NOTIFY value)"| OWN
     VAR -.->|"reads and writes the variable<br/>through ctx"| OWN
 ```
 
@@ -282,6 +323,57 @@ A step that fails ends the request with an ERROR response instead. For an
 entry registered with `CONTROL_FN`, the get and set functions are in the file
 that registers the entry, and `controlservice_helpers.c` is not involved.
 
+A `NOTIFY` goes through the files as follows, for a set function that changes
+another path. The `NOTIFY` is handed over after the `OK`:
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    box uartruntime
+        participant RT as uartruntime_core.c
+        participant RTT as uartruntime.c
+    end
+    box controlservice
+        participant CS as controlservice.c
+        participant NOT as controlservice_notify.c
+        participant REG as controlservice_registry.c
+        participant VAL as controlservice_value.c
+    end
+    box Component that owns the value
+        participant OWN as File that registers the entry
+    end
+
+    Note over CS: control task handles a SET
+    CS->>OWN: set_fn of the entry
+    OWN->>NOT: controlservice_notify("other.path")
+    NOT->>REG: controlservice_find_entry()
+    REG-->>NOT: entry
+    Note over NOT: sets the pending flag of the entry
+    NOT->>CS: controlservice_wake_task()
+    OWN-->>CS: no error
+    CS->>RTT: response handler: uartruntime_submit_control_response()
+    Note over CS: no request in progress:<br/>send pending notifications
+    CS->>NOT: controlservice_notify_take()
+    NOT-->>CS: index of the entry, flag cleared
+    CS->>NOT: controlservice_notify_build()
+    NOT->>REG: controlservice_entry_at()
+    NOT->>OWN: get_fn of the entry
+    OWN-->>NOT: controlservice_value_t
+    NOT->>VAL: controlservice_encode_value()
+    NOT-->>CS: NOTIFY message
+    CS->>RTT: notify handler: uartruntime_submit_control_notify()
+    RTT-->>CS: true (taken)
+    Note over RT: sends the response first,<br/>then the NOTIFY when no<br/>response is owed
+    RT-->>C: Link unit with the response
+    RT-->>C: Link unit with the NOTIFY
+    RT->>CS: controlservice_notify_handler_ready()<br/>after the TX ack of the NOTIFY
+```
+
+When the notify handler returns false, because the runtime still holds the
+previous `NOTIFY`, the control task restores the flag with
+`controlservice_notify_restore()` and waits. The runtime wakes it again with
+`controlservice_notify_handler_ready()`.
+
 ## Request design
 
 This is the overview of the request:
@@ -303,7 +395,9 @@ UART Link unit
 - [Link dispatch](#link-dispatch) hands each Link unit for the Control
   Service handle to the Control Service and sends back the response.
 - [The control task](#the-control-task) handles one request at a time, from
-  message parsing to the response, outside the UART runtime.
+  message parsing to the response, outside the UART runtime. Between
+  requests, it also sends the pending `NOTIFY` messages, see
+  [Notification design](#notification-design).
 - [Message parsing](#control-service-message-parsing) turns the bytes into
   an `(operation, request_id, path, value)` tuple and routes by operation. It
   does not know which paths exist.
@@ -339,18 +433,22 @@ the request is handled.
 The control task does not call the runtime by name. `main.c` wires the two
 together: it sets `uartruntime_submit_control_response()` as the response
 handler of the Control Service with `controlservice_set_response_handler()`,
-after `uartruntime_init()` and before `uartruntime_start()`:
+and `uartruntime_submit_control_notify()` as the notify handler with
+`controlservice_set_notify_handler()`, after `uartruntime_init()` and before
+`uartruntime_start()`:
 
 ```c
 controlservice_set_response_handler(uartruntime_submit_control_response);
+controlservice_set_notify_handler(uartruntime_submit_control_notify);
 uartruntime_start();
 ```
 
-The handler is then set before the first request can arrive, so the handler
-pointer needs no lock. Until a handler is set,
-`controlservice_submit_request()` refuses every request. Without
-`CONFIG_ENABLE_UART_RUNTIME`, no handler is set, and nothing submits
-requests.
+The handlers are then set before the first request can arrive, so the handler
+pointers need no lock. Until a response handler is set,
+`controlservice_submit_request()` refuses every request. Until a notify
+handler is set, notifications stay pending. Without
+`CONFIG_ENABLE_UART_RUNTIME`, no handler is set, nothing submits requests and
+no `NOTIFY` is sent.
 
 When the control task has a response, it calls the response handler,
 `uartruntime_submit_control_response()`. That function takes the runtime lock
@@ -364,7 +462,9 @@ is not sent; the RX slot is released at once, see
 With one RX slot, at most one Control request exists in the deck at any time:
 in the request buffer, in the control task, or as a pending response in the
 runtime. The Control Service therefore needs one request buffer, and the
-runtime one pending response.
+runtime one pending response. For notifications, the Control Service has one
+`NOTIFY` message buffer and the runtime one pending `NOTIFY`, see
+[Notification design](#notification-design).
 
 `controlservice_submit_request()` refuses a request while the previous one is
 still being handled. That cannot happen while the client respects its credit,
@@ -401,6 +501,16 @@ the runtime also has to handle the request that is still in progress:
 The first Control request in a new session therefore waits until the get or
 set function of the old request has returned.
 
+A new session also affects the `NOTIFY` that the runtime holds:
+
+- A `NOTIFY` that is pending, not yet handed to the transport, is kept and
+  sent in the new session. It is the current value of a path, whatever the
+  session.
+- A `NOTIFY` that was handed to the transport but not yet acknowledged is lost
+  with the old session. The runtime calls
+  `controlservice_notify_handler_ready()`, so the control task can hand over
+  the next one. The value is not sent again until the path is notified again.
+
 ### The control task
 
 The control task is owned by the `controlservice` component. Following
@@ -411,15 +521,31 @@ the component has one init function and one start function:
   [Linking](#linking).
 - `controlservice_start()` creates the control task.
 
-`main.c` calls both, and sets the response handler, before
-`uartruntime_start()`, so the task exists before the first request can
+`controlservice_init()` also clears the notification flags.
+
+`main.c` calls both, and sets the response handler and the notify handler,
+before `uartruntime_start()`, so the task exists before the first request can
 arrive.
 
-The control task waits for a notification from
-`controlservice_submit_request()`. It then calls
-`controlservice_handle_request_message()` with the request buffer, hands the
-response to the response handler, see [Link dispatch](#link-dispatch), and
-waits for the next request. It handles one request at a time.
+The control task waits for a FreeRTOS task notification. Three functions wake
+it:
+
+- `controlservice_submit_request()`, when a request arrives
+- `controlservice_notify()`, when a path is marked as changed
+- `controlservice_notify_handler_ready()`, when the runtime can take the next
+  `NOTIFY`
+
+When it wakes up, the task first handles the request in progress, if there is
+one: it calls `controlservice_handle_request_message()` with the request
+buffer and hands the response to the response handler, see
+[Link dispatch](#link-dispatch). It handles one request at a time. It then
+sends the pending notifications, see
+[Notification design](#notification-design), until none is pending, the
+notify handler is busy, or a new request arrives. A new request stops the
+loop, so a request never waits for more than one `NOTIFY` to be built.
+`controlservice_wake_task()` does nothing before the task is created, so
+`controlservice_notify()` may be called before `controlservice_start()`; the
+flag then stays set until the task runs.
 
 The task calls the response handler exactly once for every
 request that `controlservice_submit_request()` accepted. A request that is
@@ -441,7 +567,8 @@ therefore:
 time.
 
 The stack size is decided in the implementation. The stack must have room for
-the deepest get or set function.
+the deepest get or set function. Get functions also run when a `NOTIFY` is
+built, from `controlservice_notify_build()`.
 
 `controlservice_handle_request_message()` itself does not change. It is still
 called with a request, a response buffer and a capacity, and the host tests
@@ -629,8 +756,15 @@ static uint8_t set_resolution(void *ctx, const controlservice_value_t *in)
   cannot keep the others waiting.
 - The flag is cleared before the value is read, so a change during the read
   sets it again and is not lost.
-- A get function that fails, or a value that does not fit in a message, drops
-  that notification. It is counted and printed on the console.
+- A get function that fails, or a value that does not fit in
+  `CONTROLSERVICE_MAX_MESSAGE_BYTES`, drops that notification. It is counted
+  in `controlservice_notify_get_dropped()` and printed on the console. A get
+  function that runs for a `NOTIFY` runs outside a request, so an
+  [error detail](#error-detail) that it sets is discarded; only the error code
+  is printed.
+- An unknown path, a path without a get function and a path past
+  `CONTROLSERVICE_NOTIFY_MAX_ENTRIES` are counted in
+  `controlservice_notify_get_ignored()`. They are not printed.
 - A `SET` does not notify its own path: its `OK` confirms the value. A set
   function that changes other paths, or stores another value than the one it
   received, notifies them. Their `NOTIFY` messages are sent after the `OK`.
@@ -645,7 +779,45 @@ meanwhile waits for at most one frame. When the `NOTIFY` is with the
 transport, the runtime calls `controlservice_notify_handler_ready()` and the
 control task builds the next one. A `NOTIFY` that is held when a new Link
 session starts is kept: it is the current value of a path, whatever the
-session.
+session. A `NOTIFY` that was already with the transport is lost, see
+[Link re-established during a request](#link-re-established-during-a-request).
+
+The `NOTIFY` message is built in a buffer of
+`CONTROLSERVICE_MAX_MESSAGE_BYTES`, not of the negotiated payload, because the
+Control Service does not know the negotiated payload. The runtime checks the
+size when it sends: a `NOTIFY` that is longer than the negotiated payload is
+dropped and counted in `control_notify_dropped` of the runtime, without a
+console message. The runtime then calls `controlservice_notify_handler_ready()`.
+A `NOTIFY` is 4 bytes plus the path and the value, so it is longer than the
+`VALUE` response of the same value by the length of the path, see
+[Limits](#limits).
+
+None of the three counters is available on the target, as a log variable or
+a path. They are read by the host tests.
+
+Notifications have lower priority than requests. The control task only sends
+them while no request is in progress, and the runtime only while no response
+is owed. A client that always has a request in flight therefore delays every
+`NOTIFY` until it pauses. The protocol leaves notification scheduling to the
+implementation and only requires that a `NOTIFY` never delays a response.
+
+The design relies on the Crazyflie to take a `NOTIFY` from its receive slot at
+once. The Crazyflie firmware does that: it drops every unsolicited message as
+soon as it has received it, which frees the slot and gives the deck the
+Control credit back for the next response.
+
+The host tests cover both sides:
+
+- `tests/uart_link/test_control_service.c` runs the control task with the
+  FreeRTOS fakes of `controlservice_task_fake.c`, whose notify handler saves
+  the message and can be set busy. It records the order of responses and
+  `NOTIFY` messages, so a test can check that the `OK` of a `SET` comes
+  before the `NOTIFY` that the set function raised. The entry
+  `test.u8_notify` in `control_test_table.c` has a set function that
+  notifies.
+- `tests/uart_link/test_uartruntime_core.c` checks that the runtime sends a
+  `NOTIFY` only with Control credit and when no response is owed, one at a
+  time, and drops one that is larger than the negotiated payload.
 
 ## Registration design
 
@@ -1378,6 +1550,14 @@ registration of a variable with that type.
     has nothing to handle. A GET request is 3 bytes plus the path, and a SET
     request is 5 bytes plus the path and the value. A path has to be short
     enough for both to fit.
+  - A `NOTIFY` is 4 bytes plus the path and the value. A value that can be
+    written with `SET` therefore also fits in a `NOTIFY`. A read-only value
+    can fit in a `VALUE` response but not in a `NOTIFY`; that `NOTIFY` is
+    dropped by the runtime, see [Notification design](#notification-design).
+- Only the first `CONTROLSERVICE_NOTIFY_MAX_ENTRIES` (256) entries of the
+  table can be notified. The order of the table is the link order, so which
+  entries are past the limit is not chosen by the developer. A
+  `controlservice_notify()` for such an entry is ignored and counted.
 
 ### Table of contents build artifact
 
@@ -1462,6 +1642,10 @@ Available registration macros:
 | `CONTROL_RANGE(path, var, min, max)` | A variable with a range check on SET. The value type is taken from the C type. |
 | `CONTROL_FN(path, type, get, set)` | Get and set functions written for this entry. |
 | `CONTROL_DEBUG(var)` | A variable to watch or change during development. The path is `debug.` followed by the name of the variable.
+
+When the value of a registered path changes other than through a `SET` of the
+same path, call `controlservice_notify(path)` so that the client gets a
+`NOTIFY`, see [Telling the client that a value changed](#telling-the-client-that-a-value-changed).
 
 ### CONTROL_VAR - A plain variable
 
@@ -1603,6 +1787,12 @@ firmware. The two paths are examples and are not registered in version `0.0`.
 - While a function runs, the client waits for the response, and no other
   Control request can be handled. Keep functions as short as the operation
   allows.
+- A get function is also called when a `NOTIFY` is built, outside a request.
+  It must give the same result as for a `GET`. An error detail it sets is then
+  discarded.
+- A set function that changes another path, or stores another value than the
+  one it received, calls `controlservice_notify()` for that path. It does not
+  notify its own path for the value it received: the `OK` confirms it.
 - A function may call `uartruntime_send_wait()` for another service, for
   example the Console. It must not send on the Control Service handle; the
   response is sent by the control task.
@@ -1610,3 +1800,33 @@ firmware. The two paths are examples and are not registered in version `0.0`.
   using it. On the 32-bit QCC743, aligned values up to 32 bits can be
   accessed directly; 64-bit, string and bytes values need a lock or another way
   to access them atomically.
+
+### Telling the client that a value changed
+
+The registration macros do not notify. A `SET` of a path is confirmed by its
+`OK`, but the client does not learn about other changes unless the code that
+makes them calls `controlservice_notify()`:
+
+```c
+#include "controlservice.h"
+
+static uint8_t s_fps_max;
+CONTROL_VAR("stream.fps_max", s_fps_max, R);
+
+static void apply_resolution(uint8_t resolution)
+{
+    s_fps_max = fps_max_for(resolution);
+    controlservice_notify("stream.fps_max");
+}
+```
+
+- Call it after the value has changed, from any task. Do not call it from an
+  interrupt: it uses a FreeRTOS critical section and wakes the control task
+  with a task notification.
+- It never blocks and can be called often. Several changes before the
+  `NOTIFY` is sent give one `NOTIFY` with the latest value.
+- The path must be registered and readable. An unknown or write-only path is
+  ignored and counted, without a message on the console.
+- The value in the `NOTIFY` is read later, with the get function, so the
+  value must still be readable then; it is not the value at the time of the
+  call.
