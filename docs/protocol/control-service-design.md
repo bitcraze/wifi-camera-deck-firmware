@@ -111,6 +111,7 @@ The units of [src/controlservice/](../../src/controlservice/):
 | `controlservice_registry` | The [registry](#registry): `controlservice_init_registry()` and `controlservice_find_entry()`. The header is shared by the files of the component and the host tests. |
 | `controlservice_helpers` | The header has what the registration macros expand to: the entry macro `CONTROL`, the `_Generic` tables, `controlservice_range_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables refer to. |
 | `controlservice_meta` | The `meta.schema_modules` entry and its get function. The header is shared with the host tests. |
+| `controlservice_notify` | The [notification](#notification-design) flags: `controlservice_notify()`, declared in `controlservice.h`, and the functions the control task uses to take a flag and build the `NOTIFY` message. |
 | `controlservice_error` | The [error detail](#error-detail) of the current request: `controlservice_error_detail()`, declared in `controlservice.h`, and the functions the handlers use to clear, read and cut it. |
 
 ### Compile dependencies
@@ -596,6 +597,55 @@ if (streaming) {
 
 The buffer is in `controlservice_error.c` and needs no lock, because only the
 control task handles requests.
+
+## Notification design
+
+A `NOTIFY` tells the client that the value of a path changed, without a
+request. Code that changes a value calls `controlservice_notify(path)`:
+
+```c
+static uint8_t set_resolution(void *ctx, const controlservice_value_t *in)
+{
+    ...
+    s_fps_max = fps_max_for(in->u8);
+    controlservice_notify("stream.fps_max"); /* another path changed */
+    return 0;
+}
+```
+
+- `controlservice_notify()` can be called from any task, but not from an
+  interrupt. It never blocks: it sets the pending flag of the entry, in a
+  critical section, and wakes the control task. An unknown path, a path
+  without a get function and a path past `CONTROLSERVICE_NOTIFY_MAX_ENTRIES`
+  (256) are ignored and counted.
+- The flags are in `controlservice_notify.c`, one bit per entry of the table.
+  Several changes before the `NOTIFY` is sent give one `NOTIFY`.
+- The control task sends pending notifications after it has handed over the
+  response of the request in progress, and only while no request is in
+  progress. It takes one flag, reads the value with the get function of the
+  entry, encodes `[0xc0, path_len, path, value]` and hands it to the notify
+  handler, `uartruntime_submit_control_notify()`. The flags are taken in turn,
+  starting after the last one taken, so a path that changes all the time
+  cannot keep the others waiting.
+- The flag is cleared before the value is read, so a change during the read
+  sets it again and is not lost.
+- A get function that fails, or a value that does not fit in a message, drops
+  that notification. It is counted and printed on the console.
+- A `SET` does not notify its own path: its `OK` confirms the value. A set
+  function that changes other paths, or stores another value than the one it
+  received, notifies them. Their `NOTIFY` messages are sent after the `OK`.
+
+The runtime holds one `NOTIFY` at a time. `uartruntime_submit_control_notify()`
+returns false while it holds one, and the control task then keeps the flag
+set. The runtime sends the `NOTIFY` only while no request, response or credit
+update is in progress and it has Control credit, so that a `NOTIFY` never takes
+the place of a response, as the protocol requires. The Crazyflie frees its
+receive slot as soon as it has taken the frame, so a request that arrives
+meanwhile waits for at most one frame. When the `NOTIFY` is with the
+transport, the runtime calls `controlservice_notify_handler_ready()` and the
+control task builds the next one. A `NOTIFY` that is held when a new Link
+session starts is kept: it is the current value of a path, whatever the
+session.
 
 ## Registration design
 

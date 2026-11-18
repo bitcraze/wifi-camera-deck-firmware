@@ -54,6 +54,29 @@ void controlservice_task_fake_response_handler(const uint8_t *response,
         memcpy(g_controlservice_task_fake.response, response, response_len);
     }
     g_controlservice_task_fake.response_len = response_len;
+    if (g_controlservice_task_fake.order_len <
+        sizeof(g_controlservice_task_fake.order)) {
+        g_controlservice_task_fake.order[g_controlservice_task_fake.order_len++] = 'R';
+    }
+}
+
+bool controlservice_task_fake_notify_handler(const uint8_t *message,
+                                             size_t message_len)
+{
+    TEST_ASSERT_TRUE(message != NULL);
+    TEST_ASSERT_TRUE(message_len <= sizeof(g_controlservice_task_fake.notify));
+    g_controlservice_task_fake.notify_calls++;
+    if (g_controlservice_task_fake.notify_busy) {
+        return false;
+    }
+    g_controlservice_task_fake.notify_taken++;
+    memcpy(g_controlservice_task_fake.notify, message, message_len);
+    g_controlservice_task_fake.notify_len = message_len;
+    if (g_controlservice_task_fake.order_len <
+        sizeof(g_controlservice_task_fake.order)) {
+        g_controlservice_task_fake.order[g_controlservice_task_fake.order_len++] = 'N';
+    }
+    return true;
 }
 
 void controlservice_task_fake_run_until_blocked(void)

@@ -19,6 +19,7 @@ typedef struct controlservice_mock_t {
     uint8_t request[CONTROLSERVICE_MAX_MESSAGE_BYTES];
     size_t request_len;
     size_t response_capacity;
+    uint32_t notify_ready_calls;
 } controlservice_mock_t;
 
 extern controlservice_mock_t g_controlservice_mock;

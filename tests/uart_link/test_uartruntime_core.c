@@ -641,6 +641,121 @@ static void test_control_response_without_request_faults_the_link(void)
                        uartruntime_core_get_state(&runtime));
 }
 
+/* NOTIFY messages from the Control Service. */
+
+static const uint8_t k_control_notify[] = {
+    CONTROLSERVICE_OP_NOTIFY, 0x05, 's', 't', 'a', 't', 'e',
+    CONTROLSERVICE_VALUE_TYPE_U8, 0x01, 0x07,
+};
+
+static void expect_control_payload(uartlink_initiator_fixture_t *fixture,
+                                   uint8_t control,
+                                   const uint8_t *expected,
+                                   uint16_t expected_len)
+{
+    uint8_t service = 0u;
+    uint8_t payload[UARTLINK_NORMAL_MAX_PAYLOAD];
+    uint16_t payload_len = 0u;
+
+    TEST_ASSERT_TRUE(uartlink_initiator_fixture_take_rx(
+        fixture, &service, payload, sizeof(payload), &payload_len));
+    TEST_ASSERT_EQ_INT(control, service);
+    TEST_ASSERT_EQ_INT(expected_len, payload_len);
+    TEST_ASSERT_BYTES_EQ(expected, payload, payload_len);
+}
+
+static void test_control_notify_is_sent_with_credit_and_one_at_a_time(void)
+{
+    uartruntime_core_t runtime;
+    fake_transport_t transport = {0};
+    const uartruntime_io_t io = fake_io(&transport);
+    uartlink_initiator_fixture_t fixture;
+
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
+    const uint8_t control = start_control(&fixture, &runtime, &transport);
+
+    /* One message is held at a time. */
+    TEST_ASSERT_TRUE(uartruntime_core_submit_control_notify(
+        &runtime, k_control_notify, sizeof(k_control_notify)));
+    TEST_ASSERT_TRUE(!uartruntime_core_submit_control_notify(
+        &runtime, k_control_notify, sizeof(k_control_notify)));
+    TEST_ASSERT_EQ_INT(0u, g_controlservice_mock.notify_ready_calls);
+
+    uartruntime_core_process(&runtime);
+    TEST_ASSERT_EQ_INT(1u, transport.count);
+    /* Handed to the transport: the Control Service may build the next one. */
+    TEST_ASSERT_EQ_INT(1u, g_controlservice_mock.notify_ready_calls);
+    deliver_all(&fixture, &transport);
+    expect_control_payload(&fixture, control, k_control_notify,
+                           sizeof(k_control_notify));
+    /* A NOTIFY does not release the RX slot of a request. */
+    TEST_ASSERT_EQ_INT(0u, g_controlservice_mock.submit_calls);
+
+    /* The credit was used: the next one waits for new credit. */
+    TEST_ASSERT_TRUE(uartruntime_core_submit_control_notify(
+        &runtime, k_control_notify, sizeof(k_control_notify)));
+    uartruntime_core_process(&runtime);
+    TEST_ASSERT_EQ_INT(0u, transport.count);
+    grant_target_tx_credit(&fixture, &runtime, control, 1u);
+    TEST_ASSERT_EQ_INT(1u, transport.count);
+    deliver_all(&fixture, &transport);
+    expect_control_payload(&fixture, control, k_control_notify,
+                           sizeof(k_control_notify));
+    TEST_ASSERT_EQ_INT(2u, g_controlservice_mock.notify_ready_calls);
+    TEST_ASSERT_EQ_INT(UARTLINK_LINK_ACTIVE,
+                       uartruntime_core_get_state(&runtime));
+}
+
+static void test_control_notify_waits_until_no_response_is_owed(void)
+{
+    uartruntime_core_t runtime;
+    fake_transport_t transport = {0};
+    const uartruntime_io_t io = fake_io(&transport);
+    uartlink_initiator_fixture_t fixture;
+
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
+    const uint8_t control = start_control(&fixture, &runtime, &transport);
+    send_control_request(&fixture, &runtime, control);
+
+    /* A request is in progress: the NOTIFY does not take its credit. */
+    TEST_ASSERT_TRUE(uartruntime_core_submit_control_notify(
+        &runtime, k_control_notify, sizeof(k_control_notify)));
+    uartruntime_core_process(&runtime);
+    TEST_ASSERT_EQ_INT(0u, transport.count);
+
+    /* The response goes first, with the credit update. */
+    uartruntime_core_submit_control_response(&runtime, k_control_response,
+                                             sizeof(k_control_response));
+    uartruntime_core_process(&runtime);
+    TEST_ASSERT_EQ_INT(2u, transport.count);
+    deliver_all(&fixture, &transport);
+    expect_control_response(&fixture, control);
+
+    /* Then the NOTIFY, when the Crazyflie gives credit again. */
+    grant_target_tx_credit(&fixture, &runtime, control, 1u);
+    TEST_ASSERT_EQ_INT(1u, transport.count);
+    deliver_all(&fixture, &transport);
+    expect_control_payload(&fixture, control, k_control_notify,
+                           sizeof(k_control_notify));
+}
+
+static void test_control_notify_larger_than_the_payload_is_dropped(void)
+{
+    uartruntime_core_t runtime;
+    fake_transport_t transport = {0};
+    const uartruntime_io_t io = fake_io(&transport);
+    uint8_t too_large[UARTLINK_NORMAL_MAX_PAYLOAD + 1u] = {
+        CONTROLSERVICE_OP_NOTIFY,
+    };
+
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
+    /* Taken, so that the Control Service does not try again, and counted. */
+    TEST_ASSERT_TRUE(uartruntime_core_submit_control_notify(
+        &runtime, too_large, sizeof(too_large)));
+    TEST_ASSERT_EQ_INT(1u, runtime.control_notify_dropped);
+    TEST_ASSERT_TRUE(!runtime.control_notify_pending);
+}
+
 int main(void)
 {
     test_console_waits_for_credit_and_retries_busy_queue();
@@ -657,6 +772,9 @@ int main(void)
     test_control_link_established_again_during_a_request();
     test_control_refused_request_faults_the_link();
     test_control_response_without_request_faults_the_link();
+    test_control_notify_is_sent_with_credit_and_one_at_a_time();
+    test_control_notify_waits_until_no_response_is_owed();
+    test_control_notify_larger_than_the_payload_is_dropped();
     test_try_send_busy_does_not_consume_credit_or_accept_packet();
     test_unexpected_try_send_error_is_an_invariant_fault();
     test_active_rx_overflow_faults_link();

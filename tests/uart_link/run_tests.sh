@@ -9,7 +9,7 @@ COMMON_FLAGS="-Wall -Wextra -Werror -std=c11 -Isrc/uartlink -Isrc/controlservice
 # built with the FreeRTOS fake headers and linked with working FreeRTOS fakes
 # and a response handler that saves the response.
 CONTROL_FLAGS="-Itests/uart_link/fakes -Isrc"
-CONTROL_SOURCES="src/controlservice/controlservice.c src/controlservice/controlservice_error.c src/controlservice/controlservice_registry.c src/controlservice/controlservice_helpers.c src/controlservice/controlservice_meta.c src/controlservice/controlservice_value.c tests/uart_link/control_test_table.c tests/uart_link/controlservice_task_fake.c"
+CONTROL_SOURCES="src/controlservice/controlservice.c src/controlservice/controlservice_error.c src/controlservice/controlservice_notify.c src/controlservice/controlservice_registry.c src/controlservice/controlservice_helpers.c src/controlservice/controlservice_meta.c src/controlservice/controlservice_value.c tests/uart_link/control_test_table.c tests/uart_link/controlservice_task_fake.c"
 CONTROL_LINK_FLAGS="-no-pie -Wl,-T,tests/uart_link/control_table.ld"
 # The UART runtime tests use a mock of the Control Service instead.
 CONTROL_MOCK_SOURCES="tests/uart_link/controlservice_mock.c"

@@ -11,6 +11,11 @@ void controlservice_mock_reset(void)
     memset(&g_controlservice_mock, 0, sizeof(g_controlservice_mock));
 }
 
+void controlservice_notify_handler_ready(void)
+{
+    g_controlservice_mock.notify_ready_calls++;
+}
+
 bool controlservice_submit_request(const uint8_t *request,
                                    size_t request_len,
                                    size_t response_capacity)

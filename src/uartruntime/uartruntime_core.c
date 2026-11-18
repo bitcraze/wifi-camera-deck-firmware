@@ -44,6 +44,12 @@ static void runtime_clear_control_session_state(uartruntime_core_t *runtime)
     runtime->control_response_pending = false;
     runtime->control_response_waiting_for_tx_ack = false;
     runtime->control_credit_replenish_pending = false;
+    /* A NOTIFY that was queued in the old session is lost. The pending one
+     * is kept: it is the current value of a path, whatever the session. */
+    if (runtime->control_notify_waiting_for_tx_ack) {
+        runtime->control_notify_waiting_for_tx_ack = false;
+        controlservice_notify_handler_ready();
+    }
 }
 
 static void runtime_sync_link_session(uartruntime_core_t *runtime)
@@ -164,6 +170,44 @@ static void runtime_maybe_send_pending_control_response(
     }
 }
 
+/* A NOTIFY uses the credit of the Control Service like a response, so it is
+ * only sent while no response is owed. The Crazyflie releases its slot as soon
+ * as it receives it, so a request that arrives meanwhile waits for at most one
+ * frame. */
+static void runtime_maybe_send_pending_control_notify(
+    uartruntime_core_t *runtime)
+{
+    if (!runtime->control_notify_pending ||
+        runtime->control_notify_waiting_for_tx_ack ||
+        runtime->control_request_in_progress ||
+        runtime->control_response_pending ||
+        runtime->control_response_waiting_for_tx_ack ||
+        runtime->control_credit_replenish_pending ||
+        uartlink_get_state(&runtime->endpoint) != UARTLINK_LINK_ACTIVE ||
+        uartlink_get_tx_credit(&runtime->endpoint,
+                               UARTRUNTIME_CONTROL_SERVICE_HANDLE) == 0u) {
+        return;
+    }
+
+    if (runtime->pending_control_notify_len >
+        uartlink_get_negotiated_payload(&runtime->endpoint)) {
+        runtime->control_notify_pending = false;
+        runtime->control_notify_dropped++;
+        controlservice_notify_handler_ready();
+        return;
+    }
+
+    const int32_t result = uartlink_send_normal_frame(
+        &runtime->endpoint,
+        UARTRUNTIME_CONTROL_SERVICE_HANDLE,
+        runtime->pending_control_notify,
+        runtime->pending_control_notify_len);
+    if (result == UARTLINK_OK) {
+        runtime->control_notify_pending = false;
+        runtime->control_notify_waiting_for_tx_ack = true;
+    }
+}
+
 static uartlink_rx_action_t runtime_control_rx_callback(
     void *context,
     const uint8_t *request,
@@ -202,6 +246,12 @@ static void runtime_note_tx_accepted(uartruntime_core_t *runtime,
         info->service == UARTRUNTIME_CONTROL_SERVICE_HANDLE) {
         runtime->control_response_waiting_for_tx_ack = false;
         runtime->control_credit_replenish_pending = true;
+    } else if (runtime->control_notify_waiting_for_tx_ack &&
+               info->kind == UARTLINK_TX_KIND_NORMAL_SERVICE &&
+               info->service == UARTRUNTIME_CONTROL_SERVICE_HANDLE) {
+        /* The NOTIFY is with the transport: the next one can be built. */
+        runtime->control_notify_waiting_for_tx_ack = false;
+        controlservice_notify_handler_ready();
     }
     if (runtime->console_waiting_for_tx_ack &&
         info->kind == UARTLINK_TX_KIND_NORMAL_SERVICE &&
@@ -302,6 +352,7 @@ static void runtime_process_events(uartruntime_core_t *runtime)
         runtime_maybe_send_pending_control_response(runtime);
         runtime_maybe_replenish_control_credit(runtime);
         runtime_maybe_open_control_credit(runtime);
+        runtime_maybe_send_pending_control_notify(runtime);
         runtime_maybe_send_console(runtime);
         bool wrote = false;
         const runtime_flush_result_t flush_result = runtime_flush_tx(
@@ -476,6 +527,28 @@ void uartruntime_core_submit_control_response(uartruntime_core_t *runtime,
     memcpy(runtime->pending_control_response, response, response_len);
     runtime->pending_control_response_len = (uint16_t)response_len;
     runtime->control_response_pending = true;
+}
+
+bool uartruntime_core_submit_control_notify(uartruntime_core_t *runtime,
+                                            const uint8_t *message,
+                                            size_t message_len)
+{
+    if (runtime == NULL || message == NULL || message_len == 0u) {
+        return true;
+    }
+    if (runtime->control_notify_pending ||
+        runtime->control_notify_waiting_for_tx_ack) {
+        return false;
+    }
+    if (message_len > sizeof(runtime->pending_control_notify)) {
+        runtime->control_notify_dropped++;
+        return true;
+    }
+
+    memcpy(runtime->pending_control_notify, message, message_len);
+    runtime->pending_control_notify_len = (uint16_t)message_len;
+    runtime->control_notify_pending = true;
+    return true;
 }
 
 void uartruntime_core_note_rx_overflow(uartruntime_core_t *runtime)

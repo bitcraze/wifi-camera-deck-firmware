@@ -61,6 +61,52 @@ void controlservice_error_detail(const char *fmt, ...)
     __attribute__((format(printf, 1, 2)));
 
 /**
+ * @brief Tell the client that the value of a path changed.
+ *
+ * Call it after the value of path changed, from any task but not from an
+ * interrupt. It never blocks: it only marks the path as changed and wakes the
+ * control task. Between requests, the control task reads the current value
+ * with the get function of the path and sends it in a NOTIFY message. Several
+ * changes before the NOTIFY is sent give one NOTIFY with the latest value.
+ *
+ * A SET does not notify its own path: the OK confirms it. A set function that
+ * changes other paths, or stores another value than the one it received,
+ * calls this function for those paths. The NOTIFY messages are sent after
+ * the response to the SET.
+ *
+ * A path that is unknown or not readable is ignored.
+ *
+ * @param path The path, for example "stream.fps_max".
+ */
+void controlservice_notify(const char *path);
+
+/**
+ * @brief Receives one NOTIFY message.
+ *
+ * Called in the control task. The message is only borrowed for the call.
+ *
+ * @return true if the message was taken. false if the receiver cannot take
+ *         it now: the control task keeps the notification pending and tries
+ *         again after controlservice_notify_handler_ready().
+ */
+typedef bool (*controlservice_notify_handler_t)(const uint8_t *message,
+                                                size_t message_len);
+
+/**
+ * @brief Set the function that receives the NOTIFY messages.
+ *
+ * Set it once, before the transport is started. Until a handler is set,
+ * notifications stay pending.
+ */
+void controlservice_set_notify_handler(controlservice_notify_handler_t handler);
+
+/**
+ * @brief Tell the control task that the notify handler can take a message
+ * again, after it returned false. Any task.
+ */
+void controlservice_notify_handler_ready(void);
+
+/**
  * @brief Initialize the control service.
  *
  * Call this once before the first request is handled. Until then every

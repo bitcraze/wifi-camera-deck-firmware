@@ -54,6 +54,7 @@ int main(void)
     /* The runtime receives the Control Service responses. Set before
      * uartruntime_start(), so before the first Control request. */
     controlservice_set_response_handler(uartruntime_submit_control_response);
+    controlservice_set_notify_handler(uartruntime_submit_control_notify);
     uartruntime_start();
 #else
     printf("[UART] Camera Deck Control Link runtime disabled on connector UART1\r\n");

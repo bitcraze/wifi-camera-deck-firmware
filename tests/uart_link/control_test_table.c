@@ -1,5 +1,6 @@
 #include "control_test_table.h"
 #include "controlservice_meta.h"
+#include "controlservice_notify.h"
 #include "controlservice_registry.h"
 
 #include <string.h>
@@ -12,6 +13,7 @@ int32_t control_test_i32_rw;
 uint8_t control_test_u8_range;
 int16_t control_test_i16_range;
 uint8_t dbg_var;
+uint8_t control_test_u8_notify;
 
 uint64_t control_test_u64;
 uint8_t control_test_string_len;
@@ -80,6 +82,22 @@ uint8_t control_test_set_error(void *ctx, const controlservice_value_t *in)
     return 0;
 }
 
+uint8_t control_test_get_notify(const void *ctx, controlservice_value_t *out)
+{
+    (void)ctx;
+    out->u8 = control_test_u8_notify;
+    return 0;
+}
+
+uint8_t control_test_set_notify(void *ctx, const controlservice_value_t *in)
+{
+    (void)ctx;
+    control_test_u8_notify = in->u8;
+    control_test_u8_r = in->u8;
+    controlservice_notify("test.u8_r");
+    return 0;
+}
+
 #define ENTRY(path_, type_, get, set, ctx_) \
     { .path = path_, .path_len = sizeof(path_) - 1, .type = type_, \
       .get_fn = get, .set_fn = set, .ctx = ctx_ }
@@ -105,6 +123,8 @@ const controlservice_entry_t control_test_table[] = {
           control_test_get_string, NULL, NULL),
     ENTRY("test.u64_fn", CONTROLSERVICE_VALUE_TYPE_U64,
           control_test_get_u64, control_test_set_u64, NULL),
+    ENTRY("test.u8_notify", CONTROLSERVICE_VALUE_TYPE_U8,
+          control_test_get_notify, control_test_set_notify, NULL),
     ENTRY("test.u8_r", CONTROLSERVICE_VALUE_TYPE_U8,
           controlservice_get_var_u8, NULL, &control_test_u8_r),
     ENTRY("test.u8_range", CONTROLSERVICE_VALUE_TYPE_U8,
@@ -144,4 +164,5 @@ void control_test_use_table(void)
 {
     control_test_reset();
     controlservice_init_registry(control_test_table, control_test_table_count);
+    controlservice_notify_reset();
 }

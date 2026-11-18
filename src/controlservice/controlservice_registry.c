@@ -44,3 +44,18 @@ const controlservice_entry_t *controlservice_find_entry(const uint8_t *path,
     }
     return NULL;
 }
+
+size_t controlservice_entry_count(void)
+{
+    return s_count;
+}
+
+const controlservice_entry_t *controlservice_entry_at(size_t index)
+{
+    return index < s_count ? &s_table[index] : NULL;
+}
+
+size_t controlservice_entry_index(const controlservice_entry_t *entry)
+{
+    return (size_t)(entry - s_table);
+}

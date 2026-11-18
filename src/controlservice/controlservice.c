@@ -1,5 +1,6 @@
 #include "controlservice.h"
 #include "controlservice_error.h"
+#include "controlservice_notify.h"
 #include "controlservice_registry.h"
 
 #include <string.h>
@@ -386,35 +387,84 @@ static uint8_t s_response[CONTROLSERVICE_MAX_MESSAGE_BYTES];
 /* Set before the first request is submitted, so the control task reads it
  * without a lock. */
 static controlservice_response_handler_t s_response_handler;
+static controlservice_notify_handler_t s_notify_handler;
+static uint8_t s_notify_message[CONTROLSERVICE_MAX_MESSAGE_BYTES];
 /* Set by controlservice_submit_request(), cleared by the control task. */
 static volatile bool s_request_in_progress;
+
+/* Hand pending notifications to the notify handler, one at a time, until
+ * none is pending, the handler is busy, or a request arrives. */
+static void send_pending_notifications(void)
+{
+    size_t index;
+    size_t message_len;
+
+    if (s_notify_handler == NULL) {
+        return;
+    }
+    while (!s_request_in_progress && controlservice_notify_take(&index)) {
+        if (!controlservice_notify_build(index, s_notify_message,
+                                         sizeof(s_notify_message),
+                                         &message_len)) {
+            continue;
+        }
+        if (!s_notify_handler(s_notify_message, message_len)) {
+            controlservice_notify_restore(index);
+            return;
+        }
+    }
+}
+
+static void handle_submitted_request(void)
+{
+    size_t response_len = 0u;
+
+    if (!controlservice_handle_request_message(s_request,
+                                               s_request_len,
+                                               s_response,
+                                               s_response_capacity,
+                                               &response_len)) {
+        response_len = 0u;
+    }
+
+    /* Accept the next request before the response is handed over. Once
+     * the runtime has the response, it can send it and give the client
+     * new credit, and the next request can arrive before this task runs
+     * again. The buffers are free: the next request cannot arrive before
+     * the runtime has copied the response. */
+    s_request_in_progress = false;
+    s_response_handler(s_response, response_len);
+}
 
 static void controlservice_task(void *context)
 {
     (void)context;
     while (1) {
         (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        if (!s_request_in_progress) {
-            continue;
+        if (s_request_in_progress) {
+            handle_submitted_request();
         }
-
-        size_t response_len = 0u;
-        if (!controlservice_handle_request_message(s_request,
-                                                   s_request_len,
-                                                   s_response,
-                                                   s_response_capacity,
-                                                   &response_len)) {
-            response_len = 0u;
-        }
-
-        /* Accept the next request before the response is handed over. Once
-         * the runtime has the response, it can send it and give the client
-         * new credit, and the next request can arrive before this task runs
-         * again. The buffers are free: the next request cannot arrive before
-         * the runtime has copied the response. */
-        s_request_in_progress = false;
-        s_response_handler(s_response, response_len);
+        /* After the response: the NOTIFY messages that a SET raised are
+         * handed over after its OK. */
+        send_pending_notifications();
     }
+}
+
+void controlservice_wake_task(void)
+{
+    if (s_control_task != NULL) {
+        xTaskNotifyGive(s_control_task);
+    }
+}
+
+void controlservice_set_notify_handler(controlservice_notify_handler_t handler)
+{
+    s_notify_handler = handler;
+}
+
+void controlservice_notify_handler_ready(void)
+{
+    controlservice_wake_task();
 }
 
 /* Symbols of the linker script, at the start and the end of the entry table.
@@ -429,6 +479,7 @@ void controlservice_init(void)
     controlservice_init_registry(
         g_controlservice_start,
         (size_t)(g_controlservice_end - g_controlservice_start));
+    controlservice_notify_reset();
 }
 
 void controlservice_start(void)
