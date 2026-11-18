@@ -117,6 +117,21 @@ typedef struct __attribute__((packed)) {
 
 Use the existing camera deck UDP client to register and receive frames.
 
+## Finding the deck on the network
+
+The deck answers mDNS queries as `bccam-XXXXXX.local`, where `XXXXXX` is the
+end of its WiFi MAC address, and announces its stream as a `_bccam._udp`
+service on port `5005`:
+
+```bash
+avahi-browse -rt _bccam._udp        # Linux, from avahi-utils
+dns-sd -B _bccam._udp               # macOS
+ping bccam-XXXXXX.local
+```
+
+mDNS only reaches the local network segment, so the computer must be on the
+same WiFi network as the deck, not one routed to it.
+
 ## SDK policy
 
 - Use upstream CodeLinaro QCCSDK: <https://git.codelinaro.org/clo/qcc7xx/QCCSDK-QCC74x>

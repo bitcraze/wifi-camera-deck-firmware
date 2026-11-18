@@ -6,6 +6,7 @@
 #include "consoleservice.h"
 #include "controlservice.h"
 #include "led.h"
+#include "mdnsresponder.h"
 #include "mjpegstreamer.h"
 #include "uartruntime.h"
 #include "wifi.h"
@@ -33,6 +34,7 @@ int main(void)
     wifi_init();
     mjpegstreamer_init();
     controlservice_init();
+    mdnsresponder_init();
 
     /* Start modules */
     printf("\r\nStarting all modules...\r\n");
@@ -41,6 +43,7 @@ int main(void)
     camera_start();
     mjpegstreamer_start();
     controlservice_start();
+    mdnsresponder_start();
 
 #ifdef CONFIG_ENABLE_UART_RUNTIME
     if (uartruntime_init() != 0) {

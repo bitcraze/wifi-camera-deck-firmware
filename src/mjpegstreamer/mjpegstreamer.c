@@ -14,8 +14,6 @@
 #include <string.h>
 #include <stdbool.h>
 
-#define UDP_SERVER_PORT 5005
-
 #define MJPEG_SERVER_STACK_SIZE (4096)
 
 #define CAMERA_DECK_PACKET_PAYLOAD_SIZE 1400U
@@ -31,7 +29,6 @@ static TaskHandle_t mjpegstreamer_task_handle;
 
 static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t http_frame_buf[MAX_JPEG_FRAME_SIZE];
 
-static uint8_t current_mjpeg_quality = 60;
 static uint8_t current_fps_divider   = 1;
 
 // Only for testing. Remove.
@@ -53,7 +50,7 @@ static void mjpegstreamer_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(100));
     }
     led_set_on(LED_AP);
-    printf("[UDP] Starting UDP server on port %d\r\n", UDP_SERVER_PORT);
+    printf("[UDP] Starting UDP server on port %d\r\n", MJPEGSTREAMER_UDP_PORT);
 
     conn = netconn_new(NETCONN_UDP);
     if (conn == NULL) {
@@ -63,16 +60,16 @@ static void mjpegstreamer_task(void *arg)
         return;
     }
 
-    err = netconn_bind(conn, IP_ADDR_ANY, UDP_SERVER_PORT);
+    err = netconn_bind(conn, IP_ADDR_ANY, MJPEGSTREAMER_UDP_PORT);
     if (err != ERR_OK) {
-        printf("[UDP] Failed to bind to port %d: %d\r\n", UDP_SERVER_PORT, err);
+        printf("[UDP] Failed to bind to port %d: %d\r\n", MJPEGSTREAMER_UDP_PORT, err);
         netconn_delete(conn);
         led_set_blink(LED_SRV, 500);
         vTaskDelete(NULL);
         return;
     }
 
-    printf("[UDP] Waiting for client on port %d...\r\n", UDP_SERVER_PORT);
+    printf("[UDP] Waiting for client on port %d...\r\n", MJPEGSTREAMER_UDP_PORT);
 
     /* Block until a client sends a packet - used only to discover the destination */
     udp_registration_result_t registration_result = udp_registration_receive(conn, &client, &err);
@@ -107,13 +104,17 @@ static void mjpegstreamer_task(void *arg)
     while (1) {
         total_frames_captured++;
         if (!wifi_get_network_ready() || !wifi_get_connected()) {
-            printf("[UDP] Lost WiFi - stopping stream\r\n");
+            printf("[UDP] Lost WiFi - pausing stream\r\n");
             camera_set_client_connected(false);
-            netconn_close(conn);
-            netconn_delete(conn);
             led_set_blink(LED_SRV, 500);
-            vTaskDelete(NULL);
-            return;
+            while (!wifi_get_network_ready() || !wifi_get_connected()) {
+                vTaskDelay(pdMS_TO_TICKS(100));
+            }
+            printf("[UDP] WiFi back - resuming stream\r\n");
+            camera_discard_pending_frames();
+            camera_set_client_connected(true);
+            led_set_on(LED_SRV);
+            continue;
         }
 
         udp_client_endpoint_t previous_client = client;
@@ -140,13 +141,15 @@ static void mjpegstreamer_task(void *arg)
         uint32_t frame_len = frame_info.len;
         if (frame_len == 0 || frame_len > MAX_JPEG_FRAME_SIZE) {
             printf("[UDP] Invalid frame length: %u\r\n", frame_len);
-            camera_pop_frame();
+            camera_release_frame(&frame_info);
             continue;
         }
 
         /* Copy frame from MJPEG hardware buffer and release the slot */
         memcpy(http_frame_buf, frame_info.data, frame_len);
-        camera_pop_frame();
+        if (!camera_release_frame(&frame_info)) {
+            continue;  /* a restart happened; the copy may be overwritten */
+        }
 
         if (frame_info.frame_number % current_fps_divider != 0) {
             continue;
@@ -258,14 +261,15 @@ static void mjpegstreamer_task(void *arg)
         #if ADJUST_QUALITY
         uint8_t reduce_quality = !send_ok || (float) lwip_stats.mem.used / (float) lwip_stats.mem.avail > DECREASE_QUALITY_AT_MEM_USED_PERCENTAGE;
 
+        uint8_t current_mjpeg_quality = camera_get_mjpeg_quality();
+
         if (reduce_quality) {
             if ((PREFER_QUALITY_OVER_FPS && current_fps_divider >= MAX_FPS_DIVIDER) || (!PREFER_QUALITY_OVER_FPS && current_mjpeg_quality > 10)) {
                 skip_next_frame = 0;
-                uint8_t old_quality = current_mjpeg_quality;
-                current_mjpeg_quality = (uint8_t) (current_mjpeg_quality * MULTIPLICATIVE_DECREASE_ON_FAILURE); // +1 to ensure we increase a bit at least.
-                current_mjpeg_quality = (current_mjpeg_quality > 10) ? current_mjpeg_quality : 10;
-                if (current_mjpeg_quality != old_quality) {
-                    camera_set_mjpeg_quality(current_mjpeg_quality);
+                uint8_t new_quality = (uint8_t) (current_mjpeg_quality * MULTIPLICATIVE_DECREASE_ON_FAILURE);
+                new_quality = (new_quality > 10) ? new_quality : 10;
+                if (new_quality != current_mjpeg_quality) {
+                    camera_set_mjpeg_quality(new_quality);
                 }
             } else {
                 current_fps_divider++;
@@ -281,11 +285,10 @@ static void mjpegstreamer_task(void *arg)
                 current_fps_divider--;
                 current_fps_divider = (current_fps_divider > 1) ? current_fps_divider : 1;
             } else {
-                uint8_t old_quality = current_mjpeg_quality;
-                current_mjpeg_quality = (uint8_t)(current_mjpeg_quality * MULTIPLICATIVE_INCREASE_ON_SUCCESS + 1);
-                current_mjpeg_quality = (current_mjpeg_quality < 60) ? current_mjpeg_quality : 60;
-                if (current_mjpeg_quality != old_quality) {
-                    camera_set_mjpeg_quality(current_mjpeg_quality);
+                uint8_t new_quality = (uint8_t)(current_mjpeg_quality * MULTIPLICATIVE_INCREASE_ON_SUCCESS + 1);
+                new_quality = (new_quality < 60) ? new_quality : 60;
+                if (new_quality != current_mjpeg_quality) {
+                    camera_set_mjpeg_quality(new_quality);
                 }
             }
         }

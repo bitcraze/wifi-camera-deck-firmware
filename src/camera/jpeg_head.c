@@ -172,7 +172,7 @@ uint32_t jpeg_head_create(uint8_t type, uint8_t q, int width, int height, uint8_
 		out[index++] = 0x01;
 		out[index++] = 0x01;
 		out[index++] = 0x00;
-		out[index++] = 0x02;
+		out[index++] = 0x00;
 		out[index++] = 0x3F;
 		out[index++] = 0x00;
 	}
