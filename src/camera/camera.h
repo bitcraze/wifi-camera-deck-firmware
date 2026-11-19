@@ -26,3 +26,25 @@ void     camera_set_mjpeg_quality(uint8_t quality);
 int32_t  camera_set_color(bool enable);
 int32_t  camera_get_color(bool *enable);
 
+typedef struct {
+    uint16_t x;
+    uint16_t y;
+    uint16_t width;
+    uint16_t height;
+} camera_rect_t;
+
+/* A factor per axis. */
+typedef struct {
+    uint8_t x;
+    uint8_t y;
+} camera_factor_t;
+
+/* The part of the 1280x720 view that is read out; (0, 0) is the top-left corner.
+ * -EINVAL if it doesn't fit the current skipping. Restarts the video. */
+int32_t  camera_set_crop(const camera_rect_t *crop);
+int32_t  camera_get_crop(camera_rect_t *crop);
+
+/* Read every nth column (x) and row (y), 1 to 4. -EINVAL if the current crop
+ * doesn't fit. Restarts the video. */
+int32_t  camera_set_skip(const camera_factor_t *skip);
+int32_t  camera_get_skip(camera_factor_t *skip);

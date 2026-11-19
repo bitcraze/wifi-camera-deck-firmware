@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "camera.h"
+
 struct image_sensor_config_s;
 
 void                          camera_sensor_init(void);
@@ -20,3 +22,12 @@ int32_t                       camera_sensor_set_red_gain(uint16_t gain);
 int32_t                       camera_sensor_get_red_gain(uint16_t *gain);
 int32_t                       camera_sensor_set_blue_gain(uint16_t gain);
 int32_t                       camera_sensor_get_blue_gain(uint16_t *gain);
+
+/* Crop and skipping as one register write. -EINVAL if the sensor can't read it out.
+ * The sensor then sends lines of line_width pixels; the crop starts at pixel line_offset. */
+int32_t                       camera_sensor_check_readout(const camera_rect_t *crop, const camera_factor_t *skip);
+int32_t                       camera_sensor_set_readout(const camera_rect_t *crop, const camera_factor_t *skip,
+                                                        uint16_t *line_width, uint16_t *line_offset);
+int32_t                       camera_sensor_get_readout(camera_rect_t *crop, camera_factor_t *skip);
+/* Sensor clocks per line, blanking included (HTS). */
+int32_t                       camera_sensor_get_line_total(uint16_t *clocks);
