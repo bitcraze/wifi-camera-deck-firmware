@@ -7,6 +7,8 @@
 #include <errno.h>
 #include <stdio.h>
 
+#include "apiservice.h"
+
 #ifdef CONFIG_DISABLE_CONSOLE
 #define printf(...) ((void)0)
 #endif
@@ -24,6 +26,38 @@
 #define NT99141_REG_ACTIVATE       0x3060
 #define NT99141_ACTIVATE_LOAD      0x01
 
+#define NT99141_REG_X_START_H      0x3002
+#define NT99141_REG_Y_START_H      0x3004
+#define NT99141_REG_X_END_H        0x3006
+#define NT99141_REG_Y_END_H        0x3008
+#define NT99141_REG_LINE_TOTAL_H    0x300A
+#define NT99141_REG_FRAME_LINES_H   0x300C
+#define NT99141_REG_OUTPUT_X_H     0x300E
+#define NT99141_REG_OUTPUT_Y_H     0x3010
+#define NT99141_REG_READ_MODE_0    0x3022
+#define NT99141_REG_READ_MODE_1    0x3023
+/* The init table's 1x value. Every skip mode run on the deck uses 0x24 instead. */
+#define NT99141_READ_MODE_0_1X     0x28
+#define NT99141_READ_MODE_0_SKIP   0x24
+#define NT99141_Y_ODD_INC_SHIFT    5
+#define NT99141_X_ODD_INC_SHIFT    2
+#define NT99141_ODD_INC_MASK       0x07
+
+/* (0, 0) of the 1280x720 view is sensor column 4, row 4. */
+#define NT99141_VIEW_X0            4
+#define NT99141_VIEW_Y0            4
+#define NT99141_VIEW_WIDTH         1280
+#define NT99141_VIEW_HEIGHT        720
+#define NT99141_SKIP_MAX           4
+/* The init table's line total. Lines of 416 and 128 pixels sent with it carried two output rows
+ * or none (640 and wider were fine), so narrower lines get the sent width plus this blanking. */
+#define NT99141_LINE_TOTAL_DEFAULT 1660
+#define NT99141_LONG_LINE_MIN_X    640
+#define NT99141_SHORT_LINE_BLANK   236
+/* Lines shorter than this came out as a flat gray picture, so the sensor reads a wider window
+ * and the caller drops the extra pixels. */
+#define NT99141_LINE_MIN_X         256
+
 #define NT99141_REG_WB_GAIN_R_H    0x3290
 #define NT99141_REG_WB_GAIN_B_H    0x3296
 #define NT99141_WB_GAIN_MAX        0x3FF
@@ -33,6 +67,10 @@ enum camera_sensor { SENSOR_UNKNOWN, SENSOR_NT99141, SENSOR_OV3660 };
 static struct qcc74x_device_s *i2c0;
 static struct image_sensor_config_s *s_sensor_config = NULL;
 static enum camera_sensor s_sensor = SENSOR_UNKNOWN;
+
+/* Columns the sensor reads left and right of the crop. */
+static uint16_t s_pad_left;
+static uint16_t s_pad_right;
 
 /* Guards i2c0 and the sensor's registers. */
 static SemaphoreHandle_t s_sensor_lock;
@@ -345,4 +383,146 @@ int32_t camera_sensor_get_blue_gain(uint16_t *gain)
         return -ENOTSUP;
     }
     return nt99141_get_wb_gain(NT99141_REG_WB_GAIN_B_H, gain);
+}
+
+int32_t camera_sensor_check_readout(const camera_rect_t *crop, const camera_factor_t *skip)
+{
+    if (crop == NULL || skip == NULL) {
+        return -EINVAL;
+    }
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    if (skip->x < 1 || skip->x > NT99141_SKIP_MAX || skip->y < 1 || skip->y > NT99141_SKIP_MAX) {
+        apiservice_error_detail("skip %ux%u: each must be 1 to %u", skip->x, skip->y, NT99141_SKIP_MAX);
+        return -EINVAL;
+    }
+    if ((crop->x | crop->y | crop->width | crop->height) & 1) {
+        apiservice_error_detail("crop x, y, width and height must be even");
+        return -EINVAL;
+    }
+    if (crop->width == 0 || crop->height == 0 || crop->x + crop->width > NT99141_VIEW_WIDTH ||
+        crop->y + crop->height > NT99141_VIEW_HEIGHT) {
+        apiservice_error_detail("crop must lie within %ux%u", NT99141_VIEW_WIDTH, NT99141_VIEW_HEIGHT);
+        return -EINVAL;
+    }
+    return 0;
+}
+
+int32_t camera_sensor_set_readout(const camera_rect_t *crop, const camera_factor_t *skip, uint16_t *line_width,
+                                  uint16_t *line_offset, uint16_t *line_total)
+{
+    int32_t err = camera_sensor_check_readout(crop, skip);
+    if (err != 0) {
+        return err;
+    }
+    if (line_width == NULL || line_offset == NULL || line_total == NULL) {
+        return -EINVAL;
+    }
+
+    const uint16_t out_x    = crop->width / skip->x;
+    const uint16_t out_y    = crop->height / skip->y;
+    const uint16_t sent_x   = out_x < NT99141_LINE_MIN_X ? NT99141_LINE_MIN_X : out_x;
+    const uint16_t window_x = sent_x * skip->x;
+    /* A window that would pass the right edge moves left, in steps that keep the columns of
+     * the crop and their colours where they were. */
+    const uint16_t step     = 2 * skip->x;
+    const uint16_t pad_left = crop->x + window_x > NT99141_VIEW_WIDTH
+                                  ? (crop->x + window_x - NT99141_VIEW_WIDTH + step - 1) / step * step
+                                  : 0;
+    const uint16_t x_start  = NT99141_VIEW_X0 + crop->x - pad_left;
+    const uint16_t x_end    = x_start + window_x - 1;
+    /* The sensor sends its highest row first, so the top of the view is the last row. */
+    const uint16_t y_start  = NT99141_VIEW_Y0 + NT99141_VIEW_HEIGHT - crop->y - crop->height;
+    const uint16_t y_end    = y_start + crop->height - 1;
+    /* Odd increments 1, 3, 5, 7 read every 1st to 4th row or column. */
+    const uint8_t read_mode_1 = (2 * skip->y - 1) << NT99141_Y_ODD_INC_SHIFT |
+                                (2 * skip->x - 1) << NT99141_X_ODD_INC_SHIFT;
+    const uint8_t read_mode_0 = (skip->x == 1 && skip->y == 1) ? NT99141_READ_MODE_0_1X : NT99141_READ_MODE_0_SKIP;
+    /* Anti-flicker (0x32C7/C8) still assumes the default line total. */
+    const uint16_t total    = sent_x < NT99141_LONG_LINE_MIN_X ? sent_x + NT99141_SHORT_LINE_BLANK
+                                                               : NT99141_LINE_TOTAL_DEFAULT;
+
+    const struct image_sensor_command_s regs[] = {
+        { NT99141_REG_READ_MODE_0, read_mode_0 },
+        { NT99141_REG_READ_MODE_1, read_mode_1 },
+        { NT99141_REG_X_START_H, x_start >> 8 },     { NT99141_REG_X_START_H + 1, x_start & 0xFF },
+        { NT99141_REG_Y_START_H, y_start >> 8 },     { NT99141_REG_Y_START_H + 1, y_start & 0xFF },
+        { NT99141_REG_X_END_H, x_end >> 8 },         { NT99141_REG_X_END_H + 1, x_end & 0xFF },
+        { NT99141_REG_Y_END_H, y_end >> 8 },         { NT99141_REG_Y_END_H + 1, y_end & 0xFF },
+        { NT99141_REG_OUTPUT_X_H, sent_x >> 8 },     { NT99141_REG_OUTPUT_X_H + 1, sent_x & 0xFF },
+        { NT99141_REG_OUTPUT_Y_H, out_y >> 8 },      { NT99141_REG_OUTPUT_Y_H + 1, out_y & 0xFF },
+        { NT99141_REG_LINE_TOTAL_H, total >> 8 },    { NT99141_REG_LINE_TOTAL_H + 1, total & 0xFF },
+    };
+    err = sensor_write_latched(regs, sizeof(regs) / sizeof(regs[0]));
+    if (err == 0) {
+        s_pad_left   = pad_left;
+        s_pad_right  = window_x - crop->width - pad_left;
+        *line_width  = sent_x;
+        *line_offset = pad_left / skip->x;
+        *line_total  = total;
+    }
+    return err;
+}
+
+int32_t camera_sensor_get_readout(camera_rect_t *crop, camera_factor_t *skip)
+{
+    uint16_t x_start;
+    uint16_t y_start;
+    uint16_t x_end;
+    uint16_t y_end;
+    uint8_t  read_mode_1;
+    int32_t  err;
+
+    if (crop == NULL || skip == NULL) {
+        return -EINVAL;
+    }
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    err = sensor_read_pair(NT99141_REG_X_START_H, &x_start);
+    if (err == 0) {
+        err = sensor_read_pair(NT99141_REG_Y_START_H, &y_start);
+    }
+    if (err == 0) {
+        err = sensor_read_pair(NT99141_REG_X_END_H, &x_end);
+    }
+    if (err == 0) {
+        err = sensor_read_pair(NT99141_REG_Y_END_H, &y_end);
+    }
+    if (err == 0) {
+        err = sensor_read_masked(NT99141_REG_READ_MODE_1, 0xFF, &read_mode_1);
+    }
+    if (err != 0) {
+        return err;
+    }
+    crop->x      = x_start - NT99141_VIEW_X0 + s_pad_left;
+    crop->width  = x_end - x_start + 1 - s_pad_left - s_pad_right;
+    crop->height = y_end - y_start + 1;
+    crop->y      = NT99141_VIEW_Y0 + NT99141_VIEW_HEIGHT - y_start - crop->height;
+    skip->x      = (((read_mode_1 >> NT99141_X_ODD_INC_SHIFT) & NT99141_ODD_INC_MASK) + 1) / 2;
+    skip->y      = (((read_mode_1 >> NT99141_Y_ODD_INC_SHIFT) & NT99141_ODD_INC_MASK) + 1) / 2;
+    return 0;
+}
+
+int32_t camera_sensor_get_frame_lines(uint16_t *lines)
+{
+    uint16_t frame_length;
+    uint16_t exposure;
+    int32_t  err;
+
+    if (lines == NULL) {
+        return -EINVAL;
+    }
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    err = sensor_read_pair(NT99141_REG_FRAME_LINES_H, &frame_length);
+    if (err == 0) {
+        err = camera_sensor_get_exposure(&exposure);
+    }
+    if (err == 0) {
+        *lines = exposure > frame_length ? exposure : frame_length;
+    }
+    return err;
 }

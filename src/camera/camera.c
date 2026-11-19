@@ -13,6 +13,7 @@
 #include "queue.h"
 #include "semphr.h"
 #include "led.h"
+#include "apiservice.h"
 #include <string.h>
 #include <stdbool.h>
 #include <errno.h>
@@ -21,20 +22,14 @@
 #define printf(...) ((void)0)
 #endif
 
-/* The CAM block hands the MJPEG encoder ROW_NUM lines at a time, so the frame
- * height must be a whole number of those chunks: 720 / (8 * BLOCK_NUM) has to
- * be an integer, which allows BLOCK_NUM 1, 2, 3, 5, 6, 9, 10, 15, 18, 30, 45
- * or 90.
- *
- * BLOCK_NUM also sets how much slack the pipeline has. qcc74x_mjpeg_init()
+/* BLOCK_NUM sets how much slack the pipeline has. qcc74x_mjpeg_init()
  * writes rows / 8 as the encoder's input block count, so BLOCK_NUM is exactly
  * that number of buffers: at 1 there is no ping-pong at all and the CAM
  * overwrites lines the encoder is still reading. 1280x720 at 20 fps first ran
  * at 2 and the 640x360 mode at 40 fps needed 5. This mode runs 720 * 30 =
  * 21600 lines/s of 1280 pixels, 1.5x the line rate of either, so 5 is kept
- * as the largest tested value that divides 720 (720 = 18 * 40; dvp_buffer is
- * 1280 * 2 * 40 = 100 KB of PSRAM). If the encoder falls behind, 6, 9 or 10
- * are the next legal steps. */
+ * (dvp_buffer is 1280 * 2 * 40 = 100 KB of PSRAM). The frame height doesn't
+ * have to be a multiple of ROW_NUM: 1280x712 runs cleanly. */
 #define BLOCK_NUM             5
 #define ROW_NUM               (8 * BLOCK_NUM)
 #define CAM_FRAME_COUNT_USE   5
@@ -46,6 +41,10 @@
 /* The encoder counts waiting frames in 5 bits, so a drain never needs more pops.
  * The cap only ends the loop if pops have no effect. */
 #define RESTART_DRAIN_MAX_POPS (MJPEG_FRAME_VALID_CNT_MASK >> MJPEG_FRAME_VALID_CNT_SHIFT)
+
+/* Lets the sensor finish the frame in progress at the old size: the CAM block started during a
+ * frame of another size left the picture rolled. The wait is two frames, at least this long. */
+#define READOUT_SETTLE_MS      300
 
 static struct qcc74x_device_s *cam0;
 static struct qcc74x_device_s *mjpeg;
@@ -247,7 +246,7 @@ static void camera_restart_mjpeg(struct qcc74x_mjpeg_config_s *config)
 }
 
 /* Caller holds s_pipeline_lock. */
-static void camera_restart_pipeline(void)
+static void camera_stop_pipeline(void)
 {
     qcc74x_irq_disable(mjpeg->irq_num);
     qcc74x_mjpeg_stop(mjpeg);
@@ -257,10 +256,71 @@ static void camera_restart_pipeline(void)
     }
     xQueueReset(frame_queue);
     s_restart++;
+}
 
+/* Caller holds s_pipeline_lock. */
+static void camera_start_pipeline(void)
+{
     qcc74x_cam_init(cam0, &cam_config);
     qcc74x_cam_start(cam0);
     camera_start_mjpeg(&mjpeg_config);
+}
+
+/* Caller holds s_pipeline_lock. */
+static void camera_restart_pipeline(void)
+{
+    camera_stop_pipeline();
+    camera_start_pipeline();
+}
+
+/* Caller holds s_pipeline_lock. */
+static int32_t camera_set_readout(const camera_rect_t *crop, const camera_factor_t *skip)
+{
+    uint16_t line_total;
+    uint16_t line_width;
+    uint16_t line_offset;
+    uint16_t frame_lines;
+    uint32_t settle_ms = READOUT_SETTLE_MS;
+    int32_t  err;
+
+    if (!s_pipeline_started) {
+        return -ENODEV;
+    }
+    err = camera_sensor_check_readout(crop, skip);
+    if (err != 0) {
+        return err;
+    }
+    /* The encoder takes blocks of 16x8 pixels. */
+    if (crop->width % (16 * skip->x) != 0 || crop->height % (8 * skip->y) != 0) {
+        apiservice_error_detail("crop %ux%u at skip %ux%u: need multiples of %ux%u", crop->width,
+                                crop->height, skip->x, skip->y, 16 * skip->x, 8 * skip->y);
+        return -EINVAL;
+    }
+
+    if (camera_sensor_get_frame_lines(&frame_lines) == 0) {
+        /* pixel_clock is the DVP clock, two clocks per pixel. */
+        const uint32_t frame_ms = (uint32_t)frame_lines * (cam_config.resolution_x + cam_config.h_blank) /
+                                  (cam_config.pixel_clock / 2 / 1000);
+        if (2 * frame_ms > settle_ms) {
+            settle_ms = 2 * frame_ms;
+        }
+    }
+
+    camera_stop_pipeline();
+    err = camera_sensor_set_readout(crop, skip, &line_width, &line_offset, &line_total);
+    if (err == 0) {
+        mjpeg_config.resolution_x = crop->width / skip->x;
+        mjpeg_config.resolution_y = crop->height / skip->y;
+        cam_config.resolution_x   = line_width;
+        cam_config.resolution_y   = mjpeg_config.resolution_y;
+        cam_config.h_blank        = line_total - line_width;
+        cam_config.output_bufsize = mjpeg_config.resolution_x * (mjpeg_config.format == MJPEG_FORMAT_GRAY ? 1 : 2) *
+                                    ROW_NUM;
+        qcc74x_cam_crop_hsync(cam0, line_offset, line_offset + mjpeg_config.resolution_x);
+        vTaskDelay(pdMS_TO_TICKS(settle_ms));
+    }
+    camera_start_pipeline();
+    return err;
 }
 
 int32_t camera_set_color(bool enable)
@@ -272,7 +332,7 @@ int32_t camera_set_color(bool enable)
         err = -ENODEV;
     } else if (enable != (mjpeg_config.format != MJPEG_FORMAT_GRAY)) {
         cam_config.output_format  = enable ? CAM_OUTPUT_FORMAT_AUTO : CAM_OUTPUT_FORMAT_GRAY;
-        cam_config.output_bufsize = cam_config.resolution_x * (enable ? 2 : 1) * ROW_NUM;
+        cam_config.output_bufsize = mjpeg_config.resolution_x * (enable ? 2 : 1) * ROW_NUM;
         mjpeg_config.format       = enable ? MJPEG_FORMAT_YUV422_YUYV : MJPEG_FORMAT_GRAY;
         camera_restart_pipeline();
     }
@@ -290,6 +350,64 @@ int32_t camera_get_color(bool *enable)
     }
     *enable = mjpeg_config.format != MJPEG_FORMAT_GRAY;
     return 0;
+}
+
+int32_t camera_set_crop(const camera_rect_t *crop)
+{
+    camera_rect_t   current;
+    camera_factor_t skip;
+    int32_t         err;
+
+    if (crop == NULL) {
+        return -EINVAL;
+    }
+    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    err = camera_sensor_get_readout(&current, &skip);
+    if (err == 0) {
+        err = camera_set_readout(crop, &skip);
+    }
+    xSemaphoreGive(s_pipeline_lock);
+    return err;
+}
+
+int32_t camera_get_crop(camera_rect_t *crop)
+{
+    camera_factor_t skip;
+    int32_t         err;
+
+    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    err = camera_sensor_get_readout(crop, &skip);
+    xSemaphoreGive(s_pipeline_lock);
+    return err;
+}
+
+int32_t camera_set_skip(const camera_factor_t *skip)
+{
+    camera_rect_t   crop;
+    camera_factor_t current;
+    int32_t         err;
+
+    if (skip == NULL) {
+        return -EINVAL;
+    }
+    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    err = camera_sensor_get_readout(&crop, &current);
+    if (err == 0) {
+        err = camera_set_readout(&crop, skip);
+    }
+    xSemaphoreGive(s_pipeline_lock);
+    return err;
+}
+
+int32_t camera_get_skip(camera_factor_t *skip)
+{
+    camera_rect_t crop;
+    int32_t       err;
+
+    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    err = camera_sensor_get_readout(&crop, skip);
+    xSemaphoreGive(s_pipeline_lock);
+    return err;
 }
 
 uint8_t camera_get_mjpeg_quality(void)
