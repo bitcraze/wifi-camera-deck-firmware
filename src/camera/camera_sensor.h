@@ -11,7 +11,8 @@ void                          camera_sensor_init(void);
 struct image_sensor_config_s *camera_sensor_scan(void);
 int32_t                       camera_sensor_set_auto_exposure(bool enable);
 int32_t                       camera_sensor_get_auto_exposure(bool *enable);
-/* The exposure in use. Setting it returns -EBUSY while auto exposure is on. */
+/* The exposure in use. Setting it returns -EBUSY while auto exposure is on, and -EINVAL when a
+ * frame would take longer than 800 ms at the current line length. */
 int32_t                       camera_sensor_set_exposure(uint16_t rows);
 int32_t                       camera_sensor_get_exposure(uint16_t *rows);
 int32_t                       camera_sensor_set_auto_white_balance(bool enable);
@@ -23,7 +24,8 @@ int32_t                       camera_sensor_get_red_gain(uint16_t *gain);
 int32_t                       camera_sensor_set_blue_gain(uint16_t gain);
 int32_t                       camera_sensor_get_blue_gain(uint16_t *gain);
 
-/* Crop and skipping as one register write. -EINVAL if the sensor can't read it out.
+/* Crop and skipping as one register write. -EINVAL if the sensor can't read it out, or if the
+ * manual exposure would make a frame longer than 800 ms at the new line length.
  * The sensor then sends lines of line_width pixels with line_total clocks per line (HTS);
  * the crop starts at pixel line_offset. */
 int32_t                       camera_sensor_check_readout(const camera_rect_t *crop, const camera_factor_t *skip);
