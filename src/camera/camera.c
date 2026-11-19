@@ -216,6 +216,11 @@ static void camera_task(void *pvParameters)
 static void camera_start_mjpeg(struct qcc74x_mjpeg_config_s *config)
 {
     qcc74x_mjpeg_init(mjpeg, config);
+    if (config->format == MJPEG_FORMAT_GRAY) {
+        /* The SDK sets this at heights that aren't a multiple of 16; it shifts the gray picture. */
+        uint32_t control = getreg32(mjpeg->reg_base + MJPEG_CONTROL_1_OFFSET);
+        putreg32(control & ~MJPEG_REG_LAST_HF_HBLK_DMY, mjpeg->reg_base + MJPEG_CONTROL_1_OFFSET);
+    }
     printf("[DEBUG] MJPEG initialized\r\n");
 
     jpg_head_len = jpeg_head_create(config->format == MJPEG_FORMAT_GRAY ? YUV_MODE_400 : YUV_MODE_422,
