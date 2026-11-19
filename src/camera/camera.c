@@ -43,8 +43,10 @@
 #define RESTART_DRAIN_MAX_POPS (MJPEG_FRAME_VALID_CNT_MASK >> MJPEG_FRAME_VALID_CNT_SHIFT)
 
 /* Lets the sensor finish the frame in progress at the old size: the CAM block started during a
- * frame of another size left the picture rolled. The wait is two frames, at least this long. */
+ * frame of another size left the picture rolled. The wait is one frame plus a margin, at least
+ * READOUT_SETTLE_MS. */
 #define READOUT_SETTLE_MS      300
+#define READOUT_MARGIN_MS      50
 
 static struct qcc74x_device_s *cam0;
 static struct qcc74x_device_s *mjpeg;
@@ -301,8 +303,8 @@ static int32_t camera_set_readout(const camera_rect_t *crop, const camera_factor
         /* pixel_clock is the DVP clock, two clocks per pixel. */
         const uint32_t frame_ms = (uint32_t)frame_lines * (cam_config.resolution_x + cam_config.h_blank) /
                                   (cam_config.pixel_clock / 2 / 1000);
-        if (2 * frame_ms > settle_ms) {
-            settle_ms = 2 * frame_ms;
+        if (frame_ms + READOUT_MARGIN_MS > settle_ms) {
+            settle_ms = frame_ms + READOUT_MARGIN_MS;
         }
     }
 
