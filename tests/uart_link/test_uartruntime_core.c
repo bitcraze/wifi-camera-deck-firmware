@@ -1,10 +1,10 @@
 #include "test_support.h"
-#include "controlservice_mock.h"
+#include "apiservice_mock.h"
 #include "runtime_sim.h"
-#include "controlservice.h"
+#include "apiservice.h"
 #include "uartruntime_core.h"
 #include "uartlink_initiator_fixture.h"
-#include "controlservice_value.h"
+#include "apiservice_value.h"
 #include "uartlink_frame.h"
 #include "uartlink_management.h"
 
@@ -23,7 +23,7 @@ static void test_init_requires_a_nonblocking_transport_sink(void)
                        uartruntime_core_init(&runtime, &missing_sink));
 }
 
-static void test_receive_is_event_driven_and_opens_control_credit(void)
+static void test_receive_is_event_driven_and_opens_apiservice_credit(void)
 {
     uartruntime_core_t runtime;
     fake_transport_t transport = {0};
@@ -31,20 +31,20 @@ static void test_receive_is_event_driven_and_opens_control_credit(void)
     uartlink_initiator_fixture_t fixture;
 
     TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
-    const uint8_t control = establish_and_discover_control(
+    const uint8_t apiservice = establish_and_discover_apiservice(
         &fixture, &runtime, &transport);
 
-    TEST_ASSERT_TRUE(control != 0u);
+    TEST_ASSERT_TRUE(apiservice != 0u);
     TEST_ASSERT_EQ_INT(UARTLINK_LINK_ACTIVE,
                        uartruntime_core_get_state(&runtime));
-    TEST_ASSERT_EQ_INT(CONTROLSERVICE_RX_CREDIT,
-                       uartruntime_core_get_control_rx_advertised_credit(
+    TEST_ASSERT_EQ_INT(APISERVICE_RX_CREDIT,
+                       uartruntime_core_get_apiservice_rx_advertised_credit(
                            &runtime));
     TEST_ASSERT_EQ_INT(1u,
-                       uartruntime_core_get_control_credit_open_attempts(
+                       uartruntime_core_get_apiservice_credit_open_attempts(
                            &runtime));
     TEST_ASSERT_EQ_INT(1u,
-                       uartruntime_core_get_control_credit_open_successes(
+                       uartruntime_core_get_apiservice_credit_open_successes(
                            &runtime));
     TEST_ASSERT_TRUE(uartruntime_core_get_rx_bytes(&runtime) > 0u);
     TEST_ASSERT_TRUE(uartruntime_core_get_tx_bytes(&runtime) > 0u);
@@ -107,9 +107,9 @@ static void test_try_send_busy_does_not_consume_credit_or_accept_packet(void)
     uartlink_initiator_fixture_t fixture;
 
     TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
-    const uint8_t control = establish_and_discover_control(
+    const uint8_t apiservice = establish_and_discover_apiservice(
         &fixture, &runtime, &transport);
-    grant_target_tx_credit(&fixture, &runtime, control, 1u);
+    grant_target_tx_credit(&fixture, &runtime, apiservice, 1u);
 
     const uint8_t payload[] = { 0x55u };
     const uint16_t frames_before_busy =
@@ -118,10 +118,10 @@ static void test_try_send_busy_does_not_consume_credit_or_accept_packet(void)
     TEST_ASSERT_EQ_INT(
         UARTRUNTIME_CORE_TX_BUSY,
         uartruntime_core_send_try(
-            &runtime, control, payload, sizeof(payload)));
+            &runtime, apiservice, payload, sizeof(payload)));
     TEST_ASSERT_EQ_INT(0u, transport.count);
     TEST_ASSERT_EQ_INT(1u,
-                       uartlink_get_tx_credit(&runtime.endpoint, control));
+                       uartlink_get_tx_credit(&runtime.endpoint, apiservice));
     TEST_ASSERT_EQ_INT(
         frames_before_busy,
         uartlink_get_counters(&runtime.endpoint)->tx_frames);
@@ -130,10 +130,10 @@ static void test_try_send_busy_does_not_consume_credit_or_accept_packet(void)
     TEST_ASSERT_EQ_INT(
         UARTRUNTIME_CORE_TX_ACCEPTED,
         uartruntime_core_send_try(
-            &runtime, control, payload, sizeof(payload)));
+            &runtime, apiservice, payload, sizeof(payload)));
     TEST_ASSERT_EQ_INT(1u, transport.count);
     TEST_ASSERT_EQ_INT(0u,
-                       uartlink_get_tx_credit(&runtime.endpoint, control));
+                       uartlink_get_tx_credit(&runtime.endpoint, apiservice));
 }
 
 static void test_unexpected_try_send_error_is_an_invariant_fault(void)
@@ -145,14 +145,14 @@ static void test_unexpected_try_send_error_is_an_invariant_fault(void)
     uint8_t payload[UARTRUNTIME_MAX_PAYLOAD_BYTES + 1u] = {0};
 
     TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
-    const uint8_t control = establish_and_discover_control(
+    const uint8_t apiservice = establish_and_discover_apiservice(
         &fixture, &runtime, &transport);
-    grant_target_tx_credit(&fixture, &runtime, control, 1u);
+    grant_target_tx_credit(&fixture, &runtime, apiservice, 1u);
 
     TEST_ASSERT_EQ_INT(
         UARTRUNTIME_CORE_TX_INVARIANT_FAULT,
         uartruntime_core_send_try(
-            &runtime, control, payload, sizeof(payload)));
+            &runtime, apiservice, payload, sizeof(payload)));
     TEST_ASSERT_EQ_INT(UARTLINK_LINK_FAULT,
                        uartruntime_core_get_state(&runtime));
 }
@@ -165,7 +165,7 @@ static void test_active_rx_overflow_faults_link(void)
     uartlink_initiator_fixture_t fixture;
 
     TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
-    (void)establish_and_discover_control(&fixture, &runtime, &transport);
+    (void)establish_and_discover_apiservice(&fixture, &runtime, &transport);
     uartruntime_core_note_rx_overflow(&runtime);
 
     TEST_ASSERT_EQ_INT(UARTLINK_LINK_FAULT,
@@ -185,7 +185,7 @@ static void test_inactive_rx_overflow_does_not_poison_new_session(void)
     TEST_ASSERT_EQ_INT(UARTLINK_LINK_INACTIVE,
                        uartruntime_core_get_state(&runtime));
 
-    (void)establish_and_discover_control(&fixture, &runtime, &transport);
+    (void)establish_and_discover_apiservice(&fixture, &runtime, &transport);
     TEST_ASSERT_EQ_INT(UARTLINK_LINK_ACTIVE,
                        uartruntime_core_get_state(&runtime));
     TEST_ASSERT_EQ_INT(1u, uartruntime_core_get_rx_overflows(&runtime));
@@ -219,7 +219,7 @@ static void test_console_waits_for_credit_and_retries_busy_queue(void)
     consoleservice_write_spool(&spool, (const uint8_t *)"hello", 5u);
     TEST_ASSERT_EQ_INT(UARTLINK_OK,
         uartruntime_core_init_with_console(&runtime, &io, &spool));
-    (void)establish_and_discover_control(&fixture, &runtime, &transport);
+    (void)establish_and_discover_apiservice(&fixture, &runtime, &transport);
     const uint8_t console = discover_console(&fixture, &runtime, &transport);
     uartruntime_core_process(&runtime);
     TEST_ASSERT_EQ_INT(5u, consoleservice_get_spool_pending_size(&spool));
@@ -258,7 +258,7 @@ static void test_console_overwrite_while_queue_is_busy_preserves_new_bytes(void)
     consoleservice_write_spool(&spool, (const uint8_t *)"abcdefgh", 8u);
     TEST_ASSERT_EQ_INT(UARTLINK_OK,
         uartruntime_core_init_with_console(&runtime, &io, &spool));
-    (void)establish_and_discover_control(&fixture, &runtime, &transport);
+    (void)establish_and_discover_apiservice(&fixture, &runtime, &transport);
     const uint8_t console = discover_console(&fixture, &runtime, &transport);
     transport.try_busy = true;
     grant_target_tx_credit(&fixture, &runtime, console, 1u);
@@ -286,7 +286,7 @@ static void test_console_session_reset_resends_only_unaccepted_data(void)
     consoleservice_init_spool(&spool, storage, sizeof(storage));
     TEST_ASSERT_EQ_INT(UARTLINK_OK,
         uartruntime_core_init_with_console(&runtime, &io, &spool));
-    (void)establish_and_discover_control(&fixture, &runtime, &transport);
+    (void)establish_and_discover_apiservice(&fixture, &runtime, &transport);
     uint8_t console = discover_console(&fixture, &runtime, &transport);
     consoleservice_write_spool(&spool, (const uint8_t *)"old", 3u);
     grant_target_tx_credit(&fixture, &runtime, console, 1u);
@@ -328,7 +328,7 @@ static void test_console_event_work_is_bounded(void)
     consoleservice_init_spool(&spool, storage, sizeof(storage));
     TEST_ASSERT_EQ_INT(UARTLINK_OK,
         uartruntime_core_init_with_console(&runtime, &io, &spool));
-    (void)establish_and_discover_control(&fixture, &runtime, &transport);
+    (void)establish_and_discover_apiservice(&fixture, &runtime, &transport);
     const uint8_t console = discover_console(&fixture, &runtime, &transport);
     /* The fixture models one RX slot; encode a larger receiver window here. */
     uint8_t frame[UARTLINK_FRAME_MAX_ENCODED_SIZE];
@@ -347,20 +347,20 @@ static void test_console_event_work_is_bounded(void)
     TEST_ASSERT_EQ_INT(0u, consoleservice_get_spool_pending_size(&spool));
 }
 
-/* Control requests. The Control Service is a mock: the test decides when the
+/* API Service requests. The API Service is a mock: the test decides when the
  * response arrives and what it contains. */
 
-static const uint8_t k_control_request[] = {
-    CONTROLSERVICE_OP_GET, 0x2a, 0x13,
+static const uint8_t k_apiservice_request[] = {
+    APISERVICE_OP_GET, 0x2a, 0x13,
     'm','e','t','a','.','s','c','h','e','m','a','_','m','o','d','u','l','e','s',
 };
-static const uint8_t k_control_response[] = {
-    CONTROLSERVICE_OP_VALUE, 0x2a, CONTROLSERVICE_VALUE_TYPE_BYTES, 0x01, 0x00,
+static const uint8_t k_apiservice_response[] = {
+    APISERVICE_OP_VALUE, 0x2a, APISERVICE_VALUE_TYPE_BYTES, 0x01, 0x00,
 };
 
-static void send_control_request(uartlink_initiator_fixture_t *fixture,
+static void send_apiservice_request(uartlink_initiator_fixture_t *fixture,
                                  uartruntime_core_t *runtime,
-                                 uint8_t control)
+                                 uint8_t apiservice)
 {
     uint8_t frame[UARTLINK_FRAME_MAX_ENCODED_SIZE];
     size_t frame_len = 0u;
@@ -368,13 +368,13 @@ static void send_control_request(uartlink_initiator_fixture_t *fixture,
     TEST_ASSERT_EQ_INT(
         UARTLINK_OK,
         uartlink_initiator_fixture_make_normal_frame(
-            fixture, control, k_control_request, sizeof(k_control_request),
+            fixture, apiservice, k_apiservice_request, sizeof(k_apiservice_request),
             frame, sizeof(frame), &frame_len));
     receive_frame(runtime, frame, frame_len);
 }
 
-static void expect_control_response(uartlink_initiator_fixture_t *fixture,
-                                    uint8_t control)
+static void expect_apiservice_response(uartlink_initiator_fixture_t *fixture,
+                                    uint8_t apiservice)
 {
     uint8_t service = 0u;
     uint8_t response[UARTLINK_NORMAL_MAX_PAYLOAD];
@@ -382,26 +382,26 @@ static void expect_control_response(uartlink_initiator_fixture_t *fixture,
 
     TEST_ASSERT_TRUE(uartlink_initiator_fixture_take_rx(
         fixture, &service, response, sizeof(response), &response_len));
-    TEST_ASSERT_EQ_INT(control, service);
-    TEST_ASSERT_EQ_INT(sizeof(k_control_response), response_len);
-    TEST_ASSERT_BYTES_EQ(k_control_response, response, response_len);
+    TEST_ASSERT_EQ_INT(apiservice, service);
+    TEST_ASSERT_EQ_INT(sizeof(k_apiservice_response), response_len);
+    TEST_ASSERT_BYTES_EQ(k_apiservice_response, response, response_len);
 }
 
-/* Establish the Link, bind Control and give the deck credit for one
+/* Establish the Link, bind the API Service and give the deck credit for one
  * response. */
-static uint8_t start_control(uartlink_initiator_fixture_t *fixture,
+static uint8_t start_apiservice(uartlink_initiator_fixture_t *fixture,
                              uartruntime_core_t *runtime,
                              fake_transport_t *transport)
 {
-    controlservice_mock_reset();
-    const uint8_t control = establish_and_discover_control(
+    apiservice_mock_reset();
+    const uint8_t apiservice = establish_and_discover_apiservice(
         fixture, runtime, transport);
-    grant_target_tx_credit(fixture, runtime, control, 1u);
+    grant_target_tx_credit(fixture, runtime, apiservice, 1u);
     TEST_ASSERT_EQ_INT(0u, transport->count);
-    return control;
+    return apiservice;
 }
 
-static void test_control_request_is_handed_over_and_rx_slot_retained(
+static void test_apiservice_request_is_handed_over_and_rx_slot_retained(
     bool with_console)
 {
     uartruntime_core_t runtime;
@@ -417,7 +417,7 @@ static void test_control_request_is_handed_over_and_rx_slot_retained(
     TEST_ASSERT_EQ_INT(UARTLINK_OK,
         uartruntime_core_init_with_console(&runtime, &io,
                                            with_console ? &spool : NULL));
-    const uint8_t control = start_control(&fixture, &runtime, &transport);
+    const uint8_t apiservice = start_apiservice(&fixture, &runtime, &transport);
 
     uint8_t console = 0u;
     if (with_console) {
@@ -430,16 +430,16 @@ static void test_control_request_is_handed_over_and_rx_slot_retained(
         receive_frame(&runtime, frame, frame_len);
     }
 
-    send_control_request(&fixture, &runtime, control);
+    send_apiservice_request(&fixture, &runtime, apiservice);
 
     /* The request is passed on, with the negotiated payload as the capacity
      * of the response. */
-    TEST_ASSERT_EQ_INT(1u, g_controlservice_mock.submit_calls);
-    TEST_ASSERT_EQ_INT(sizeof(k_control_request),
-                       g_controlservice_mock.request_len);
-    TEST_ASSERT_BYTES_EQ(k_control_request, g_controlservice_mock.request,
-                         sizeof(k_control_request));
-    TEST_ASSERT_EQ_INT(64u, g_controlservice_mock.response_capacity);
+    TEST_ASSERT_EQ_INT(1u, g_apiservice_mock.submit_calls);
+    TEST_ASSERT_EQ_INT(sizeof(k_apiservice_request),
+                       g_apiservice_mock.request_len);
+    TEST_ASSERT_BYTES_EQ(k_apiservice_request, g_apiservice_mock.request,
+                         sizeof(k_apiservice_request));
+    TEST_ASSERT_EQ_INT(64u, g_apiservice_mock.response_capacity);
 
     /* Until the response arrives, nothing is sent and the RX slot is kept. */
     transport.try_busy = false;
@@ -452,25 +452,25 @@ static void test_control_request_is_handed_over_and_rx_slot_retained(
     }
     TEST_ASSERT_EQ_INT(0u, transport.count);
     TEST_ASSERT_EQ_INT(0u,
-                       uartruntime_core_get_control_rx_advertised_credit(
+                       uartruntime_core_get_apiservice_rx_advertised_credit(
                            &runtime));
 
     /* The response and the credit update, after the TX ack of the
      * response. */
-    uartruntime_core_submit_control_response(&runtime, k_control_response,
-                                             sizeof(k_control_response));
+    uartruntime_core_submit_apiservice_response(&runtime, k_apiservice_response,
+                                             sizeof(k_apiservice_response));
     TEST_ASSERT_EQ_INT(0u, transport.count);
     uartruntime_core_process(&runtime);
     TEST_ASSERT_EQ_INT(2u, transport.count);
     deliver_all(&fixture, &transport);
-    expect_control_response(&fixture, control);
+    expect_apiservice_response(&fixture, apiservice);
     TEST_ASSERT_EQ_INT(
-        CONTROLSERVICE_RX_CREDIT,
-        uartlink_initiator_fixture_get_tx_credit(&fixture, control));
-    TEST_ASSERT_EQ_INT(1u, g_controlservice_mock.submit_calls);
+        APISERVICE_RX_CREDIT,
+        uartlink_initiator_fixture_get_tx_credit(&fixture, apiservice));
+    TEST_ASSERT_EQ_INT(1u, g_apiservice_mock.submit_calls);
 }
 
-static void test_control_response_waits_for_the_transport(void)
+static void test_apiservice_response_waits_for_the_transport(void)
 {
     uartruntime_core_t runtime;
     fake_transport_t transport = {0};
@@ -478,36 +478,36 @@ static void test_control_response_waits_for_the_transport(void)
     uartlink_initiator_fixture_t fixture;
 
     TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
-    const uint8_t control = start_control(&fixture, &runtime, &transport);
-    send_control_request(&fixture, &runtime, control);
+    const uint8_t apiservice = start_apiservice(&fixture, &runtime, &transport);
+    send_apiservice_request(&fixture, &runtime, apiservice);
 
     /* The response is pending while the transport is busy, and the credit is
      * not given back before the TX ack of the response. */
     transport.try_busy = true;
-    uartruntime_core_submit_control_response(&runtime, k_control_response,
-                                             sizeof(k_control_response));
+    uartruntime_core_submit_apiservice_response(&runtime, k_apiservice_response,
+                                             sizeof(k_apiservice_response));
     uartruntime_core_process(&runtime);
     TEST_ASSERT_EQ_INT(0u, transport.count);
     TEST_ASSERT_EQ_INT(0u,
-                       uartruntime_core_get_control_rx_advertised_credit(
+                       uartruntime_core_get_apiservice_rx_advertised_credit(
                            &runtime));
 
     transport.try_busy = false;
     uartruntime_core_process(&runtime);
     TEST_ASSERT_EQ_INT(2u, transport.count);
     deliver_all(&fixture, &transport);
-    expect_control_response(&fixture, control);
+    expect_apiservice_response(&fixture, apiservice);
     TEST_ASSERT_EQ_INT(
-        CONTROLSERVICE_RX_CREDIT,
-        uartlink_initiator_fixture_get_tx_credit(&fixture, control));
+        APISERVICE_RX_CREDIT,
+        uartlink_initiator_fixture_get_tx_credit(&fixture, apiservice));
 
     /* The next request is passed on. */
-    grant_target_tx_credit(&fixture, &runtime, control, 1u);
-    send_control_request(&fixture, &runtime, control);
-    TEST_ASSERT_EQ_INT(2u, g_controlservice_mock.submit_calls);
+    grant_target_tx_credit(&fixture, &runtime, apiservice, 1u);
+    send_apiservice_request(&fixture, &runtime, apiservice);
+    TEST_ASSERT_EQ_INT(2u, g_apiservice_mock.submit_calls);
 }
 
-static void test_control_empty_response_only_releases_the_rx_slot(void)
+static void test_apiservice_empty_response_only_releases_the_rx_slot(void)
 {
     uartruntime_core_t runtime;
     fake_transport_t transport = {0};
@@ -518,10 +518,10 @@ static void test_control_empty_response_only_releases_the_rx_slot(void)
     uint16_t response_len = 0u;
 
     TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
-    const uint8_t control = start_control(&fixture, &runtime, &transport);
-    send_control_request(&fixture, &runtime, control);
+    const uint8_t apiservice = start_apiservice(&fixture, &runtime, &transport);
+    send_apiservice_request(&fixture, &runtime, apiservice);
 
-    uartruntime_core_submit_control_response(&runtime, NULL, 0u);
+    uartruntime_core_submit_apiservice_response(&runtime, NULL, 0u);
     uartruntime_core_process(&runtime);
     /* Only the credit update. */
     TEST_ASSERT_EQ_INT(1u, transport.count);
@@ -529,13 +529,13 @@ static void test_control_empty_response_only_releases_the_rx_slot(void)
     TEST_ASSERT_TRUE(!uartlink_initiator_fixture_take_rx(
         &fixture, &service, response, sizeof(response), &response_len));
     TEST_ASSERT_EQ_INT(
-        CONTROLSERVICE_RX_CREDIT,
-        uartlink_initiator_fixture_get_tx_credit(&fixture, control));
+        APISERVICE_RX_CREDIT,
+        uartlink_initiator_fixture_get_tx_credit(&fixture, apiservice));
     TEST_ASSERT_EQ_INT(UARTLINK_LINK_ACTIVE,
                        uartruntime_core_get_state(&runtime));
 }
 
-static void test_control_link_established_again_during_a_request(void)
+static void test_apiservice_link_established_again_during_a_request(void)
 {
     uartruntime_core_t runtime;
     fake_transport_t transport = {0};
@@ -548,12 +548,12 @@ static void test_control_link_established_again_during_a_request(void)
     uint16_t response_len = 0u;
 
     TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
-    uint8_t control = start_control(&fixture, &runtime, &transport);
-    send_control_request(&fixture, &runtime, control);
-    TEST_ASSERT_EQ_INT(1u, g_controlservice_mock.submit_calls);
+    uint8_t apiservice = start_apiservice(&fixture, &runtime, &transport);
+    send_apiservice_request(&fixture, &runtime, apiservice);
+    TEST_ASSERT_EQ_INT(1u, g_apiservice_mock.submit_calls);
 
     /* The Initiator establishes the Link again. The deck answers, but does
-     * not open Control credit while the old request is in progress. */
+     * not open API Service credit while the old request is in progress. */
     uartlink_initiator_fixture_init(&fixture);
     TEST_ASSERT_EQ_INT(UARTLINK_OK,
         uartlink_initiator_fixture_make_establish(
@@ -572,45 +572,45 @@ static void test_control_link_established_again_during_a_request(void)
             &fixture, 0u, frame, sizeof(frame), &frame_len));
     receive_frame(&runtime, frame, frame_len);
     deliver_all(&fixture, &transport);
-    control = fixture.descriptors[0].handle;
-    TEST_ASSERT_TRUE(uartlink_initiator_fixture_bind_service(&fixture, control));
-    grant_target_tx_credit(&fixture, &runtime, control, 1u);
+    apiservice = fixture.descriptors[0].handle;
+    TEST_ASSERT_TRUE(uartlink_initiator_fixture_bind_service(&fixture, apiservice));
+    grant_target_tx_credit(&fixture, &runtime, apiservice, 1u);
     uartruntime_core_process(&runtime);
     TEST_ASSERT_EQ_INT(0u, transport.count);
     TEST_ASSERT_EQ_INT(0u,
-                       uartruntime_core_get_control_rx_advertised_credit(
+                       uartruntime_core_get_apiservice_rx_advertised_credit(
                            &runtime));
     TEST_ASSERT_EQ_INT(0u,
-                       uartlink_initiator_fixture_get_tx_credit(&fixture, control));
+                       uartlink_initiator_fixture_get_tx_credit(&fixture, apiservice));
 
-    /* The response of the old request is dropped, and Control credit is
+    /* The response of the old request is dropped, and API Service credit is
      * opened in the new session. */
-    uartruntime_core_submit_control_response(&runtime, k_control_response,
-                                             sizeof(k_control_response));
+    uartruntime_core_submit_apiservice_response(&runtime, k_apiservice_response,
+                                             sizeof(k_apiservice_response));
     uartruntime_core_process(&runtime);
     TEST_ASSERT_EQ_INT(1u, transport.count);
     deliver_all(&fixture, &transport);
     TEST_ASSERT_TRUE(!uartlink_initiator_fixture_take_rx(
         &fixture, &service, response, sizeof(response), &response_len));
     TEST_ASSERT_EQ_INT(
-        CONTROLSERVICE_RX_CREDIT,
-        uartlink_initiator_fixture_get_tx_credit(&fixture, control));
-    TEST_ASSERT_EQ_INT(1u, g_controlservice_mock.submit_calls);
+        APISERVICE_RX_CREDIT,
+        uartlink_initiator_fixture_get_tx_credit(&fixture, apiservice));
+    TEST_ASSERT_EQ_INT(1u, g_apiservice_mock.submit_calls);
 
     /* A request in the new session is answered. */
-    send_control_request(&fixture, &runtime, control);
-    TEST_ASSERT_EQ_INT(2u, g_controlservice_mock.submit_calls);
-    uartruntime_core_submit_control_response(&runtime, k_control_response,
-                                             sizeof(k_control_response));
+    send_apiservice_request(&fixture, &runtime, apiservice);
+    TEST_ASSERT_EQ_INT(2u, g_apiservice_mock.submit_calls);
+    uartruntime_core_submit_apiservice_response(&runtime, k_apiservice_response,
+                                             sizeof(k_apiservice_response));
     uartruntime_core_process(&runtime);
     TEST_ASSERT_EQ_INT(2u, transport.count);
     deliver_all(&fixture, &transport);
-    expect_control_response(&fixture, control);
+    expect_apiservice_response(&fixture, apiservice);
     TEST_ASSERT_EQ_INT(UARTLINK_LINK_ACTIVE,
                        uartruntime_core_get_state(&runtime));
 }
 
-static void test_control_refused_request_faults_the_link(void)
+static void test_apiservice_refused_request_faults_the_link(void)
 {
     uartruntime_core_t runtime;
     fake_transport_t transport = {0};
@@ -618,15 +618,15 @@ static void test_control_refused_request_faults_the_link(void)
     uartlink_initiator_fixture_t fixture;
 
     TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
-    const uint8_t control = start_control(&fixture, &runtime, &transport);
-    g_controlservice_mock.refuse = true;
-    send_control_request(&fixture, &runtime, control);
-    TEST_ASSERT_EQ_INT(1u, g_controlservice_mock.submit_calls);
+    const uint8_t apiservice = start_apiservice(&fixture, &runtime, &transport);
+    g_apiservice_mock.refuse = true;
+    send_apiservice_request(&fixture, &runtime, apiservice);
+    TEST_ASSERT_EQ_INT(1u, g_apiservice_mock.submit_calls);
     TEST_ASSERT_EQ_INT(UARTLINK_LINK_FAULT,
                        uartruntime_core_get_state(&runtime));
 }
 
-static void test_control_response_without_request_faults_the_link(void)
+static void test_apiservice_response_without_request_faults_the_link(void)
 {
     uartruntime_core_t runtime;
     fake_transport_t transport = {0};
@@ -634,22 +634,22 @@ static void test_control_response_without_request_faults_the_link(void)
     uartlink_initiator_fixture_t fixture;
 
     TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
-    (void)start_control(&fixture, &runtime, &transport);
-    uartruntime_core_submit_control_response(&runtime, k_control_response,
-                                             sizeof(k_control_response));
+    (void)start_apiservice(&fixture, &runtime, &transport);
+    uartruntime_core_submit_apiservice_response(&runtime, k_apiservice_response,
+                                             sizeof(k_apiservice_response));
     TEST_ASSERT_EQ_INT(UARTLINK_LINK_FAULT,
                        uartruntime_core_get_state(&runtime));
 }
 
-/* NOTIFY messages from the Control Service. */
+/* NOTIFY messages from the API Service. */
 
-static const uint8_t k_control_notify[] = {
-    CONTROLSERVICE_OP_NOTIFY, 0x05, 's', 't', 'a', 't', 'e',
-    CONTROLSERVICE_VALUE_TYPE_U8, 0x01, 0x07,
+static const uint8_t k_apiservice_notify[] = {
+    APISERVICE_OP_NOTIFY, 0x05, 's', 't', 'a', 't', 'e',
+    APISERVICE_VALUE_TYPE_U8, 0x01, 0x07,
 };
 
-static void expect_control_payload(uartlink_initiator_fixture_t *fixture,
-                                   uint8_t control,
+static void expect_apiservice_payload(uartlink_initiator_fixture_t *fixture,
+                                   uint8_t apiservice,
                                    const uint8_t *expected,
                                    uint16_t expected_len)
 {
@@ -659,12 +659,12 @@ static void expect_control_payload(uartlink_initiator_fixture_t *fixture,
 
     TEST_ASSERT_TRUE(uartlink_initiator_fixture_take_rx(
         fixture, &service, payload, sizeof(payload), &payload_len));
-    TEST_ASSERT_EQ_INT(control, service);
+    TEST_ASSERT_EQ_INT(apiservice, service);
     TEST_ASSERT_EQ_INT(expected_len, payload_len);
     TEST_ASSERT_BYTES_EQ(expected, payload, payload_len);
 }
 
-static void test_control_notify_is_sent_with_credit_and_one_at_a_time(void)
+static void test_apiservice_notify_is_sent_with_credit_and_one_at_a_time(void)
 {
     uartruntime_core_t runtime;
     fake_transport_t transport = {0};
@@ -672,41 +672,41 @@ static void test_control_notify_is_sent_with_credit_and_one_at_a_time(void)
     uartlink_initiator_fixture_t fixture;
 
     TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
-    const uint8_t control = start_control(&fixture, &runtime, &transport);
+    const uint8_t apiservice = start_apiservice(&fixture, &runtime, &transport);
 
     /* One message is held at a time. */
-    TEST_ASSERT_TRUE(uartruntime_core_submit_control_notify(
-        &runtime, k_control_notify, sizeof(k_control_notify)));
-    TEST_ASSERT_TRUE(!uartruntime_core_submit_control_notify(
-        &runtime, k_control_notify, sizeof(k_control_notify)));
-    TEST_ASSERT_EQ_INT(0u, g_controlservice_mock.notify_ready_calls);
+    TEST_ASSERT_TRUE(uartruntime_core_submit_apiservice_notify(
+        &runtime, k_apiservice_notify, sizeof(k_apiservice_notify)));
+    TEST_ASSERT_TRUE(!uartruntime_core_submit_apiservice_notify(
+        &runtime, k_apiservice_notify, sizeof(k_apiservice_notify)));
+    TEST_ASSERT_EQ_INT(0u, g_apiservice_mock.notify_ready_calls);
 
     uartruntime_core_process(&runtime);
     TEST_ASSERT_EQ_INT(1u, transport.count);
-    /* Handed to the transport: the Control Service may build the next one. */
-    TEST_ASSERT_EQ_INT(1u, g_controlservice_mock.notify_ready_calls);
+    /* Handed to the transport: the API Service may build the next one. */
+    TEST_ASSERT_EQ_INT(1u, g_apiservice_mock.notify_ready_calls);
     deliver_all(&fixture, &transport);
-    expect_control_payload(&fixture, control, k_control_notify,
-                           sizeof(k_control_notify));
+    expect_apiservice_payload(&fixture, apiservice, k_apiservice_notify,
+                           sizeof(k_apiservice_notify));
     /* A NOTIFY does not release the RX slot of a request. */
-    TEST_ASSERT_EQ_INT(0u, g_controlservice_mock.submit_calls);
+    TEST_ASSERT_EQ_INT(0u, g_apiservice_mock.submit_calls);
 
     /* The credit was used: the next one waits for new credit. */
-    TEST_ASSERT_TRUE(uartruntime_core_submit_control_notify(
-        &runtime, k_control_notify, sizeof(k_control_notify)));
+    TEST_ASSERT_TRUE(uartruntime_core_submit_apiservice_notify(
+        &runtime, k_apiservice_notify, sizeof(k_apiservice_notify)));
     uartruntime_core_process(&runtime);
     TEST_ASSERT_EQ_INT(0u, transport.count);
-    grant_target_tx_credit(&fixture, &runtime, control, 1u);
+    grant_target_tx_credit(&fixture, &runtime, apiservice, 1u);
     TEST_ASSERT_EQ_INT(1u, transport.count);
     deliver_all(&fixture, &transport);
-    expect_control_payload(&fixture, control, k_control_notify,
-                           sizeof(k_control_notify));
-    TEST_ASSERT_EQ_INT(2u, g_controlservice_mock.notify_ready_calls);
+    expect_apiservice_payload(&fixture, apiservice, k_apiservice_notify,
+                           sizeof(k_apiservice_notify));
+    TEST_ASSERT_EQ_INT(2u, g_apiservice_mock.notify_ready_calls);
     TEST_ASSERT_EQ_INT(UARTLINK_LINK_ACTIVE,
                        uartruntime_core_get_state(&runtime));
 }
 
-static void test_control_notify_waits_until_no_response_is_owed(void)
+static void test_apiservice_notify_waits_until_no_response_is_owed(void)
 {
     uartruntime_core_t runtime;
     fake_transport_t transport = {0};
@@ -714,46 +714,46 @@ static void test_control_notify_waits_until_no_response_is_owed(void)
     uartlink_initiator_fixture_t fixture;
 
     TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
-    const uint8_t control = start_control(&fixture, &runtime, &transport);
-    send_control_request(&fixture, &runtime, control);
+    const uint8_t apiservice = start_apiservice(&fixture, &runtime, &transport);
+    send_apiservice_request(&fixture, &runtime, apiservice);
 
     /* A request is in progress: the NOTIFY does not take its credit. */
-    TEST_ASSERT_TRUE(uartruntime_core_submit_control_notify(
-        &runtime, k_control_notify, sizeof(k_control_notify)));
+    TEST_ASSERT_TRUE(uartruntime_core_submit_apiservice_notify(
+        &runtime, k_apiservice_notify, sizeof(k_apiservice_notify)));
     uartruntime_core_process(&runtime);
     TEST_ASSERT_EQ_INT(0u, transport.count);
 
     /* The response goes first, with the credit update. */
-    uartruntime_core_submit_control_response(&runtime, k_control_response,
-                                             sizeof(k_control_response));
+    uartruntime_core_submit_apiservice_response(&runtime, k_apiservice_response,
+                                             sizeof(k_apiservice_response));
     uartruntime_core_process(&runtime);
     TEST_ASSERT_EQ_INT(2u, transport.count);
     deliver_all(&fixture, &transport);
-    expect_control_response(&fixture, control);
+    expect_apiservice_response(&fixture, apiservice);
 
     /* Then the NOTIFY, when the Crazyflie gives credit again. */
-    grant_target_tx_credit(&fixture, &runtime, control, 1u);
+    grant_target_tx_credit(&fixture, &runtime, apiservice, 1u);
     TEST_ASSERT_EQ_INT(1u, transport.count);
     deliver_all(&fixture, &transport);
-    expect_control_payload(&fixture, control, k_control_notify,
-                           sizeof(k_control_notify));
+    expect_apiservice_payload(&fixture, apiservice, k_apiservice_notify,
+                           sizeof(k_apiservice_notify));
 }
 
-static void test_control_notify_larger_than_the_payload_is_dropped(void)
+static void test_apiservice_notify_larger_than_the_payload_is_dropped(void)
 {
     uartruntime_core_t runtime;
     fake_transport_t transport = {0};
     const uartruntime_io_t io = fake_io(&transport);
     uint8_t too_large[UARTLINK_NORMAL_MAX_PAYLOAD + 1u] = {
-        CONTROLSERVICE_OP_NOTIFY,
+        APISERVICE_OP_NOTIFY,
     };
 
     TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
-    /* Taken, so that the Control Service does not try again, and counted. */
-    TEST_ASSERT_TRUE(uartruntime_core_submit_control_notify(
+    /* Taken, so that the API Service does not try again, and counted. */
+    TEST_ASSERT_TRUE(uartruntime_core_submit_apiservice_notify(
         &runtime, too_large, sizeof(too_large)));
-    TEST_ASSERT_EQ_INT(1u, runtime.control_notify_dropped);
-    TEST_ASSERT_TRUE(!runtime.control_notify_pending);
+    TEST_ASSERT_EQ_INT(1u, runtime.apiservice_notify_dropped);
+    TEST_ASSERT_TRUE(!runtime.apiservice_notify_pending);
 }
 
 int main(void)
@@ -763,18 +763,18 @@ int main(void)
     test_console_session_reset_resends_only_unaccepted_data();
     test_console_event_work_is_bounded();
     test_init_requires_a_nonblocking_transport_sink();
-    test_receive_is_event_driven_and_opens_control_credit();
+    test_receive_is_event_driven_and_opens_apiservice_credit();
     test_receive_defers_tx_while_transport_is_busy();
-    test_control_request_is_handed_over_and_rx_slot_retained(false);
-    test_control_request_is_handed_over_and_rx_slot_retained(true);
-    test_control_response_waits_for_the_transport();
-    test_control_empty_response_only_releases_the_rx_slot();
-    test_control_link_established_again_during_a_request();
-    test_control_refused_request_faults_the_link();
-    test_control_response_without_request_faults_the_link();
-    test_control_notify_is_sent_with_credit_and_one_at_a_time();
-    test_control_notify_waits_until_no_response_is_owed();
-    test_control_notify_larger_than_the_payload_is_dropped();
+    test_apiservice_request_is_handed_over_and_rx_slot_retained(false);
+    test_apiservice_request_is_handed_over_and_rx_slot_retained(true);
+    test_apiservice_response_waits_for_the_transport();
+    test_apiservice_empty_response_only_releases_the_rx_slot();
+    test_apiservice_link_established_again_during_a_request();
+    test_apiservice_refused_request_faults_the_link();
+    test_apiservice_response_without_request_faults_the_link();
+    test_apiservice_notify_is_sent_with_credit_and_one_at_a_time();
+    test_apiservice_notify_waits_until_no_response_is_owed();
+    test_apiservice_notify_larger_than_the_payload_is_dropped();
     test_try_send_busy_does_not_consume_credit_or_accept_packet();
     test_unexpected_try_send_error_is_an_invariant_fault();
     test_active_rx_overflow_faults_link();

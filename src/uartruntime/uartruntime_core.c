@@ -2,22 +2,22 @@
 
 #include <string.h>
 
-#include "controlservice.h"
+#include "apiservice.h"
 
 #define UARTRUNTIME_CONSOLE_HANDLE 2u
 
-/* A request is at most the negotiated payload, and the Control Service must
+/* A request is at most the negotiated payload, and the API Service must
  * be able to take any request that arrives. */
-_Static_assert(UARTRUNTIME_MAX_PAYLOAD_BYTES <= CONTROLSERVICE_MAX_MESSAGE_BYTES,
-               "Control Service request buffer is smaller than the Link MTU");
+_Static_assert(UARTRUNTIME_MAX_PAYLOAD_BYTES <= APISERVICE_MAX_MESSAGE_BYTES,
+               "API Service request buffer is smaller than the Link MTU");
 
 static const uartlink_service_descriptor_t s_uart_services[] = {
     {
-        .handle = UARTRUNTIME_CONTROL_SERVICE_HANDLE,
-        .major = CONTROLSERVICE_VERSION_MAJOR,
-        .minor = CONTROLSERVICE_VERSION_MINOR,
-        .contract_id_len = CONTROLSERVICE_CONTRACT_ID_LEN,
-        .contract_id = CONTROLSERVICE_CONTRACT_ID,
+        .handle = UARTRUNTIME_APISERVICE_HANDLE,
+        .major = APISERVICE_VERSION_MAJOR,
+        .minor = APISERVICE_VERSION_MINOR,
+        .contract_id_len = APISERVICE_CONTRACT_ID_LEN,
+        .contract_id = APISERVICE_CONTRACT_ID,
     },
     {
         .handle = UARTRUNTIME_CONSOLE_HANDLE,
@@ -36,19 +36,19 @@ static void runtime_clear_console_session_state(uartruntime_core_t *runtime)
     runtime->console_pending_is_loss_marker = false;
 }
 
-static void runtime_clear_control_session_state(uartruntime_core_t *runtime)
+static void runtime_clear_apiservice_session_state(uartruntime_core_t *runtime)
 {
-    memset(runtime->pending_control_response, 0,
-           sizeof(runtime->pending_control_response));
-    runtime->pending_control_response_len = 0u;
-    runtime->control_response_pending = false;
-    runtime->control_response_waiting_for_tx_ack = false;
-    runtime->control_credit_replenish_pending = false;
+    memset(runtime->pending_apiservice_response, 0,
+           sizeof(runtime->pending_apiservice_response));
+    runtime->pending_apiservice_response_len = 0u;
+    runtime->apiservice_response_pending = false;
+    runtime->apiservice_response_waiting_for_tx_ack = false;
+    runtime->apiservice_credit_replenish_pending = false;
     /* A NOTIFY that was queued in the old session is lost. The pending one
      * is kept: it is the current value of a path, whatever the session. */
-    if (runtime->control_notify_waiting_for_tx_ack) {
-        runtime->control_notify_waiting_for_tx_ack = false;
-        controlservice_notify_handler_ready();
+    if (runtime->apiservice_notify_waiting_for_tx_ack) {
+        runtime->apiservice_notify_waiting_for_tx_ack = false;
+        apiservice_notify_handler_ready();
     }
 }
 
@@ -61,7 +61,7 @@ static void runtime_sync_link_session(uartruntime_core_t *runtime)
     }
 
     runtime->observed_link_session_generation = generation;
-    runtime_clear_control_session_state(runtime);
+    runtime_clear_apiservice_session_state(runtime);
     runtime_clear_console_session_state(runtime);
 }
 
@@ -104,29 +104,29 @@ static void runtime_maybe_send_console(uartruntime_core_t *runtime)
     }
 }
 
-static void runtime_maybe_open_control_credit(uartruntime_core_t *runtime)
+static void runtime_maybe_open_apiservice_credit(uartruntime_core_t *runtime)
 {
     /* While a request is in progress, also one from an older session, the
-     * request buffer of the Control Service is not free. */
-    if (runtime->control_request_in_progress ||
-        runtime->control_response_pending ||
-        runtime->control_response_waiting_for_tx_ack ||
-        runtime->control_credit_replenish_pending ||
+     * request buffer of the API Service is not free. */
+    if (runtime->apiservice_request_in_progress ||
+        runtime->apiservice_response_pending ||
+        runtime->apiservice_response_waiting_for_tx_ack ||
+        runtime->apiservice_credit_replenish_pending ||
         uartlink_get_state(&runtime->endpoint) != UARTLINK_LINK_ACTIVE ||
         uartlink_get_active_link_version(&runtime->endpoint) !=
             UARTLINK_LINK_VERSION_1 ||
         uartlink_get_rx_advertised_credit(&runtime->endpoint,
-                                           UARTRUNTIME_CONTROL_SERVICE_HANDLE) > 0u) {
+                                           UARTRUNTIME_APISERVICE_HANDLE) > 0u) {
         return;
     }
 
-    runtime->control_credit_open_attempts++;
+    runtime->apiservice_credit_open_attempts++;
     const int32_t result = uartlink_send_credit_update(
         &runtime->endpoint,
-        UARTRUNTIME_CONTROL_SERVICE_HANDLE,
-        CONTROLSERVICE_RX_CREDIT);
+        UARTRUNTIME_APISERVICE_HANDLE,
+        APISERVICE_RX_CREDIT);
     if (result == UARTLINK_OK) {
-        runtime->control_credit_open_successes++;
+        runtime->apiservice_credit_open_successes++;
         return;
     }
 
@@ -136,79 +136,79 @@ static void runtime_maybe_open_control_credit(uartruntime_core_t *runtime)
     }
 }
 
-static void runtime_maybe_replenish_control_credit(uartruntime_core_t *runtime)
+static void runtime_maybe_replenish_apiservice_credit(uartruntime_core_t *runtime)
 {
-    if (!runtime->control_credit_replenish_pending) {
+    if (!runtime->apiservice_credit_replenish_pending) {
         return;
     }
 
     const int32_t result = uartlink_release_rx_slot(
-        &runtime->endpoint, UARTRUNTIME_CONTROL_SERVICE_HANDLE);
+        &runtime->endpoint, UARTRUNTIME_APISERVICE_HANDLE);
     if (result == UARTLINK_OK) {
-        runtime->control_credit_replenish_pending = false;
+        runtime->apiservice_credit_replenish_pending = false;
     } else if (result != UARTLINK_ERR_TRANSACTION_BUSY) {
         uartlink_force_fault(&runtime->endpoint);
     }
 }
 
-static void runtime_maybe_send_pending_control_response(
+static void runtime_maybe_send_pending_apiservice_response(
     uartruntime_core_t *runtime)
 {
-    if (!runtime->control_response_pending) {
+    if (!runtime->apiservice_response_pending) {
         return;
     }
 
     const int32_t result = uartlink_send_normal_frame(
         &runtime->endpoint,
-        UARTRUNTIME_CONTROL_SERVICE_HANDLE,
-        runtime->pending_control_response,
-        runtime->pending_control_response_len);
+        UARTRUNTIME_APISERVICE_HANDLE,
+        runtime->pending_apiservice_response,
+        runtime->pending_apiservice_response_len);
     if (result == UARTLINK_OK) {
-        runtime->control_response_pending = false;
-        runtime->pending_control_response_len = 0u;
-        runtime->control_response_waiting_for_tx_ack = true;
+        runtime->apiservice_response_pending = false;
+        runtime->pending_apiservice_response_len = 0u;
+        runtime->apiservice_response_waiting_for_tx_ack = true;
     }
 }
 
-/* A NOTIFY uses the credit of the Control Service like a response, so it is
+/* A NOTIFY uses the credit of the API Service like a response, so it is
  * only sent while no response is owed. The Crazyflie releases its slot as soon
  * as it receives it, so a request that arrives meanwhile waits for at most one
  * frame. */
-static void runtime_maybe_send_pending_control_notify(
+static void runtime_maybe_send_pending_apiservice_notify(
     uartruntime_core_t *runtime)
 {
-    if (!runtime->control_notify_pending ||
-        runtime->control_notify_waiting_for_tx_ack ||
-        runtime->control_request_in_progress ||
-        runtime->control_response_pending ||
-        runtime->control_response_waiting_for_tx_ack ||
-        runtime->control_credit_replenish_pending ||
+    if (!runtime->apiservice_notify_pending ||
+        runtime->apiservice_notify_waiting_for_tx_ack ||
+        runtime->apiservice_request_in_progress ||
+        runtime->apiservice_response_pending ||
+        runtime->apiservice_response_waiting_for_tx_ack ||
+        runtime->apiservice_credit_replenish_pending ||
         uartlink_get_state(&runtime->endpoint) != UARTLINK_LINK_ACTIVE ||
         uartlink_get_tx_credit(&runtime->endpoint,
-                               UARTRUNTIME_CONTROL_SERVICE_HANDLE) == 0u) {
+                               UARTRUNTIME_APISERVICE_HANDLE) == 0u) {
         return;
     }
 
-    if (runtime->pending_control_notify_len >
+    if (runtime->pending_apiservice_notify_len >
         uartlink_get_negotiated_payload(&runtime->endpoint)) {
-        runtime->control_notify_pending = false;
-        runtime->control_notify_dropped++;
-        controlservice_notify_handler_ready();
+        runtime->apiservice_notify_pending = false;
+        runtime->apiservice_notify_dropped++;
+        apiservice_notify_handler_ready();
         return;
     }
 
     const int32_t result = uartlink_send_normal_frame(
         &runtime->endpoint,
-        UARTRUNTIME_CONTROL_SERVICE_HANDLE,
-        runtime->pending_control_notify,
-        runtime->pending_control_notify_len);
+        UARTRUNTIME_APISERVICE_HANDLE,
+        runtime->pending_apiservice_notify,
+        runtime->pending_apiservice_notify_len);
     if (result == UARTLINK_OK) {
-        runtime->control_notify_pending = false;
-        runtime->control_notify_waiting_for_tx_ack = true;
+        runtime->apiservice_notify_pending = false;
+        runtime->apiservice_notify_waiting_for_tx_ack = true;
     }
 }
 
-static uartlink_rx_action_t runtime_control_rx_callback(
+static uartlink_rx_action_t runtime_apiservice_rx_callback(
     void *context,
     const uint8_t *request,
     uint16_t request_len)
@@ -220,16 +220,16 @@ static uartlink_rx_action_t runtime_control_rx_callback(
         uartlink_get_negotiated_payload(&runtime->endpoint);
 
     /* With one RX slot, and no credit while a request is in progress, the
-     * Control Service is always free here. A refusal is a runtime fault. */
-    if (runtime->control_request_in_progress ||
-        !controlservice_submit_request(request, request_len,
+     * API Service is always free here. A refusal is a runtime fault. */
+    if (runtime->apiservice_request_in_progress ||
+        !apiservice_submit_request(request, request_len,
                                        response_capacity)) {
         uartlink_force_fault(&runtime->endpoint);
         return UARTLINK_RX_RETAIN;
     }
 
-    runtime->control_request_in_progress = true;
-    runtime->control_request_session_generation =
+    runtime->apiservice_request_in_progress = true;
+    runtime->apiservice_request_session_generation =
         uartlink_get_session_generation(&runtime->endpoint);
     /* Keep the RX slot until the response has been sent. */
     return UARTLINK_RX_RETAIN;
@@ -241,17 +241,17 @@ static void runtime_note_tx_accepted(uartruntime_core_t *runtime,
 {
     runtime->tx_bytes += (uint32_t)packet_len;
 
-    if (runtime->control_response_waiting_for_tx_ack &&
+    if (runtime->apiservice_response_waiting_for_tx_ack &&
         info->kind == UARTLINK_TX_KIND_NORMAL_SERVICE &&
-        info->service == UARTRUNTIME_CONTROL_SERVICE_HANDLE) {
-        runtime->control_response_waiting_for_tx_ack = false;
-        runtime->control_credit_replenish_pending = true;
-    } else if (runtime->control_notify_waiting_for_tx_ack &&
+        info->service == UARTRUNTIME_APISERVICE_HANDLE) {
+        runtime->apiservice_response_waiting_for_tx_ack = false;
+        runtime->apiservice_credit_replenish_pending = true;
+    } else if (runtime->apiservice_notify_waiting_for_tx_ack &&
                info->kind == UARTLINK_TX_KIND_NORMAL_SERVICE &&
-               info->service == UARTRUNTIME_CONTROL_SERVICE_HANDLE) {
+               info->service == UARTRUNTIME_APISERVICE_HANDLE) {
         /* The NOTIFY is with the transport: the next one can be built. */
-        runtime->control_notify_waiting_for_tx_ack = false;
-        controlservice_notify_handler_ready();
+        runtime->apiservice_notify_waiting_for_tx_ack = false;
+        apiservice_notify_handler_ready();
     }
     if (runtime->console_waiting_for_tx_ack &&
         info->kind == UARTLINK_TX_KIND_NORMAL_SERVICE &&
@@ -344,15 +344,15 @@ static void runtime_process_events(uartruntime_core_t *runtime)
 {
     /*
      * Each pass consumes bounded state: one RX slot, one pending response, or
-     * queued TX packets. Four passes cover Control request/response/credit
+     * queued TX packets. Four passes cover API Service request/response/credit
      * and bound Console work. Queue-capacity events continue a console backlog.
      */
     for (uint8_t pass = 0u; pass < 4u; pass++) {
         runtime_sync_link_session(runtime);
-        runtime_maybe_send_pending_control_response(runtime);
-        runtime_maybe_replenish_control_credit(runtime);
-        runtime_maybe_open_control_credit(runtime);
-        runtime_maybe_send_pending_control_notify(runtime);
+        runtime_maybe_send_pending_apiservice_response(runtime);
+        runtime_maybe_replenish_apiservice_credit(runtime);
+        runtime_maybe_open_apiservice_credit(runtime);
+        runtime_maybe_send_pending_apiservice_notify(runtime);
         runtime_maybe_send_console(runtime);
         bool wrote = false;
         const runtime_flush_result_t flush_result = runtime_flush_tx(
@@ -360,7 +360,7 @@ static void runtime_process_events(uartruntime_core_t *runtime)
         if (flush_result == RUNTIME_FLUSH_INVARIANT_FAULT) {
             return;
         }
-        if (!wrote && !runtime->control_credit_replenish_pending) {
+        if (!wrote && !runtime->apiservice_credit_replenish_pending) {
             break;
         }
     }
@@ -394,8 +394,8 @@ int32_t uartruntime_core_init_with_console(uartruntime_core_t *runtime,
 
     const int32_t callback_result = uartlink_set_rx_callback(
         &runtime->endpoint,
-        UARTRUNTIME_CONTROL_SERVICE_HANDLE,
-        runtime_control_rx_callback,
+        UARTRUNTIME_APISERVICE_HANDLE,
+        runtime_apiservice_rx_callback,
         runtime);
     if (callback_result != UARTLINK_OK) {
         return callback_result;
@@ -459,7 +459,7 @@ uartruntime_core_tx_result_t uartruntime_core_send_try(
     if (runtime == NULL) {
         return UARTRUNTIME_CORE_TX_INVARIANT_FAULT;
     }
-    if (service != UARTRUNTIME_CONTROL_SERVICE_HANDLE ||
+    if (service != UARTRUNTIME_APISERVICE_HANDLE ||
         payload_len > UARTRUNTIME_MAX_PAYLOAD_BYTES ||
         (payload_len > 0u && payload == NULL)) {
         (void)runtime_enter_invariant_fault(runtime);
@@ -497,22 +497,22 @@ uartruntime_core_tx_result_t uartruntime_core_send_try(
     return UARTRUNTIME_CORE_TX_ACCEPTED;
 }
 
-void uartruntime_core_submit_control_response(uartruntime_core_t *runtime,
+void uartruntime_core_submit_apiservice_response(uartruntime_core_t *runtime,
                                               const uint8_t *response,
                                               size_t response_len)
 {
     if (runtime == NULL) {
         return;
     }
-    if (!runtime->control_request_in_progress ||
-        response_len > sizeof(runtime->pending_control_response) ||
+    if (!runtime->apiservice_request_in_progress ||
+        response_len > sizeof(runtime->pending_apiservice_response) ||
         (response_len > 0u && response == NULL)) {
         (void)runtime_enter_invariant_fault(runtime);
         return;
     }
 
-    runtime->control_request_in_progress = false;
-    if (runtime->control_request_session_generation !=
+    runtime->apiservice_request_in_progress = false;
+    if (runtime->apiservice_request_session_generation !=
         uartlink_get_session_generation(&runtime->endpoint)) {
         /* The Link was established again. A SET that completed is still
          * applied; only the answer is lost. The RX slot belonged to the old
@@ -520,34 +520,34 @@ void uartruntime_core_submit_control_response(uartruntime_core_t *runtime,
         return;
     }
     if (response_len == 0u) {
-        runtime->control_credit_replenish_pending = true;
+        runtime->apiservice_credit_replenish_pending = true;
         return;
     }
 
-    memcpy(runtime->pending_control_response, response, response_len);
-    runtime->pending_control_response_len = (uint16_t)response_len;
-    runtime->control_response_pending = true;
+    memcpy(runtime->pending_apiservice_response, response, response_len);
+    runtime->pending_apiservice_response_len = (uint16_t)response_len;
+    runtime->apiservice_response_pending = true;
 }
 
-bool uartruntime_core_submit_control_notify(uartruntime_core_t *runtime,
+bool uartruntime_core_submit_apiservice_notify(uartruntime_core_t *runtime,
                                             const uint8_t *message,
                                             size_t message_len)
 {
     if (runtime == NULL || message == NULL || message_len == 0u) {
         return true;
     }
-    if (runtime->control_notify_pending ||
-        runtime->control_notify_waiting_for_tx_ack) {
+    if (runtime->apiservice_notify_pending ||
+        runtime->apiservice_notify_waiting_for_tx_ack) {
         return false;
     }
-    if (message_len > sizeof(runtime->pending_control_notify)) {
-        runtime->control_notify_dropped++;
+    if (message_len > sizeof(runtime->pending_apiservice_notify)) {
+        runtime->apiservice_notify_dropped++;
         return true;
     }
 
-    memcpy(runtime->pending_control_notify, message, message_len);
-    runtime->pending_control_notify_len = (uint16_t)message_len;
-    runtime->control_notify_pending = true;
+    memcpy(runtime->pending_apiservice_notify, message, message_len);
+    runtime->pending_apiservice_notify_len = (uint16_t)message_len;
+    runtime->apiservice_notify_pending = true;
     return true;
 }
 
@@ -560,7 +560,7 @@ void uartruntime_core_note_rx_overflow(uartruntime_core_t *runtime)
     runtime->rx_overflows++;
     if (uartlink_get_state(&runtime->endpoint) == UARTLINK_LINK_ACTIVE) {
         uartlink_force_fault(&runtime->endpoint);
-        runtime_clear_control_session_state(runtime);
+        runtime_clear_apiservice_session_state(runtime);
         runtime_clear_console_session_state(runtime);
     }
 }
@@ -594,22 +594,22 @@ uint32_t uartruntime_core_get_rx_overflows(
     return runtime == NULL ? 0u : runtime->rx_overflows;
 }
 
-uint32_t uartruntime_core_get_control_credit_open_attempts(
+uint32_t uartruntime_core_get_apiservice_credit_open_attempts(
     const uartruntime_core_t *runtime)
 {
-    return runtime == NULL ? 0u : runtime->control_credit_open_attempts;
+    return runtime == NULL ? 0u : runtime->apiservice_credit_open_attempts;
 }
 
-uint32_t uartruntime_core_get_control_credit_open_successes(
+uint32_t uartruntime_core_get_apiservice_credit_open_successes(
     const uartruntime_core_t *runtime)
 {
-    return runtime == NULL ? 0u : runtime->control_credit_open_successes;
+    return runtime == NULL ? 0u : runtime->apiservice_credit_open_successes;
 }
 
-uint8_t uartruntime_core_get_control_rx_advertised_credit(
+uint8_t uartruntime_core_get_apiservice_rx_advertised_credit(
     const uartruntime_core_t *runtime)
 {
     return runtime == NULL ? 0u :
         uartlink_get_rx_advertised_credit(&runtime->endpoint,
-                                           UARTRUNTIME_CONTROL_SERVICE_HANDLE);
+                                           UARTRUNTIME_APISERVICE_HANDLE);
 }

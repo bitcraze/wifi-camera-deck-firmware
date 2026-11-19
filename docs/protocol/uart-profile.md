@@ -22,12 +22,12 @@ tasks and interrupts are started.
 ## Service Catalog
 
 The Camera Deck owns an immutable catalog for the firmware lifetime. It
-currently contains `bitcraze.control` 0.0 and `bitcraze.console` 1.0. The
+currently contains `bitcraze.api` 0.0 and `bitcraze.console` 1.0. The
 Target implementation currently allocates handles 1 and 2 respectively, but
 these values are opaque and must not be treated as profile-known bindings.
 
-Crazyflie must discover the current `bitcraze.control` handle from the Service
-Descriptor during every Link session before binding Control. The Camera Deck
+Crazyflie must discover the current `bitcraze.api` handle from the Service
+Descriptor during every Link session before binding the API Service. The Camera Deck
 does not activate services and does not record which descriptors the Initiator
 queried.
 
@@ -37,18 +37,18 @@ It starts with zero credit: the deck must wait for permission to send a frame.
 Crazyflie grants credit for its one receive slot only when the downstream
 consumer is enabled and ready. See [Console Service](common/console-service.md).
 
-The Control service is usable immediately after Link Establishment, subject to
+The API Service is usable immediately after Link Establishment, subject to
 Frame-Slot Credit. Normal-service credit starts at zero after every accepted
-establishment. The Target advertises its one Control RX slot in direct response
-to establishment, after the reply has been accepted by the UART TX queue. If a
-Control request from the previous session is still being handled, the Target
+establishment. The Target advertises its one API Service RX slot in direct response
+to establishment, after the reply has been accepted by the UART TX queue. If an
+API Service request from the previous session is still being handled, the Target
 advertises the slot only after that request has completed; its response is
 dropped.
 
-Control RX is dispatched synchronously on the dedicated UART RX task. The
+API Service RX is dispatched synchronously on the dedicated UART RX task. The
 callback must not block and the packet payload is borrowed only for the call.
-The callback copies the request and hands it to the Control Service task.
-Control retains its single RX slot while the request is handled and its
+The callback copies the request and hands it to the API Service task.
+The API Service retains its single RX slot while the request is handled and its
 response is pending, and releases it after the response has been accepted for
 ordered transmission.
 
@@ -64,9 +64,9 @@ retried when the dedicated TX task frees capacity.
 ## Startup and recovery
 
 The Initiator chooses timeouts for establishment, catalog queries, compatible
-Control binding, and initial Control credit. Catalog enumeration may otherwise
+API Service binding, and initial API Service credit. Catalog enumeration may otherwise
 be partial, but this profile requires the descriptor query needed to discover
-and bind `bitcraze.control` in every Link session. A missing peer or an
+and bind `bitcraze.api` in every Link session. A missing peer or an
 establishment rejection is an Inactive-state startup failure, not a Link Fault.
 
 A valid `ESTABLISH` received while Active replaces the session and resets all
@@ -74,10 +74,10 @@ credit and per-session runtime state without changing the catalog. A Target
 `BOOT_NOTICE` is accepted in Inactive or Active and returns the peers to
 Inactive. Link Fault still requires external recovery.
 
-## Control protocol boundary
+## API Service protocol boundary
 
-The [Control Service document](common/control-service.md) is Draft and outside
-this link-readiness change. This profile does not define a Control-specific MTU, fragmentation, or
+The [API Service document](common/apiservice.md) is Draft and outside
+this link-readiness change. This profile does not define an API Service specific MTU, fragmentation, or
 chunking scheme. The Link never fragments; if a service later needs a logical
 payload larger than 64 bytes, its Service Contract must define the required
 fragmentation, chunking, and reassembly.

@@ -1,0 +1,168 @@
+#include "apiservice_test_table.h"
+#include "apiservice_meta.h"
+#include "apiservice_notify.h"
+#include "apiservice_registry.h"
+
+#include <string.h>
+
+uint8_t apiservice_test_u8_rw;
+uint8_t apiservice_test_u8_r;
+uint8_t apiservice_test_u8_w;
+bool apiservice_test_bool_rw;
+int32_t apiservice_test_i32_rw;
+uint8_t apiservice_test_u8_range;
+int16_t apiservice_test_i16_range;
+uint8_t dbg_var;
+uint8_t apiservice_test_u8_notify;
+
+uint64_t apiservice_test_u64;
+uint8_t apiservice_test_string_len;
+uint8_t apiservice_test_error_code;
+uint8_t apiservice_test_error_value;
+unsigned int apiservice_test_error_get_calls;
+unsigned int apiservice_test_error_set_calls;
+const char *apiservice_test_error_detail;
+
+static uint8_t s_string[UINT8_MAX];
+
+const apiservice_range_t apiservice_test_u8_range_ctx = {
+    .var = &apiservice_test_u8_range, .min = 10, .max = 100,
+};
+const apiservice_range_t apiservice_test_i16_range_ctx = {
+    .var = &apiservice_test_i16_range, .min = -500, .max = 500,
+};
+
+uint8_t apiservice_test_get_u64(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    out->u64 = apiservice_test_u64;
+    return 0;
+}
+
+uint8_t apiservice_test_set_u64(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    apiservice_test_u64 = in->u64;
+    return 0;
+}
+
+uint8_t apiservice_test_get_string(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    out->len = apiservice_test_string_len;
+    out->data = s_string;
+    return 0;
+}
+
+uint8_t apiservice_test_get_error(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    apiservice_test_error_get_calls++;
+    if (apiservice_test_error_detail != NULL) {
+        apiservice_error_detail("%s", apiservice_test_error_detail);
+    }
+    if (apiservice_test_error_code != 0u) {
+        return apiservice_test_error_code;
+    }
+    out->u8 = apiservice_test_error_value;
+    return 0;
+}
+
+uint8_t apiservice_test_set_error(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    apiservice_test_error_set_calls++;
+    if (apiservice_test_error_detail != NULL) {
+        apiservice_error_detail("%s", apiservice_test_error_detail);
+    }
+    if (apiservice_test_error_code != 0u) {
+        return apiservice_test_error_code;
+    }
+    apiservice_test_error_value = in->u8;
+    return 0;
+}
+
+uint8_t apiservice_test_get_notify(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    out->u8 = apiservice_test_u8_notify;
+    return 0;
+}
+
+uint8_t apiservice_test_set_notify(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    apiservice_test_u8_notify = in->u8;
+    apiservice_test_u8_r = in->u8;
+    apiservice_notify("test.u8_r");
+    return 0;
+}
+
+#define ENTRY(path_, type_, get, set, ctx_) \
+    { .path = path_, .path_len = sizeof(path_) - 1, .type = type_, \
+      .get_fn = get, .set_fn = set, .ctx = ctx_ }
+
+/* Sorted by path, like the table that the linker builds. */
+const apiservice_entry_t apiservice_test_table[] = {
+    ENTRY("debug.dbg_var", APISERVICE_VALUE_TYPE_U8,
+          apiservice_get_var_u8, apiservice_set_var_u8, &dbg_var),
+    ENTRY("meta.schema_modules", APISERVICE_VALUE_TYPE_BYTES,
+          apiservice_get_meta_schema_modules, NULL, NULL),
+    ENTRY("test.bool_rw", APISERVICE_VALUE_TYPE_BOOL,
+          apiservice_get_var_bool, apiservice_set_var_bool,
+          &apiservice_test_bool_rw),
+    ENTRY("test.error_fn", APISERVICE_VALUE_TYPE_U8,
+          apiservice_test_get_error, apiservice_test_set_error, NULL),
+    ENTRY("test.i16_range", APISERVICE_VALUE_TYPE_I16,
+          apiservice_get_range_i16, apiservice_set_range_i16,
+          (void *)&apiservice_test_i16_range_ctx),
+    ENTRY("test.i32_rw", APISERVICE_VALUE_TYPE_I32,
+          apiservice_get_var_i32, apiservice_set_var_i32,
+          &apiservice_test_i32_rw),
+    ENTRY("test.string_fn", APISERVICE_VALUE_TYPE_STRING,
+          apiservice_test_get_string, NULL, NULL),
+    ENTRY("test.u64_fn", APISERVICE_VALUE_TYPE_U64,
+          apiservice_test_get_u64, apiservice_test_set_u64, NULL),
+    ENTRY("test.u8_notify", APISERVICE_VALUE_TYPE_U8,
+          apiservice_test_get_notify, apiservice_test_set_notify, NULL),
+    ENTRY("test.u8_r", APISERVICE_VALUE_TYPE_U8,
+          apiservice_get_var_u8, NULL, &apiservice_test_u8_r),
+    ENTRY("test.u8_range", APISERVICE_VALUE_TYPE_U8,
+          apiservice_get_range_u8, apiservice_set_range_u8,
+          (void *)&apiservice_test_u8_range_ctx),
+    ENTRY("test.u8_rw", APISERVICE_VALUE_TYPE_U8,
+          apiservice_get_var_u8, apiservice_set_var_u8,
+          &apiservice_test_u8_rw),
+    ENTRY("test.u8_w", APISERVICE_VALUE_TYPE_U8,
+          NULL, apiservice_set_var_u8, &apiservice_test_u8_w),
+};
+
+const size_t apiservice_test_table_count =
+    sizeof(apiservice_test_table) / sizeof(apiservice_test_table[0]);
+
+void apiservice_test_reset(void)
+{
+    apiservice_test_u8_rw = 1u;
+    apiservice_test_u8_r = 7u;
+    apiservice_test_u8_w = 0u;
+    apiservice_test_bool_rw = false;
+    apiservice_test_i32_rw = 0;
+    apiservice_test_u8_range = 50u;
+    apiservice_test_i16_range = 0;
+    dbg_var = 0u;
+    apiservice_test_u64 = 0u;
+    apiservice_test_string_len = 0u;
+    apiservice_test_error_code = 0u;
+    apiservice_test_error_value = 0u;
+    apiservice_test_error_get_calls = 0u;
+    apiservice_test_error_set_calls = 0u;
+    apiservice_test_error_detail = NULL;
+    memset(s_string, 'a', sizeof(s_string));
+}
+
+void apiservice_test_use_table(void)
+{
+    apiservice_test_reset();
+    apiservice_init_registry(apiservice_test_table, apiservice_test_table_count);
+    apiservice_notify_reset();
+}

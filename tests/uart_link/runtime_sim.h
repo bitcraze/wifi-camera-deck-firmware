@@ -27,12 +27,12 @@ void receive_frame(uartruntime_core_t *runtime,
                    const uint8_t *frame,
                    size_t frame_len);
 
-/* Establish the Link, discover and bind bitcraze.control. Returns its handle. */
-uint8_t establish_and_discover_control(uartlink_initiator_fixture_t *fixture,
+/* Establish the Link, discover and bind bitcraze.api. Returns its handle. */
+uint8_t establish_and_discover_apiservice(uartlink_initiator_fixture_t *fixture,
                                        uartruntime_core_t *runtime,
                                        fake_transport_t *transport);
 /* The same, with the Link MTU that the Initiator offers. */
-uint8_t establish_and_discover_control_with_mtu(
+uint8_t establish_and_discover_apiservice_with_mtu(
     uartlink_initiator_fixture_t *fixture,
     uartruntime_core_t *runtime,
     fake_transport_t *transport,

@@ -30,16 +30,16 @@ sdk_set_main_file(src/main.c)
 
 project(camera_deck_firmware)
 
-# Check the Control Service paths before the firmware is linked.
+# Check the API Service paths before the firmware is linked.
 # If it fails, no image is produced.
 # src/main.c is compiled into the ELF target and not into libapp.a, so the
 # object files of the ELF target are checked too.
-# 24 is sizeof(controlservice_entry_t), checked by a _Static_assert in
-# src/controlservice/controlservice_registry.c.
+# 24 is sizeof(apiservice_entry_t), checked by a _Static_assert in
+# src/apiservice/apiservice_registry.c.
 add_custom_command(TARGET ${proj_name}.elf PRE_LINK
-    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-control-paths.sh
+    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-apiservice-paths.sh
             ${CROSS_COMPILE}readelf 24 $<TARGET_FILE:app>
             $<TARGET_OBJECTS:${proj_name}.elf>
-    COMMENT "Checking Control Service paths"
+    COMMENT "Checking API Service paths"
     VERBATIM
     COMMAND_EXPAND_LISTS)

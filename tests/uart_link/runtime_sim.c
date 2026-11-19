@@ -1,6 +1,6 @@
 #include "runtime_sim.h"
 
-#include "controlservice.h"
+#include "apiservice.h"
 #include "test_support.h"
 #include "uartlink_management.h"
 
@@ -65,7 +65,7 @@ void receive_frame(uartruntime_core_t *runtime,
     uartruntime_core_receive(runtime, frame, (uint16_t)frame_len);
 }
 
-uint8_t establish_and_discover_control_with_mtu(
+uint8_t establish_and_discover_apiservice_with_mtu(
     uartlink_initiator_fixture_t *fixture,
     uartruntime_core_t *runtime,
     fake_transport_t *transport,
@@ -82,7 +82,7 @@ uint8_t establish_and_discover_control_with_mtu(
             max_link_mtu, frame, sizeof(frame), &frame_len));
     receive_frame(runtime, frame, frame_len);
 
-    /* Establishment reply and initial Control credit are event-driven. */
+    /* Establishment reply and initial API Service credit are event-driven. */
     TEST_ASSERT_EQ_INT(2u, transport->count);
     deliver_all(fixture, transport);
     TEST_ASSERT_TRUE(fixture->active);
@@ -104,25 +104,25 @@ uint8_t establish_and_discover_control_with_mtu(
     TEST_ASSERT_EQ_INT(1u, transport->count);
     deliver_all(fixture, transport);
 
-    const uartlink_service_descriptor_t *control = &fixture->descriptors[0];
-    static const uint8_t contract[] = "bitcraze.control";
-    TEST_ASSERT_BYTES_EQ(contract, control->contract_id,
+    const uartlink_service_descriptor_t *apiservice = &fixture->descriptors[0];
+    static const uint8_t contract[] = "bitcraze.api";
+    TEST_ASSERT_BYTES_EQ(contract, apiservice->contract_id,
                          sizeof(contract) - 1u);
     TEST_ASSERT_TRUE(uartlink_initiator_fixture_bind_service(
-        fixture, control->handle));
+        fixture, apiservice->handle));
     TEST_ASSERT_EQ_INT(
-        CONTROLSERVICE_RX_CREDIT,
-        uartlink_initiator_fixture_get_tx_credit(fixture, control->handle));
-    return control->handle;
+        APISERVICE_RX_CREDIT,
+        uartlink_initiator_fixture_get_tx_credit(fixture, apiservice->handle));
+    return apiservice->handle;
 }
 
-uint8_t establish_and_discover_control(uartlink_initiator_fixture_t *fixture,
+uint8_t establish_and_discover_apiservice(uartlink_initiator_fixture_t *fixture,
                                        uartruntime_core_t *runtime,
                                        fake_transport_t *transport)
 {
     /* 64 is what the fixture offers by default and what the Crazyflie
      * negotiates. */
-    return establish_and_discover_control_with_mtu(fixture, runtime, transport,
+    return establish_and_discover_apiservice_with_mtu(fixture, runtime, transport,
                                                    64u);
 }
 

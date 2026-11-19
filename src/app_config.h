@@ -17,7 +17,7 @@ typedef enum {
     /* Above the stream so lookups are answered under load, it does little work */
     TASK_PRIORITY_MDNSRESPONDER,
     TASK_PRIORITY_WIFI,
-    TASK_PRIORITY_CONTROL,
+    TASK_PRIORITY_APISERVICE,
     /*
      * UART is the required control/liveness path. Keep it above camera, MJPEG,
      * and WiFi throughput work so the RX ring is drained under streaming load.

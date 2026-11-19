@@ -37,25 +37,25 @@ typedef struct uartruntime_core_t {
     uint32_t rx_bytes;
     uint32_t tx_bytes;
     uint32_t rx_overflows;
-    uint32_t control_credit_open_attempts;
-    uint32_t control_credit_open_successes;
-    uint8_t pending_control_response[UARTLINK_NORMAL_MAX_PAYLOAD];
-    uint16_t pending_control_response_len;
-    bool control_response_pending;
-    bool control_response_waiting_for_tx_ack;
-    bool control_credit_replenish_pending;
-    /* One NOTIFY from the Control Service, sent when no request or response
+    uint32_t apiservice_credit_open_attempts;
+    uint32_t apiservice_credit_open_successes;
+    uint8_t pending_apiservice_response[UARTLINK_NORMAL_MAX_PAYLOAD];
+    uint16_t pending_apiservice_response_len;
+    bool apiservice_response_pending;
+    bool apiservice_response_waiting_for_tx_ack;
+    bool apiservice_credit_replenish_pending;
+    /* One NOTIFY from the API Service, sent when no request or response
      * is in progress. It is not tied to a request, so it survives a new Link
      * session. */
-    uint8_t pending_control_notify[UARTLINK_NORMAL_MAX_PAYLOAD];
-    uint16_t pending_control_notify_len;
-    bool control_notify_pending;
-    bool control_notify_waiting_for_tx_ack;
-    uint32_t control_notify_dropped;
-    /* A request is with the Control Service, from the hand-over until its
+    uint8_t pending_apiservice_notify[UARTLINK_NORMAL_MAX_PAYLOAD];
+    uint16_t pending_apiservice_notify_len;
+    bool apiservice_notify_pending;
+    bool apiservice_notify_waiting_for_tx_ack;
+    uint32_t apiservice_notify_dropped;
+    /* A request is with the API Service, from the hand-over until its
      * response is submitted. It survives a new Link session. */
-    bool control_request_in_progress;
-    uint16_t control_request_session_generation;
+    bool apiservice_request_in_progress;
+    uint16_t apiservice_request_session_generation;
     uint16_t observed_link_session_generation;
 } uartruntime_core_t;
 
@@ -82,21 +82,21 @@ uartruntime_core_tx_result_t uartruntime_core_send_try(
     uint16_t payload_len);
 
 /*
- * Takes the response to the Control request in progress. It is sent by the
+ * Takes the response to the API Service request in progress. It is sent by the
  * next uartruntime_core_process(). A response_len of 0 only releases the RX
  * slot. A response to a request from an older Link session is dropped.
  */
-void uartruntime_core_submit_control_response(uartruntime_core_t *runtime,
+void uartruntime_core_submit_apiservice_response(uartruntime_core_t *runtime,
                                               const uint8_t *response,
                                               size_t response_len);
 
 /*
- * Takes one NOTIFY message from the Control Service. Returns false, without
+ * Takes one NOTIFY message from the API Service. Returns false, without
  * taking it, while the previous one has not been handed to the transport;
- * controlservice_notify_handler_ready() is called when it has. A message larger
+ * apiservice_notify_handler_ready() is called when it has. A message larger
  * than the negotiated payload is dropped and counted, and true is returned.
  */
-bool uartruntime_core_submit_control_notify(uartruntime_core_t *runtime,
+bool uartruntime_core_submit_apiservice_notify(uartruntime_core_t *runtime,
                                             const uint8_t *message,
                                             size_t message_len);
 
@@ -113,9 +113,9 @@ uint32_t uartruntime_core_get_rx_bytes(const uartruntime_core_t *runtime);
 uint32_t uartruntime_core_get_tx_bytes(const uartruntime_core_t *runtime);
 uint32_t uartruntime_core_get_rx_overflows(
     const uartruntime_core_t *runtime);
-uint32_t uartruntime_core_get_control_credit_open_attempts(
+uint32_t uartruntime_core_get_apiservice_credit_open_attempts(
     const uartruntime_core_t *runtime);
-uint32_t uartruntime_core_get_control_credit_open_successes(
+uint32_t uartruntime_core_get_apiservice_credit_open_successes(
     const uartruntime_core_t *runtime);
-uint8_t uartruntime_core_get_control_rx_advertised_credit(
+uint8_t uartruntime_core_get_apiservice_rx_advertised_credit(
     const uartruntime_core_t *runtime);

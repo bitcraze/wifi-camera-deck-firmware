@@ -98,7 +98,7 @@ runtime mutex. Before registration, stdout capture makes no FreeRTOS calls.
 
 The runtime mutex allows only one task at a time to update Link state. Console
 notifications, new credit, and available queue space all trigger processing.
-Each call makes at most four passes, checking Control work before Console work.
+Each call makes at most four passes, checking API Service work before Console work.
 The runtime does not wait for queue space. When the transmit task removes a
 packet from the queue, it signals that space is available for another attempt.
 That signal reports free queue space, not completed transmission.

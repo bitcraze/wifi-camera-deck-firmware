@@ -4,7 +4,7 @@
 #include "board.h"
 #include "camera.h"
 #include "consoleservice.h"
-#include "controlservice.h"
+#include "apiservice.h"
 #include "led.h"
 #include "mdnsresponder.h"
 #include "mjpegstreamer.h"
@@ -33,7 +33,7 @@ int main(void)
     camera_init();
     wifi_init();
     mjpegstreamer_init();
-    controlservice_init();
+    apiservice_init();
     mdnsresponder_init();
 
     /* Start modules */
@@ -42,7 +42,7 @@ int main(void)
     wifi_start();
     camera_start();
     mjpegstreamer_start();
-    controlservice_start();
+    apiservice_start();
     mdnsresponder_start();
 
 #ifdef CONFIG_ENABLE_UART_RUNTIME
@@ -51,10 +51,10 @@ int main(void)
         while (1) {
         }
     }
-    /* The runtime receives the Control Service responses. Set before
-     * uartruntime_start(), so before the first Control request. */
-    controlservice_set_response_handler(uartruntime_submit_control_response);
-    controlservice_set_notify_handler(uartruntime_submit_control_notify);
+    /* The runtime receives the API Service responses. Set before
+     * uartruntime_start(), so before the first API Service request. */
+    apiservice_set_response_handler(uartruntime_submit_apiservice_response);
+    apiservice_set_notify_handler(uartruntime_submit_apiservice_notify);
     uartruntime_start();
 #else
     printf("[UART] Camera Deck Control Link runtime disabled on connector UART1\r\n");

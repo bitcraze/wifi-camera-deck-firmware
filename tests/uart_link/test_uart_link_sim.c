@@ -148,7 +148,7 @@ static void test_establishment_activates_before_discovery_at_v1_mtu64(void)
     uartlink_link_endpoint_t target;
     uartlink_initiator_fixture_t fixture;
     uartlink_service_descriptor_t catalog[] = {
-        make_descriptor(1u, "bitcraze.control"),
+        make_descriptor(1u, "bitcraze.api"),
     };
     uartlink_service_state_t states[1];
     init_target(&target, catalog, states, 1u);
@@ -192,7 +192,7 @@ static void test_failed_reestablishment_leaves_both_peers_inactive(void)
     uartlink_link_endpoint_t target;
     uartlink_initiator_fixture_t fixture;
     uartlink_service_descriptor_t catalog[] = {
-        make_descriptor(1u, "bitcraze.control"),
+        make_descriptor(1u, "bitcraze.api"),
     };
     uartlink_service_state_t states[1];
     init_target(&target, catalog, states, 1u);
@@ -360,7 +360,7 @@ static void test_invalid_descriptor_ordinal_faults_target(void)
     uartlink_link_endpoint_t target;
     uartlink_initiator_fixture_t fixture;
     uartlink_service_descriptor_t catalog[] = {
-        make_descriptor(1u, "bitcraze.control"),
+        make_descriptor(1u, "bitcraze.api"),
     };
     uartlink_service_state_t states[1];
     init_target(&target, catalog, states, 1u);
@@ -381,7 +381,7 @@ static void test_target_accepts_credited_service_frame_without_query_tracking(vo
     uartlink_link_endpoint_t target;
     uartlink_initiator_fixture_t fixture;
     uartlink_service_descriptor_t catalog[] = {
-        make_descriptor(1u, "bitcraze.control"),
+        make_descriptor(1u, "bitcraze.api"),
     };
     uartlink_service_state_t states[1];
     init_target(&target, catalog, states, 1u);
@@ -431,7 +431,7 @@ static void test_bootstrap_and_active_payload_mtu_boundaries(void)
     uartlink_link_endpoint_t target;
     uartlink_initiator_fixture_t fixture;
     uartlink_service_descriptor_t catalog[] = {
-        make_descriptor(1u, "bitcraze.control"),
+        make_descriptor(1u, "bitcraze.api"),
     };
     uartlink_service_state_t states[1];
     init_target(&target, catalog, states, 1u);

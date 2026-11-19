@@ -29,7 +29,7 @@ static SemaphoreHandle_t s_blocking_tx_mutex;
 static volatile bool s_rx_fault_pending;
 static volatile bool s_tx_ready_pending;
 static uarttransport_tx_slot_t *s_reserved_tx_slot;
-/* Sends the console output and the pending Control response. */
+/* Sends the console output and the pending API Service response. */
 static TaskHandle_t s_console_task;
 
 _Static_assert(UARTTRANSPORT_MAX_PACKET_BYTES >=
@@ -280,34 +280,34 @@ void uartruntime_start(void)
                                        s_console_task);
 }
 
-void uartruntime_submit_control_response(const uint8_t *response,
+void uartruntime_submit_apiservice_response(const uint8_t *response,
                                          size_t response_len)
 {
     if (s_runtime_mutex == NULL || s_console_task == NULL) {
-        runtime_halt("Control response submitted before runtime start!");
+        runtime_halt("API Service response submitted before runtime start!");
     }
 
     /* Only copy under the lock. The runtime task sends the response. */
     runtime_lock_wait();
-    uartruntime_core_submit_control_response(&s_runtime_core, response,
+    uartruntime_core_submit_apiservice_response(&s_runtime_core, response,
                                              response_len);
     runtime_report_state_change();
     runtime_unlock();
     xTaskNotifyGive(s_console_task);
 }
 
-bool uartruntime_submit_control_notify(const uint8_t *message,
+bool uartruntime_submit_apiservice_notify(const uint8_t *message,
                                        size_t message_len)
 {
     bool taken;
 
     if (s_runtime_mutex == NULL || s_console_task == NULL) {
-        runtime_halt("Control notification submitted before runtime start!");
+        runtime_halt("API Service notification submitted before runtime start!");
     }
 
     /* Only copy under the lock. The runtime task sends the message. */
     runtime_lock_wait();
-    taken = uartruntime_core_submit_control_notify(&s_runtime_core, message,
+    taken = uartruntime_core_submit_apiservice_notify(&s_runtime_core, message,
                                                    message_len);
     runtime_unlock();
     if (taken) {
@@ -320,7 +320,7 @@ static bool runtime_send_arguments_are_valid(uint8_t service,
                                              const uint8_t *payload,
                                              uint16_t payload_len)
 {
-    return service == UARTRUNTIME_CONTROL_SERVICE_HANDLE &&
+    return service == UARTRUNTIME_APISERVICE_HANDLE &&
            (payload_len == 0u || payload != NULL) &&
            payload_len <= UARTRUNTIME_MAX_PAYLOAD_BYTES;
 }
