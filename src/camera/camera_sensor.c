@@ -52,6 +52,9 @@
 /* The init table's line total. Lines of 416 and 128 pixels sent with it carried two output rows
  * or none (640 and wider were fine), so narrower lines get the sent width plus this blanking. */
 #define NT99141_LINE_TOTAL_DEFAULT 1660
+/* Frames longer than this make a change that restarts the video wait longer than an API request
+ * may take. */
+#define NT99141_FRAME_MAX_MS       800
 #define NT99141_LONG_LINE_MIN_X    640
 #define NT99141_SHORT_LINE_BLANK   236
 /* Lines shorter than this came out as a flat gray picture, so the sensor reads a wider window
@@ -254,10 +257,30 @@ int32_t camera_sensor_get_auto_exposure(bool *enable)
     return err;
 }
 
+/* Pixels per line the sensor sends for this crop and skip. */
+static uint16_t nt99141_sent_width(const camera_rect_t *crop, const camera_factor_t *skip)
+{
+    const uint16_t out_x = crop->width / skip->x;
+    return out_x < NT99141_LINE_MIN_X ? NT99141_LINE_MIN_X : out_x;
+}
+
+/* Anti-flicker (0x32C7/C8) still assumes the default line total. */
+static uint16_t nt99141_line_total(uint16_t sent_x)
+{
+    return sent_x < NT99141_LONG_LINE_MIN_X ? sent_x + NT99141_SHORT_LINE_BLANK : NT99141_LINE_TOTAL_DEFAULT;
+}
+
+static uint32_t nt99141_max_exposure(uint16_t line_total)
+{
+    /* pixel_clock is the DVP clock, two clocks per pixel. */
+    return NT99141_FRAME_MAX_MS * (s_sensor_config->pixel_clock / 2 / 1000) / line_total;
+}
+
 int32_t camera_sensor_set_exposure(uint16_t rows)
 {
-    bool auto_exposure;
-    int32_t err;
+    bool     auto_exposure;
+    uint16_t line_total;
+    int32_t  err;
 
     if (s_sensor != SENSOR_NT99141) {
         return -ENOTSUP;
@@ -269,6 +292,15 @@ int32_t camera_sensor_set_exposure(uint16_t rows)
     }
     if (auto_exposure) {
         return -EBUSY;
+    }
+    err = sensor_read_pair(NT99141_REG_LINE_TOTAL_H, &line_total);
+    if (err != 0) {
+        return err;
+    }
+    const uint32_t max_rows = nt99141_max_exposure(line_total);
+    if (rows > max_rows) {
+        apiservice_error_detail("exposure max %lu rows (%u ms)", (unsigned long)max_rows, NT99141_FRAME_MAX_MS);
+        return -EINVAL;
     }
     const struct image_sensor_command_s regs[] = {
         { NT99141_REG_EXPOSURE_H, rows >> 8 },
@@ -387,6 +419,10 @@ int32_t camera_sensor_get_blue_gain(uint16_t *gain)
 
 int32_t camera_sensor_check_readout(const camera_rect_t *crop, const camera_factor_t *skip)
 {
+    bool     auto_exposure;
+    uint16_t exposure;
+    int32_t  err;
+
     if (crop == NULL || skip == NULL) {
         return -EINVAL;
     }
@@ -406,6 +442,20 @@ int32_t camera_sensor_check_readout(const camera_rect_t *crop, const camera_fact
         apiservice_error_detail("crop must lie within %ux%u", NT99141_VIEW_WIDTH, NT99141_VIEW_HEIGHT);
         return -EINVAL;
     }
+    err = camera_sensor_get_auto_exposure(&auto_exposure);
+    if (err == 0 && !auto_exposure) {
+        err = camera_sensor_get_exposure(&exposure);
+    }
+    if (err != 0) {
+        return err;
+    }
+    if (!auto_exposure) {
+        const uint32_t max_rows = nt99141_max_exposure(nt99141_line_total(nt99141_sent_width(crop, skip)));
+        if (exposure > max_rows) {
+            apiservice_error_detail("exposure %u rows too long here, max %lu", exposure, (unsigned long)max_rows);
+            return -EINVAL;
+        }
+    }
     return 0;
 }
 
@@ -420,9 +470,8 @@ int32_t camera_sensor_set_readout(const camera_rect_t *crop, const camera_factor
         return -EINVAL;
     }
 
-    const uint16_t out_x    = crop->width / skip->x;
     const uint16_t out_y    = crop->height / skip->y;
-    const uint16_t sent_x   = out_x < NT99141_LINE_MIN_X ? NT99141_LINE_MIN_X : out_x;
+    const uint16_t sent_x   = nt99141_sent_width(crop, skip);
     const uint16_t window_x = sent_x * skip->x;
     /* A window that would pass the right edge moves left, in steps that keep the columns of
      * the crop and their colours where they were. */
@@ -439,9 +488,7 @@ int32_t camera_sensor_set_readout(const camera_rect_t *crop, const camera_factor
     const uint8_t read_mode_1 = (2 * skip->y - 1) << NT99141_Y_ODD_INC_SHIFT |
                                 (2 * skip->x - 1) << NT99141_X_ODD_INC_SHIFT;
     const uint8_t read_mode_0 = (skip->x == 1 && skip->y == 1) ? NT99141_READ_MODE_0_1X : NT99141_READ_MODE_0_SKIP;
-    /* Anti-flicker (0x32C7/C8) still assumes the default line total. */
-    const uint16_t total    = sent_x < NT99141_LONG_LINE_MIN_X ? sent_x + NT99141_SHORT_LINE_BLANK
-                                                               : NT99141_LINE_TOTAL_DEFAULT;
+    const uint16_t total    = nt99141_line_total(sent_x);
 
     const struct image_sensor_command_s regs[] = {
         { NT99141_REG_READ_MODE_0, read_mode_0 },
