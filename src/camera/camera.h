@@ -48,3 +48,14 @@ int32_t  camera_get_crop(camera_rect_t *crop);
  * doesn't fit. Restarts the video. */
 int32_t  camera_set_skip(const camera_factor_t *skip);
 int32_t  camera_get_skip(camera_factor_t *skip);
+
+/* Average n columns (x) or rows (y) into one pixel. -EINVAL if the sensor can't
+ * bin that way or the result doesn't fit the current crop and skip. Restarts the
+ * video. */
+int32_t  camera_set_binning(const camera_factor_t *binning);
+int32_t  camera_get_binning(camera_factor_t *binning);
+
+/* Scale the picture down by a whole factor per axis, 1 to 4. -EINVAL if the
+ * result doesn't fit. Restarts the video. */
+int32_t  camera_set_scale(const camera_factor_t *scale);
+int32_t  camera_get_scale(camera_factor_t *scale);
