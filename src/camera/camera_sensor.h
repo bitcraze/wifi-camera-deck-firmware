@@ -24,14 +24,22 @@ int32_t                       camera_sensor_get_red_gain(uint16_t *gain);
 int32_t                       camera_sensor_set_blue_gain(uint16_t gain);
 int32_t                       camera_sensor_get_blue_gain(uint16_t *gain);
 
-/* Crop and skipping as one register write. -EINVAL if the sensor can't read it out, or if the
- * manual exposure would make a frame longer than 800 ms at the new line length.
- * The sensor then sends lines of line_width pixels with line_total clocks per line (HTS);
- * the crop starts at pixel line_offset. */
-int32_t                       camera_sensor_check_readout(const camera_rect_t *crop, const camera_factor_t *skip);
-int32_t                       camera_sensor_set_readout(const camera_rect_t *crop, const camera_factor_t *skip,
-                                                        uint16_t *line_width, uint16_t *line_offset,
+typedef struct {
+    camera_rect_t   crop;
+    camera_factor_t skip;
+    camera_factor_t binning;
+    camera_factor_t scale;
+} camera_readout_t;
+
+/* Crop, skipping, binning and scaling are set together. -EINVAL if the sensor can't do it, or if
+ * the manual exposure would make a frame longer than 800 ms at the new line length.
+ * The sensor then sends line_count lines of line_width pixels with line_total clocks per line
+ * (HTS). The picture starts at pixel line_offset of each line and is the first lines of the
+ * frame. */
+int32_t                       camera_sensor_check_readout(const camera_readout_t *readout);
+int32_t                       camera_sensor_set_readout(const camera_readout_t *readout, uint16_t *line_width,
+                                                        uint16_t *line_offset, uint16_t *line_count,
                                                         uint16_t *line_total);
-int32_t                       camera_sensor_get_readout(camera_rect_t *crop, camera_factor_t *skip);
+int32_t                       camera_sensor_get_readout(camera_readout_t *readout);
 /* Lines per frame (VTS), or the exposure when that is longer, since it stretches the frame. */
 int32_t                       camera_sensor_get_frame_lines(uint16_t *lines);
