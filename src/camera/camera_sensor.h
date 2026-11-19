@@ -31,3 +31,5 @@ int32_t                       camera_sensor_set_readout(const camera_rect_t *cro
                                                         uint16_t *line_width, uint16_t *line_offset,
                                                         uint16_t *line_total);
 int32_t                       camera_sensor_get_readout(camera_rect_t *crop, camera_factor_t *skip);
+/* Lines per frame (VTS), or the exposure when that is longer, since it stretches the frame. */
+int32_t                       camera_sensor_get_frame_lines(uint16_t *lines);

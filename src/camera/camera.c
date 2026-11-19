@@ -43,7 +43,7 @@
 #define RESTART_DRAIN_MAX_POPS (MJPEG_FRAME_VALID_CNT_MASK >> MJPEG_FRAME_VALID_CNT_SHIFT)
 
 /* Lets the sensor finish the frame in progress at the old size: the CAM block started during a
- * frame of another size left the picture rolled. Long exposures make frames longer than this. */
+ * frame of another size left the picture rolled. The wait is two frames, at least this long. */
 #define READOUT_SETTLE_MS      300
 
 static struct qcc74x_device_s *cam0;
@@ -279,6 +279,8 @@ static int32_t camera_set_readout(const camera_rect_t *crop, const camera_factor
     uint16_t line_total;
     uint16_t line_width;
     uint16_t line_offset;
+    uint16_t frame_lines;
+    uint32_t settle_ms = READOUT_SETTLE_MS;
     int32_t  err;
 
     if (!s_pipeline_started) {
@@ -295,6 +297,15 @@ static int32_t camera_set_readout(const camera_rect_t *crop, const camera_factor
         return -EINVAL;
     }
 
+    if (camera_sensor_get_frame_lines(&frame_lines) == 0) {
+        /* pixel_clock is the DVP clock, two clocks per pixel. */
+        const uint32_t frame_ms = (uint32_t)frame_lines * (cam_config.resolution_x + cam_config.h_blank) /
+                                  (cam_config.pixel_clock / 2 / 1000);
+        if (2 * frame_ms > settle_ms) {
+            settle_ms = 2 * frame_ms;
+        }
+    }
+
     camera_stop_pipeline();
     err = camera_sensor_set_readout(crop, skip, &line_width, &line_offset, &line_total);
     if (err == 0) {
@@ -306,7 +317,7 @@ static int32_t camera_set_readout(const camera_rect_t *crop, const camera_factor
         cam_config.output_bufsize = mjpeg_config.resolution_x * (mjpeg_config.format == MJPEG_FORMAT_GRAY ? 1 : 2) *
                                     ROW_NUM;
         qcc74x_cam_crop_hsync(cam0, line_offset, line_offset + mjpeg_config.resolution_x);
-        vTaskDelay(pdMS_TO_TICKS(READOUT_SETTLE_MS));
+        vTaskDelay(pdMS_TO_TICKS(settle_ms));
     }
     camera_start_pipeline();
     return err;

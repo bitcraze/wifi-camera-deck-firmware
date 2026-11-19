@@ -31,6 +31,7 @@
 #define NT99141_REG_X_END_H        0x3006
 #define NT99141_REG_Y_END_H        0x3008
 #define NT99141_REG_LINE_TOTAL_H    0x300A
+#define NT99141_REG_FRAME_LINES_H   0x300C
 #define NT99141_REG_OUTPUT_X_H     0x300E
 #define NT99141_REG_OUTPUT_Y_H     0x3010
 #define NT99141_REG_READ_MODE_0    0x3022
@@ -502,4 +503,26 @@ int32_t camera_sensor_get_readout(camera_rect_t *crop, camera_factor_t *skip)
     skip->x      = (((read_mode_1 >> NT99141_X_ODD_INC_SHIFT) & NT99141_ODD_INC_MASK) + 1) / 2;
     skip->y      = (((read_mode_1 >> NT99141_Y_ODD_INC_SHIFT) & NT99141_ODD_INC_MASK) + 1) / 2;
     return 0;
+}
+
+int32_t camera_sensor_get_frame_lines(uint16_t *lines)
+{
+    uint16_t frame_length;
+    uint16_t exposure;
+    int32_t  err;
+
+    if (lines == NULL) {
+        return -EINVAL;
+    }
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    err = sensor_read_pair(NT99141_REG_FRAME_LINES_H, &frame_length);
+    if (err == 0) {
+        err = camera_sensor_get_exposure(&exposure);
+    }
+    if (err == 0) {
+        *lines = exposure > frame_length ? exposure : frame_length;
+    }
+    return err;
 }
