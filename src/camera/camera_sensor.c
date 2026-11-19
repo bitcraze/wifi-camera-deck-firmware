@@ -409,13 +409,13 @@ int32_t camera_sensor_check_readout(const camera_rect_t *crop, const camera_fact
 }
 
 int32_t camera_sensor_set_readout(const camera_rect_t *crop, const camera_factor_t *skip, uint16_t *line_width,
-                                  uint16_t *line_offset)
+                                  uint16_t *line_offset, uint16_t *line_total)
 {
     int32_t err = camera_sensor_check_readout(crop, skip);
     if (err != 0) {
         return err;
     }
-    if (line_width == NULL || line_offset == NULL) {
+    if (line_width == NULL || line_offset == NULL || line_total == NULL) {
         return -EINVAL;
     }
 
@@ -439,8 +439,8 @@ int32_t camera_sensor_set_readout(const camera_rect_t *crop, const camera_factor
                                 (2 * skip->x - 1) << NT99141_X_ODD_INC_SHIFT;
     const uint8_t read_mode_0 = (skip->x == 1 && skip->y == 1) ? NT99141_READ_MODE_0_1X : NT99141_READ_MODE_0_SKIP;
     /* Anti-flicker (0x32C7/C8) still assumes the default line total. */
-    const uint16_t line_total = sent_x < NT99141_LONG_LINE_MIN_X ? sent_x + NT99141_SHORT_LINE_BLANK
-                                                                  : NT99141_LINE_TOTAL_DEFAULT;
+    const uint16_t total    = sent_x < NT99141_LONG_LINE_MIN_X ? sent_x + NT99141_SHORT_LINE_BLANK
+                                                               : NT99141_LINE_TOTAL_DEFAULT;
 
     const struct image_sensor_command_s regs[] = {
         { NT99141_REG_READ_MODE_0, read_mode_0 },
@@ -451,7 +451,7 @@ int32_t camera_sensor_set_readout(const camera_rect_t *crop, const camera_factor
         { NT99141_REG_Y_END_H, y_end >> 8 },         { NT99141_REG_Y_END_H + 1, y_end & 0xFF },
         { NT99141_REG_OUTPUT_X_H, sent_x >> 8 },     { NT99141_REG_OUTPUT_X_H + 1, sent_x & 0xFF },
         { NT99141_REG_OUTPUT_Y_H, out_y >> 8 },      { NT99141_REG_OUTPUT_Y_H + 1, out_y & 0xFF },
-        { NT99141_REG_LINE_TOTAL_H, line_total >> 8 }, { NT99141_REG_LINE_TOTAL_H + 1, line_total & 0xFF },
+        { NT99141_REG_LINE_TOTAL_H, total >> 8 },    { NT99141_REG_LINE_TOTAL_H + 1, total & 0xFF },
     };
     err = sensor_write_latched(regs, sizeof(regs) / sizeof(regs[0]));
     if (err == 0) {
@@ -459,6 +459,7 @@ int32_t camera_sensor_set_readout(const camera_rect_t *crop, const camera_factor
         s_pad_right  = window_x - crop->width - pad_left;
         *line_width  = sent_x;
         *line_offset = pad_left / skip->x;
+        *line_total  = total;
     }
     return err;
 }
@@ -501,15 +502,4 @@ int32_t camera_sensor_get_readout(camera_rect_t *crop, camera_factor_t *skip)
     skip->x      = (((read_mode_1 >> NT99141_X_ODD_INC_SHIFT) & NT99141_ODD_INC_MASK) + 1) / 2;
     skip->y      = (((read_mode_1 >> NT99141_Y_ODD_INC_SHIFT) & NT99141_ODD_INC_MASK) + 1) / 2;
     return 0;
-}
-
-int32_t camera_sensor_get_line_total(uint16_t *clocks)
-{
-    if (clocks == NULL) {
-        return -EINVAL;
-    }
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
-    }
-    return sensor_read_pair(NT99141_REG_LINE_TOTAL_H, clocks);
 }

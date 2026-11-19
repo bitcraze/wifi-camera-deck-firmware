@@ -291,15 +291,12 @@ static int32_t camera_set_readout(const camera_rect_t *crop, const camera_factor
     /* The encoder takes blocks of 16x8 pixels. */
     if (crop->width % (16 * skip->x) != 0 || crop->height % (8 * skip->y) != 0) {
         apiservice_error_detail("crop %ux%u at skip %ux%u: need multiples of %ux%u", crop->width,
-                                    crop->height, skip->x, skip->y, 16 * skip->x, 8 * skip->y);
+                                crop->height, skip->x, skip->y, 16 * skip->x, 8 * skip->y);
         return -EINVAL;
     }
 
     camera_stop_pipeline();
-    err = camera_sensor_set_readout(crop, skip, &line_width, &line_offset);
-    if (err == 0) {
-        err = camera_sensor_get_line_total(&line_total);
-    }
+    err = camera_sensor_set_readout(crop, skip, &line_width, &line_offset, &line_total);
     if (err == 0) {
         mjpeg_config.resolution_x = crop->width / skip->x;
         mjpeg_config.resolution_y = crop->height / skip->y;
