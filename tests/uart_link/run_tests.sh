@@ -22,7 +22,7 @@ cc $COMMON_FLAGS tests/uart_link/test_uart_link_callback.c src/uartlink/uartlink
 cc $COMMON_FLAGS tests/uart_link/test_uartlink_initiator_fixture.c tests/uart_link/uartlink_initiator_fixture.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c -o /tmp/uartlink_initiator_fixture_test
 cc $COMMON_FLAGS tests/uart_link/test_uart_link_sim.c tests/uart_link/uartlink_initiator_fixture.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c src/uartlink/uartlink.c -o /tmp/camera_deck_uart_link_sim_test
 cc $COMMON_FLAGS $APISERVICE_FLAGS tests/uart_link/test_apiservice.c $APISERVICE_SOURCES $APISERVICE_LINK_FLAGS -o /tmp/apiservice_test
-cc $COMMON_FLAGS tests/uart_link/test_apiservice_var.c src/apiservice/apiservice_helpers.c src/apiservice/apiservice_error.c -o /tmp/apiservice_var_test
+cc $COMMON_FLAGS $APISERVICE_FLAGS tests/uart_link/test_apiservice_var.c src/apiservice/apiservice_helpers.c src/apiservice/apiservice_error.c -o /tmp/apiservice_var_test
 cc $COMMON_FLAGS tests/uart_link/test_uarttransport_rx_ring.c src/uarttransport/uarttransport_rx_ring.c -o /tmp/uarttransport_rx_ring_test
 cc $COMMON_FLAGS tests/uart_link/test_uartruntime_core.c tests/uart_link/runtime_sim.c tests/uart_link/uartlink_initiator_fixture.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c src/uartlink/uartlink.c src/uartruntime/uartruntime_core.c $APISERVICE_MOCK_SOURCES src/consoleservice/consoleservice.c -o /tmp/uartruntime_core_test
 # The only test that uses the entry table of the linker.
@@ -41,6 +41,7 @@ cc $COMMON_FLAGS $APISERVICE_FLAGS tests/uart_link/test_apiservice_macros.c $API
 /tmp/uartruntime_core_test
 /tmp/apiservice_macros_test
 sh tests/uart_link/test_check_apiservice_paths.sh
+sh tests/uart_link/test_apiservice_macro_errors.sh
 sh tests/uart_link/test_uartruntime_config.sh
 
 cc $COMMON_FLAGS tests/uart_link/test_console_service.c src/consoleservice/consoleservice.c -o /tmp/consoleservice_test

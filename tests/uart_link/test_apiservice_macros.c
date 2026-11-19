@@ -4,6 +4,11 @@
 #include "apiservice_meta.h"
 #include "apiservice_registry.h"
 
+/* Compare char and uint8_t data with the uint8_t helper. */
+#define ASSERT_MEM_EQ(expected, actual, length)                                \
+    TEST_ASSERT_BYTES_EQ((const uint8_t *)(expected),                          \
+                         (const uint8_t *)(actual), (length))
+
 /* The test paths, registered with the registration macros. This test is
  * linked with apiservice_table.ld, so the linker builds the entry table from
  * these lines and from the one in apiservice_meta.c. The order here is not
@@ -24,6 +29,25 @@ APISERVICE_FN("test.error_fn", APISERVICE_VALUE_TYPE_U8,
            apiservice_test_get_error, apiservice_test_set_error);
 APISERVICE_FN("test.u8_notify", APISERVICE_VALUE_TYPE_U8,
            apiservice_test_get_notify, apiservice_test_set_notify);
+APISERVICE_VAR("test.u64_rw", apiservice_test_u64_rw, RW);
+APISERVICE_RANGE("test.i64_range", apiservice_test_i64_range,
+                 INT64_C(-5000000000), INT64_C(5000000000));
+APISERVICE_STRING("test.string_rw", apiservice_test_string_rw, RW);
+APISERVICE_BYTES("test.bytes_rw", apiservice_test_bytes_rw,
+                 apiservice_test_bytes_rw_len, RW);
+
+/* Access of string and bytes, checked on the entry only. These are not in
+ * the hand-written table. */
+static char s_string_r[4];
+static char s_string_w[4];
+static uint8_t s_bytes_r[2];
+static uint8_t s_bytes_r_len;
+static uint8_t s_bytes_w[2];
+static uint8_t s_bytes_w_len;
+APISERVICE_STRING("zz.string_r", s_string_r, R);
+APISERVICE_STRING("zz.string_w", s_string_w, W);
+APISERVICE_BYTES("zz.bytes_r", s_bytes_r, s_bytes_r_len, R);
+APISERVICE_BYTES("zz.bytes_w", s_bytes_w, s_bytes_w_len, W);
 
 /* A static variable of every supported C type, to check the type lookup. */
 static bool s_bool;
@@ -33,6 +57,8 @@ static uint16_t s_u16;
 static int16_t s_i16;
 static uint32_t s_u32;
 static int32_t s_i32;
+static uint64_t s_u64;
+static int64_t s_i64;
 
 extern const apiservice_entry_t g_apiservice_start[];
 extern const apiservice_entry_t g_apiservice_end[];
@@ -56,10 +82,11 @@ static void test_table_has_one_entry_per_registration_with_no_gaps(void)
     const size_t bytes = (size_t)((const char *)g_apiservice_end -
                                   (const char *)g_apiservice_start);
 
-    /* 12 registrations above and meta.schema_modules. */
-    TEST_ASSERT_EQ_INT(13u, table_count());
-    TEST_ASSERT_EQ_INT(13u * sizeof(apiservice_entry_t), bytes);
-    TEST_ASSERT_EQ_INT(apiservice_test_table_count, table_count());
+    /* 16 registrations of the hand-written table, meta.schema_modules and
+     * the 4 zz. registrations, which sort last. */
+    TEST_ASSERT_EQ_INT(21u, table_count());
+    TEST_ASSERT_EQ_INT(21u * sizeof(apiservice_entry_t), bytes);
+    TEST_ASSERT_EQ_INT(apiservice_test_table_count + 4u, table_count());
 
     /* A gap would show as an entry with no path or a wrong path_len. */
     for (size_t i = 0u; i < table_count(); i++) {
@@ -83,7 +110,7 @@ static void test_table_is_sorted_by_path(void)
  * give the same path, type and functions for every entry. */
 static void test_table_matches_the_hand_written_table(void)
 {
-    for (size_t i = 0u; i < table_count(); i++) {
+    for (size_t i = 0u; i < apiservice_test_table_count; i++) {
         const apiservice_entry_t *entry = &g_apiservice_start[i];
         const apiservice_entry_t *expected = &apiservice_test_table[i];
 
@@ -104,6 +131,8 @@ static void test_type_is_taken_from_the_c_type(void)
     TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_I16, APISERVICE_TYPE_OF(s_i16));
     TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_U32, APISERVICE_TYPE_OF(s_u32));
     TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_I32, APISERVICE_TYPE_OF(s_i32));
+    TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_U64, APISERVICE_TYPE_OF(s_u64));
+    TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_I64, APISERVICE_TYPE_OF(s_i64));
 
     TEST_ASSERT_TRUE(APISERVICE_VAR_GET_FN_OF(s_bool) == apiservice_get_var_bool);
     TEST_ASSERT_TRUE(APISERVICE_VAR_SET_FN_OF(s_i8) == apiservice_set_var_i8);
@@ -112,6 +141,12 @@ static void test_type_is_taken_from_the_c_type(void)
     TEST_ASSERT_TRUE(APISERVICE_RANGE_GET_FN_OF(s_i16) == apiservice_get_range_i16);
     TEST_ASSERT_TRUE(APISERVICE_RANGE_SET_FN_OF(s_i32) == apiservice_set_range_i32);
     TEST_ASSERT_TRUE(APISERVICE_RANGE_SET_FN_OF(s_u8) == apiservice_set_range_u8);
+    TEST_ASSERT_TRUE(APISERVICE_VAR_GET_FN_OF(s_u64) == apiservice_get_var_u64);
+    TEST_ASSERT_TRUE(APISERVICE_VAR_SET_FN_OF(s_u64) == apiservice_set_var_u64);
+    TEST_ASSERT_TRUE(APISERVICE_VAR_GET_FN_OF(s_i64) == apiservice_get_var_i64);
+    TEST_ASSERT_TRUE(APISERVICE_VAR_SET_FN_OF(s_i64) == apiservice_set_var_i64);
+    TEST_ASSERT_TRUE(APISERVICE_RANGE_GET_FN_OF(s_i64) == apiservice_get_range_i64);
+    TEST_ASSERT_TRUE(APISERVICE_RANGE_SET_FN_OF(s_i64) == apiservice_set_range_i64);
 
     TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_BOOL, find("test.bool_rw")->type);
     TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_I32, find("test.i32_rw")->type);
@@ -168,6 +203,62 @@ static void test_apiservice_range(void)
     TEST_ASSERT_TRUE(entry->get_fn != NULL && entry->set_fn != NULL);
 }
 
+static void test_apiservice_64_bit(void)
+{
+    const apiservice_entry_t *entry = find("test.u64_rw");
+    const apiservice_range_t *range;
+
+    TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_U64, entry->type);
+    TEST_ASSERT_TRUE(entry->ctx == &apiservice_test_u64_rw);
+
+    entry = find("test.i64_range");
+    range = entry->ctx;
+    TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_I64, entry->type);
+    TEST_ASSERT_TRUE(range->var == &apiservice_test_i64_range);
+    TEST_ASSERT_TRUE(range->min == INT64_C(-5000000000));
+    TEST_ASSERT_TRUE(range->max == INT64_C(5000000000));
+}
+
+static void test_apiservice_string_and_bytes(void)
+{
+    const apiservice_entry_t *entry = find("test.string_rw");
+    const apiservice_buffer_t *buffer = entry->ctx;
+
+    TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_STRING, entry->type);
+    TEST_ASSERT_TRUE(entry->get_fn == apiservice_get_string);
+    TEST_ASSERT_TRUE(entry->set_fn == apiservice_set_string);
+    TEST_ASSERT_TRUE(buffer->buf == apiservice_test_string_rw);
+    TEST_ASSERT_EQ_INT(8, buffer->capacity);
+    TEST_ASSERT_TRUE(buffer->len == NULL);
+
+    entry = find("test.bytes_rw");
+    buffer = entry->ctx;
+    TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_BYTES, entry->type);
+    TEST_ASSERT_TRUE(entry->get_fn == apiservice_get_bytes);
+    TEST_ASSERT_TRUE(entry->set_fn == apiservice_set_bytes);
+    TEST_ASSERT_TRUE(buffer->buf == apiservice_test_bytes_rw);
+    TEST_ASSERT_EQ_INT(4, buffer->capacity);
+    TEST_ASSERT_TRUE(buffer->len == &apiservice_test_bytes_rw_len);
+
+    entry = find("zz.string_r");
+    TEST_ASSERT_TRUE(entry->get_fn == apiservice_get_string);
+    TEST_ASSERT_TRUE(entry->set_fn == NULL);
+    entry = find("zz.string_w");
+    TEST_ASSERT_TRUE(entry->get_fn == NULL);
+    TEST_ASSERT_TRUE(entry->set_fn == apiservice_set_string);
+    entry = find("zz.bytes_r");
+    TEST_ASSERT_TRUE(entry->get_fn == apiservice_get_bytes);
+    TEST_ASSERT_TRUE(entry->set_fn == NULL);
+    TEST_ASSERT_TRUE(((const apiservice_buffer_t *)entry->ctx)->len == &s_bytes_r_len);
+    entry = find("zz.bytes_w");
+    TEST_ASSERT_TRUE(entry->get_fn == NULL);
+    TEST_ASSERT_TRUE(entry->set_fn == apiservice_set_bytes);
+    TEST_ASSERT_TRUE(((const apiservice_buffer_t *)entry->ctx)->buf == s_bytes_w);
+    (void)s_string_r;
+    (void)s_string_w;
+    (void)s_bytes_w_len;
+}
+
 static void test_apiservice_debug(void)
 {
     const apiservice_entry_t *entry = find("debug.dbg_var");
@@ -202,13 +293,116 @@ static void test_apiservice_fn(void)
 static void assert_response(const uint8_t *request, uint16_t request_len,
                             const uint8_t *expected, uint16_t expected_len)
 {
-    uint8_t response[32];
+    uint8_t response[APISERVICE_MAX_MESSAGE_BYTES];
     size_t response_len = 0u;
 
     TEST_ASSERT_TRUE(apiservice_handle_request_message(
         request, request_len, response, sizeof(response), &response_len));
     TEST_ASSERT_EQ_INT(expected_len, response_len);
     TEST_ASSERT_BYTES_EQ(expected, response, response_len);
+}
+
+/* SET then GET of the new types through the handler, as a client sees them. */
+static void test_new_types_through_the_handler(void)
+{
+    const uint8_t set_u64[] = {
+        APISERVICE_OP_SET, 0x10, 0x0b,
+        't', 'e', 's', 't', '.', 'u', '6', '4', '_', 'r', 'w',
+        APISERVICE_VALUE_TYPE_U64, 0x08,
+        0xef, 0xcd, 0xab, 0x89, 0x67, 0x45, 0x23, 0xf1,
+    };
+    const uint8_t get_u64[] = {
+        APISERVICE_OP_GET, 0x11, 0x0b,
+        't', 'e', 's', 't', '.', 'u', '6', '4', '_', 'r', 'w',
+    };
+    /* -5000000001 is just below the range. */
+    const uint8_t set_i64_out_of_range[] = {
+        APISERVICE_OP_SET, 0x12, 0x0e,
+        't', 'e', 's', 't', '.', 'i', '6', '4', '_', 'r', 'a', 'n', 'g', 'e',
+        APISERVICE_VALUE_TYPE_I64, 0x08,
+        0xff, 0x0d, 0xfa, 0xd5, 0xfe, 0xff, 0xff, 0xff,
+    };
+    /* -5000000000, the lower limit. */
+    const uint8_t set_i64[] = {
+        APISERVICE_OP_SET, 0x13, 0x0e,
+        't', 'e', 's', 't', '.', 'i', '6', '4', '_', 'r', 'a', 'n', 'g', 'e',
+        APISERVICE_VALUE_TYPE_I64, 0x08,
+        0x00, 0x0e, 0xfa, 0xd5, 0xfe, 0xff, 0xff, 0xff,
+    };
+    const uint8_t set_string[] = {
+        APISERVICE_OP_SET, 0x14, 0x0e,
+        't', 'e', 's', 't', '.', 's', 't', 'r', 'i', 'n', 'g', '_', 'r', 'w',
+        APISERVICE_VALUE_TYPE_STRING, 0x03, 'a', 'b', 'c',
+    };
+    const uint8_t set_string_too_long[] = {
+        APISERVICE_OP_SET, 0x15, 0x0e,
+        't', 'e', 's', 't', '.', 's', 't', 'r', 'i', 'n', 'g', '_', 'r', 'w',
+        APISERVICE_VALUE_TYPE_STRING, 0x08,
+        '1', '2', '3', '4', '5', '6', '7', '8',
+    };
+    const uint8_t get_string[] = {
+        APISERVICE_OP_GET, 0x16, 0x0e,
+        't', 'e', 's', 't', '.', 's', 't', 'r', 'i', 'n', 'g', '_', 'r', 'w',
+    };
+    const uint8_t set_bytes[] = {
+        APISERVICE_OP_SET, 0x17, 0x0d,
+        't', 'e', 's', 't', '.', 'b', 'y', 't', 'e', 's', '_', 'r', 'w',
+        APISERVICE_VALUE_TYPE_BYTES, 0x02, 0x00, 0xff,
+    };
+    const uint8_t get_bytes[] = {
+        APISERVICE_OP_GET, 0x18, 0x0d,
+        't', 'e', 's', 't', '.', 'b', 'y', 't', 'e', 's', '_', 'r', 'w',
+    };
+
+    assert_response(set_u64, sizeof(set_u64),
+                    (const uint8_t[]){ APISERVICE_OP_OK, 0x10 }, 2u);
+    TEST_ASSERT_TRUE(apiservice_test_u64_rw == UINT64_C(0xf123456789abcdef));
+    assert_response(get_u64, sizeof(get_u64),
+                    (const uint8_t[]){ APISERVICE_OP_VALUE, 0x11,
+                                       APISERVICE_VALUE_TYPE_U64, 0x08,
+                                       0xef, 0xcd, 0xab, 0x89,
+                                       0x67, 0x45, 0x23, 0xf1 },
+                    12u);
+
+    apiservice_test_i64_range = 7;
+    assert_response(set_i64_out_of_range, sizeof(set_i64_out_of_range),
+                    (const uint8_t[]){ APISERVICE_OP_ERROR, 0x12,
+                                       APISERVICE_ERROR_INVALID_VALUE, 29,
+                                       '-', '5', '0', '0', '0', '0', '0', '0',
+                                       '0', '0', '1', ' ', '<', ' ',
+                                       'm', 'i', 'n', ' ',
+                                       '-', '5', '0', '0', '0', '0', '0', '0',
+                                       '0', '0', '0' },
+                    33u);
+    TEST_ASSERT_TRUE(apiservice_test_i64_range == 7);
+    assert_response(set_i64, sizeof(set_i64),
+                    (const uint8_t[]){ APISERVICE_OP_OK, 0x13 }, 2u);
+    TEST_ASSERT_TRUE(apiservice_test_i64_range == INT64_C(-5000000000));
+
+    assert_response(set_string, sizeof(set_string),
+                    (const uint8_t[]){ APISERVICE_OP_OK, 0x14 }, 2u);
+    ASSERT_MEM_EQ("abc", apiservice_test_string_rw, 4);
+    assert_response(set_string_too_long, sizeof(set_string_too_long),
+                    (const uint8_t[]){ APISERVICE_OP_ERROR, 0x15,
+                                       APISERVICE_ERROR_INVALID_VALUE, 16,
+                                       'l', 'e', 'n', 'g', 't', 'h', ' ',
+                                       '8', ' ', '>', ' ',
+                                       'm', 'a', 'x', ' ', '7' },
+                    20u);
+    assert_response(get_string, sizeof(get_string),
+                    (const uint8_t[]){ APISERVICE_OP_VALUE, 0x16,
+                                       APISERVICE_VALUE_TYPE_STRING, 0x03,
+                                       'a', 'b', 'c' },
+                    7u);
+
+    assert_response(set_bytes, sizeof(set_bytes),
+                    (const uint8_t[]){ APISERVICE_OP_OK, 0x17 }, 2u);
+    TEST_ASSERT_EQ_INT(2, apiservice_test_bytes_rw_len);
+    assert_response(get_bytes, sizeof(get_bytes),
+                    (const uint8_t[]){ APISERVICE_OP_VALUE, 0x18,
+                                       APISERVICE_VALUE_TYPE_BYTES, 0x02,
+                                       0x00, 0xff },
+                    6u);
 }
 
 static void test_get_and_set_through_the_handler(void)
@@ -265,8 +459,11 @@ int main(void)
     test_type_is_taken_from_the_c_type();
     test_apiservice_var_access();
     test_apiservice_range();
+    test_apiservice_64_bit();
+    test_apiservice_string_and_bytes();
     test_apiservice_debug();
     test_apiservice_fn();
     test_get_and_set_through_the_handler();
+    test_new_types_through_the_handler();
     return 0;
 }

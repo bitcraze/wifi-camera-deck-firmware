@@ -14,6 +14,11 @@ extern int32_t apiservice_test_i32_rw;
 extern uint8_t apiservice_test_u8_range;
 extern int16_t apiservice_test_i16_range;
 extern uint8_t dbg_var;
+extern uint64_t apiservice_test_u64_rw;
+extern int64_t apiservice_test_i64_range;
+extern char apiservice_test_string_rw[8];
+extern uint8_t apiservice_test_bytes_rw[4];
+extern uint8_t apiservice_test_bytes_rw_len;
 /* Backing state of test.u8_notify, whose set function also stores the value
  * in test.u8_r and notifies test.u8_r. */
 extern uint8_t apiservice_test_u8_notify;
@@ -34,6 +39,9 @@ extern const char *apiservice_test_error_detail;
 
 extern const apiservice_range_t apiservice_test_u8_range_ctx;
 extern const apiservice_range_t apiservice_test_i16_range_ctx;
+extern const apiservice_range_t apiservice_test_i64_range_ctx;
+extern const apiservice_buffer_t apiservice_test_string_rw_ctx;
+extern const apiservice_buffer_t apiservice_test_bytes_rw_ctx;
 
 uint8_t apiservice_test_get_u64(const void *ctx, apiservice_value_t *out);
 uint8_t apiservice_test_set_u64(void *ctx, const apiservice_value_t *in);

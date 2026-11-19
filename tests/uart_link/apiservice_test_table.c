@@ -13,6 +13,11 @@ int32_t apiservice_test_i32_rw;
 uint8_t apiservice_test_u8_range;
 int16_t apiservice_test_i16_range;
 uint8_t dbg_var;
+uint64_t apiservice_test_u64_rw;
+int64_t apiservice_test_i64_range;
+char apiservice_test_string_rw[8];
+uint8_t apiservice_test_bytes_rw[4];
+uint8_t apiservice_test_bytes_rw_len;
 uint8_t apiservice_test_u8_notify;
 
 uint64_t apiservice_test_u64;
@@ -30,6 +35,19 @@ const apiservice_range_t apiservice_test_u8_range_ctx = {
 };
 const apiservice_range_t apiservice_test_i16_range_ctx = {
     .var = &apiservice_test_i16_range, .min = -500, .max = 500,
+};
+const apiservice_range_t apiservice_test_i64_range_ctx = {
+    .var = &apiservice_test_i64_range,
+    .min = INT64_C(-5000000000), .max = INT64_C(5000000000),
+};
+const apiservice_buffer_t apiservice_test_string_rw_ctx = {
+    .buf = apiservice_test_string_rw,
+    .capacity = sizeof(apiservice_test_string_rw), .len = NULL,
+};
+const apiservice_buffer_t apiservice_test_bytes_rw_ctx = {
+    .buf = apiservice_test_bytes_rw,
+    .capacity = sizeof(apiservice_test_bytes_rw),
+    .len = &apiservice_test_bytes_rw_len,
 };
 
 uint8_t apiservice_test_get_u64(const void *ctx, apiservice_value_t *out)
@@ -111,6 +129,9 @@ const apiservice_entry_t apiservice_test_table[] = {
     ENTRY("test.bool_rw", APISERVICE_VALUE_TYPE_BOOL,
           apiservice_get_var_bool, apiservice_set_var_bool,
           &apiservice_test_bool_rw),
+    ENTRY("test.bytes_rw", APISERVICE_VALUE_TYPE_BYTES,
+          apiservice_get_bytes, apiservice_set_bytes,
+          (void *)&apiservice_test_bytes_rw_ctx),
     ENTRY("test.error_fn", APISERVICE_VALUE_TYPE_U8,
           apiservice_test_get_error, apiservice_test_set_error, NULL),
     ENTRY("test.i16_range", APISERVICE_VALUE_TYPE_I16,
@@ -119,10 +140,19 @@ const apiservice_entry_t apiservice_test_table[] = {
     ENTRY("test.i32_rw", APISERVICE_VALUE_TYPE_I32,
           apiservice_get_var_i32, apiservice_set_var_i32,
           &apiservice_test_i32_rw),
+    ENTRY("test.i64_range", APISERVICE_VALUE_TYPE_I64,
+          apiservice_get_range_i64, apiservice_set_range_i64,
+          (void *)&apiservice_test_i64_range_ctx),
     ENTRY("test.string_fn", APISERVICE_VALUE_TYPE_STRING,
           apiservice_test_get_string, NULL, NULL),
+    ENTRY("test.string_rw", APISERVICE_VALUE_TYPE_STRING,
+          apiservice_get_string, apiservice_set_string,
+          (void *)&apiservice_test_string_rw_ctx),
     ENTRY("test.u64_fn", APISERVICE_VALUE_TYPE_U64,
           apiservice_test_get_u64, apiservice_test_set_u64, NULL),
+    ENTRY("test.u64_rw", APISERVICE_VALUE_TYPE_U64,
+          apiservice_get_var_u64, apiservice_set_var_u64,
+          &apiservice_test_u64_rw),
     ENTRY("test.u8_notify", APISERVICE_VALUE_TYPE_U8,
           apiservice_test_get_notify, apiservice_test_set_notify, NULL),
     ENTRY("test.u8_r", APISERVICE_VALUE_TYPE_U8,
@@ -150,6 +180,11 @@ void apiservice_test_reset(void)
     apiservice_test_u8_range = 50u;
     apiservice_test_i16_range = 0;
     dbg_var = 0u;
+    apiservice_test_u64_rw = 0u;
+    apiservice_test_i64_range = 0;
+    memset(apiservice_test_string_rw, 0, sizeof(apiservice_test_string_rw));
+    memset(apiservice_test_bytes_rw, 0, sizeof(apiservice_test_bytes_rw));
+    apiservice_test_bytes_rw_len = 0u;
     apiservice_test_u64 = 0u;
     apiservice_test_string_len = 0u;
     apiservice_test_error_code = 0u;

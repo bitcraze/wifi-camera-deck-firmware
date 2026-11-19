@@ -27,16 +27,30 @@
 #define APISERVICE_FN(path_, type_, get, set)                                     \
     APISERVICE(path_, type_, get, set, NULL)
 
-/* A plain variable. access is R, W or RW. */
+/* A plain variable. access is R, W or RW. A 64-bit variable is copied
+ * inside a critical section, and its owner accesses it only inside one. */
 #define APISERVICE_VAR(path_, var_, access_)                                      \
     APISERVICE(path_, APISERVICE_TYPE_OF(var_),                               \
                APISERVICE_GET_IF_##access_(APISERVICE_VAR_GET_FN_OF(var_)), \
                APISERVICE_SET_IF_##access_(APISERVICE_VAR_SET_FN_OF(var_)), \
                &(var_))
 
-/* A variable with a range check on SET. The path is read-write. */
+/* A variable with a range check on SET. The path is read-write. Not for a
+ * uint64_t variable. */
 #define APISERVICE_RANGE(path_, var_, min_, max_)                                 \
     APISERVICE_RANGE_(path_, var_, min_, max_, __COUNTER__)
+
+/* A char array that holds a NUL-terminated string, 1 to 256 bytes.
+ * access is R, W or RW. The owner accesses the array only inside a critical
+ * section. */
+#define APISERVICE_STRING(path_, buf_, access_)                                   \
+    APISERVICE_STRING_(path_, buf_, access_, __COUNTER__)
+
+/* A uint8_t array, 1 to 255 bytes, and a uint8_t variable that holds the
+ * number of bytes in use. access is R, W or RW. The owner accesses both only
+ * inside a critical section, and changes both in the same one. */
+#define APISERVICE_BYTES(path_, buf_, len_, access_)                              \
+    APISERVICE_BYTES_(path_, buf_, len_, access_, __COUNTER__)
 
 /* A variable for development, read-write, under the path debug.<var>. */
 #define APISERVICE_DEBUG(var_) APISERVICE_VAR("debug." #var_, var_, RW)

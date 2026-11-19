@@ -2,6 +2,17 @@
 #include "apiservice.h"
 #include "apiservice_protocol.h"
 
+#include <string.h>
+
+#include "FreeRTOS.h"
+#include "task.h"
+
+/* Holds the value that a string or bytes get function hands out. Only the
+ * API Service task calls get functions, one at a time, and the handler copies
+ * the value into the message before the next call, so one buffer serves all
+ * entries. */
+static uint8_t s_get_buffer[UINT8_MAX + 1u];
+
 /* One get and one set function per value type, written out so that each can
  * be read and stepped through. They only differ in the type. */
 
@@ -116,6 +127,49 @@ uint8_t apiservice_set_var_i32(void *ctx, const apiservice_value_t *in)
     int32_t *var = ctx;
 
     *var = in->i32;
+    return 0;
+}
+
+/* 64-bit values take two accesses, so they are copied inside a critical
+ * section, which the owner of the variable also takes. */
+
+uint8_t apiservice_get_var_u64(const void *ctx, apiservice_value_t *out)
+{
+    const uint64_t *var = ctx;
+
+    taskENTER_CRITICAL();
+    out->u64 = *var;
+    taskEXIT_CRITICAL();
+    return 0;
+}
+
+uint8_t apiservice_set_var_u64(void *ctx, const apiservice_value_t *in)
+{
+    uint64_t *var = ctx;
+
+    taskENTER_CRITICAL();
+    *var = in->u64;
+    taskEXIT_CRITICAL();
+    return 0;
+}
+
+uint8_t apiservice_get_var_i64(const void *ctx, apiservice_value_t *out)
+{
+    const int64_t *var = ctx;
+
+    taskENTER_CRITICAL();
+    out->i64 = *var;
+    taskEXIT_CRITICAL();
+    return 0;
+}
+
+uint8_t apiservice_set_var_i64(void *ctx, const apiservice_value_t *in)
+{
+    int64_t *var = ctx;
+
+    taskENTER_CRITICAL();
+    *var = in->i64;
+    taskEXIT_CRITICAL();
     return 0;
 }
 
@@ -278,5 +332,112 @@ uint8_t apiservice_set_range_i32(void *ctx, const apiservice_value_t *in)
         return out_of_range(in->i32, range);
     }
     *var = in->i32;
+    return 0;
+}
+
+uint8_t apiservice_get_range_i64(const void *ctx, apiservice_value_t *out)
+{
+    const apiservice_range_t *range = ctx;
+    const int64_t *var = range->var;
+
+    taskENTER_CRITICAL();
+    out->i64 = *var;
+    taskEXIT_CRITICAL();
+    return 0;
+}
+
+uint8_t apiservice_set_range_i64(void *ctx, const apiservice_value_t *in)
+{
+    const apiservice_range_t *range = ctx;
+    int64_t *var = range->var;
+
+    if (in->i64 < range->min || in->i64 > range->max) {
+        return out_of_range(in->i64, range);
+    }
+    taskENTER_CRITICAL();
+    *var = in->i64;
+    taskEXIT_CRITICAL();
+    return 0;
+}
+
+/* String and bytes buffer: ctx points to a apiservice_buffer_t. The value is
+ * copied inside a critical section, which the owner also takes. Error details
+ * are given outside of it, since formatting them takes long. */
+
+/* Say that a SET value does not fit, as the detail of the error. */
+static uint8_t too_long(size_t len, size_t max)
+{
+    apiservice_error_detail("length %u > max %u", (unsigned int)len,
+                            (unsigned int)max);
+    return APISERVICE_ERROR_INVALID_VALUE;
+}
+
+uint8_t apiservice_get_string(const void *ctx, apiservice_value_t *out)
+{
+    const apiservice_buffer_t *buffer = ctx;
+    const char *nul;
+    size_t len;
+
+    taskENTER_CRITICAL();
+    nul = memchr(buffer->buf, '\0', buffer->capacity);
+    len = (nul == NULL) ? buffer->capacity : (size_t)(nul - (const char *)buffer->buf);
+    memcpy(s_get_buffer, buffer->buf, len);
+    taskEXIT_CRITICAL();
+
+    out->len = len;
+    out->data = s_get_buffer;
+    return 0;
+}
+
+uint8_t apiservice_set_string(void *ctx, const apiservice_value_t *in)
+{
+    const apiservice_buffer_t *buffer = ctx;
+    char *buf = buffer->buf;
+
+    /* One byte of the array is kept for the NUL. */
+    if (in->len > buffer->capacity - 1u) {
+        return too_long(in->len, buffer->capacity - 1u);
+    }
+    taskENTER_CRITICAL();
+    memcpy(buf, in->data, in->len);
+    buf[in->len] = '\0';
+    taskEXIT_CRITICAL();
+    return 0;
+}
+
+uint8_t apiservice_get_bytes(const void *ctx, apiservice_value_t *out)
+{
+    const apiservice_buffer_t *buffer = ctx;
+    uint8_t len;
+
+    taskENTER_CRITICAL();
+    len = *buffer->len;
+    if (len <= buffer->capacity) {
+        memcpy(s_get_buffer, buffer->buf, len);
+    }
+    taskEXIT_CRITICAL();
+
+    /* A length beyond the array is a fault in the code of the owner. */
+    if (len > buffer->capacity) {
+        apiservice_error_detail("length %u > capacity %u", (unsigned int)len,
+                                (unsigned int)buffer->capacity);
+        return APISERVICE_ERROR_INTERNAL_ERROR;
+    }
+    out->len = len;
+    out->data = s_get_buffer;
+    return 0;
+}
+
+uint8_t apiservice_set_bytes(void *ctx, const apiservice_value_t *in)
+{
+    const apiservice_buffer_t *buffer = ctx;
+
+    if (in->len > buffer->capacity) {
+        return too_long(in->len, buffer->capacity);
+    }
+    taskENTER_CRITICAL();
+    memcpy(buffer->buf, in->data, in->len);
+    *buffer->len = (uint8_t)in->len;
+    taskEXIT_CRITICAL();
     return 0;
 }

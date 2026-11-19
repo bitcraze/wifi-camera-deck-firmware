@@ -128,12 +128,12 @@ The units of [src/apiservice/](../../src/apiservice/):
 
 | Unit | Content |
 | --- | --- |
-| `apiservice` | The header is the public interface: the four registration macros, `apiservice_init()`, `apiservice_start()`, `apiservice_response_handler_t`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_handle_request_message()`, `apiservice_error_detail()`, `apiservice_notify()`, `apiservice_notify_handler_t`, `apiservice_set_notify_handler()` and `apiservice_notify_handler_ready()`. The source file has [message parsing](#api-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), `apiservice_init()`, which gives the entry table of the linker script to the registry and clears the notification flags, and [the API Service task](#the-api-service-task): `apiservice_start()`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_set_notify_handler()`, `apiservice_notify_handler_ready()`, `apiservice_wake_task()`, the request buffer, the `NOTIFY` message buffer and the task that calls `apiservice_handle_request_message()`, hands the response to the response handler and then hands pending `NOTIFY` messages to the notify handler. It and `apiservice_notify` are the units of the component that use FreeRTOS: this unit for the task, `apiservice_notify` for critical sections around the flags. |
+| `apiservice` | The header is the public interface: the six registration macros, `apiservice_init()`, `apiservice_start()`, `apiservice_response_handler_t`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_handle_request_message()`, `apiservice_error_detail()`, `apiservice_notify()`, `apiservice_notify_handler_t`, `apiservice_set_notify_handler()` and `apiservice_notify_handler_ready()`. The source file has [message parsing](#api-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), `apiservice_init()`, which gives the entry table of the linker script to the registry and clears the notification flags, and [the API Service task](#the-api-service-task): `apiservice_start()`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_set_notify_handler()`, `apiservice_notify_handler_ready()`, `apiservice_wake_task()`, the request buffer, the `NOTIFY` message buffer and the task that calls `apiservice_handle_request_message()`, hands the response to the response handler and then hands pending `NOTIFY` messages to the notify handler. It, `apiservice_notify` and `apiservice_helpers` are the units of the component that use FreeRTOS: this unit for the task, `apiservice_notify` for critical sections around the flags, `apiservice_helpers` for critical sections around variables that cannot be copied in one access. |
 | `apiservice_protocol` | Header only. The operation codes and error codes of the [API Service protocol](common/apiservice.md), which is their source of truth. |
 | `apiservice_value` | The value type codes, `apiservice_value_t` and [value encoding and decoding](#value-encoding-and-decoding). |
 | `apiservice_entry` | Header only. The signatures of the get and set functions (`apiservice_get_fn_t` and `apiservice_set_fn_t`) and `apiservice_entry_t`, see [Entries](#entries). The registration macros, the registry and the GET and SET handlers all use the entry, so it has a header of its own. |
 | `apiservice_registry` | The [registry](#registry): `apiservice_init_registry()` and `apiservice_find_entry()`, and for the notification flags `apiservice_entry_count()`, `apiservice_entry_at()` and `apiservice_entry_index()`, which map between an entry and its index in the table. The header is shared by the files of the component and the host tests. |
-| `apiservice_helpers` | The header has what the registration macros expand to: the entry macro `APISERVICE`, the `_Generic` tables, `apiservice_range_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables refer to. |
+| `apiservice_helpers` | The header has what the registration macros expand to: the entry macro `APISERVICE`, the `_Generic` tables, `apiservice_range_t`, `apiservice_buffer_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables and the string and bytes macros refer to. The source file uses FreeRTOS critical sections for the 64-bit, string and bytes functions, see [Locking](#locking). |
 | `apiservice_meta` | The `meta.schema_modules` entry and its get function. The header is shared with the host tests. |
 | `apiservice_notify` | The [notification](#notification-design) flags: `apiservice_notify()`, declared in `apiservice.h`, and the functions the API Service task uses to take a flag and build the `NOTIFY` message: `apiservice_notify_reset()`, `apiservice_notify_take()`, `apiservice_notify_restore()` and `apiservice_notify_build()`, and the counters `apiservice_notify_get_ignored()` and `apiservice_notify_get_dropped()`. The header also declares `apiservice_wake_task()`, which `apiservice.c` implements. The header is shared by `apiservice.c` and the host tests. |
 | `apiservice_error` | The [error detail](#error-detail) of the current request: `apiservice_error_detail()`, declared in `apiservice.h`, and the functions the handlers use to clear, read and cut it. |
@@ -648,12 +648,20 @@ The value type codes are plain constants in
 
 #### Value types in version 0.0
 
-| Value type | `APISERVICE_VAR`, `APISERVICE_RANGE` | `APISERVICE_FN` | On the wire |
-| --- | --- | --- | --- |
-| `BOOL`, `U8`, `I8`, `U16`, `I16`, `U32`, `I32` | Yes | Yes | Decoded and encoded |
-| `U64`, `I64` | No, compile error | Yes, the functions handle the locking | Decoded and encoded |
-| `STRING`, `BYTES` | No, compile error | Yes | Decoded and encoded |
-| `NULL` | No | No | Decoded only |
+| Value type | On the wire |
+| --- | --- |
+| `NULL` | Decoded only |
+| `BOOL` | Decoded and encoded |
+| `U8` | Decoded and encoded |
+| `I8` | Decoded and encoded |
+| `U16` | Decoded and encoded |
+| `I16` | Decoded and encoded |
+| `U32` | Decoded and encoded |
+| `I32` | Decoded and encoded |
+| `U64` | Decoded and encoded |
+| `I64` | Decoded and encoded |
+| `STRING` | Decoded and encoded |
+| `BYTES` | Decoded and encoded |
 
 `NULL` is not the type of any entry. It is still decoded, so a SET with a
 `NULL` value is answered with `ERROR unsupported_value_type` and not with
@@ -719,6 +727,13 @@ if (streaming) {
   call outside a get or set function does nothing.
 - The range functions of `APISERVICE_RANGE` set `"<value> < min <min>"` or
   `"<value> > max <max>"`.
+- The set functions of `APISERVICE_STRING` and `APISERVICE_BYTES` set
+  `"length <len> > max <max>"` when the value does not fit, where `<max>` is
+  the size of the array minus one for a string, and the size of the array for
+  bytes.
+- The get function of `APISERVICE_BYTES` sets
+  `"length <len> > capacity <capacity>"` when the length variable is larger
+  than the array.
 - The detail is diagnostic text for people, not a stable API: clients must not
   parse it.
 
@@ -1148,7 +1163,11 @@ and host tests:
 | Path length fits in the one-byte length field of the message | Compile time | `_Static_assert` in `APISERVICE` |
 | Type code exists | Compile time | A misspelled `APISERVICE_VALUE_TYPE_*` constant is an undefined identifier. Any other integer expression is accepted. |
 | Get and set functions match the signatures | Compile time | Assignment to `apiservice_get_fn_t` / `apiservice_set_fn_t` fields |
-| Variable passed to `APISERVICE_VAR` or `APISERVICE_RANGE` has a supported C type | Compile time | `_Generic` without `default` in `APISERVICE_TYPE_OF` |
+| Variable passed to `APISERVICE_VAR` or `APISERVICE_RANGE` has a supported C type | Compile time | `_Generic` without `default` in `APISERVICE_TYPE_OF` and the function tables |
+| No `uint64_t` variable is passed to `APISERVICE_RANGE` | Compile time | The range function tables have no `uint64_t` line |
+| Buffer passed to `APISERVICE_STRING` or `APISERVICE_BYTES` is an array, not a pointer, of `char` or `uint8_t`, and fits the one-byte length field | Compile time | `_Static_assert` in the macro, see [`APISERVICE_STRING` and `APISERVICE_BYTES`](#apiservice_string-and-apiservice_bytes) |
+| Length variable passed to `APISERVICE_BYTES` is a `uint8_t` | Compile time | `_Generic` in the macro |
+| Access passed to `APISERVICE_STRING` or `APISERVICE_BYTES` is `R`, `W` or `RW` | Compile time | Same as for `APISERVICE_VAR` |
 | Access passed to `APISERVICE_VAR` is `R`, `W` or `RW` | Compile time | Any other word is pasted into an identifier that does not exist |
 | Range passed to `APISERVICE_RANGE` has `min` not greater than `max` | Compile time | `_Static_assert` in the macro |
 | Entry size is a multiple of the section alignment, so there are no gaps | Compile time | `_Static_assert(sizeof(apiservice_entry_t) % 4 == 0)` in the registry |
@@ -1239,31 +1258,37 @@ section and their names are lost.
 ### Registration macros
 
 The registration macros are the macros that a programmer uses in application
-code to register a path. There are four:
+code to register a path. There are six:
 
-| Registration macro | Registers |
-| --- | --- |
-| `APISERVICE_FN(path, type, get, set)` | Get and set functions that are written for this entry |
-| `APISERVICE_VAR(path, var, access)` | A plain variable |
-| `APISERVICE_RANGE(path, var, min, max)` | A variable with a range check on SET |
-| `APISERVICE_DEBUG(var)` | A plain variable for development, under the path `debug.<var>` |
+| Registration macro | Registers | Value types |
+| --- | --- | --- |
+| `APISERVICE_FN(path, type, get, set)` | Get and set functions that are written for this entry | All except `NULL` |
+| `APISERVICE_VAR(path, var, access)` | A plain variable | `BOOL`, `U8`, `I8`, `U16`, `I16`, `U32`, `I32`, `U64`, `I64` |
+| `APISERVICE_RANGE(path, var, min, max)` | A variable with a range check on SET | `BOOL`, `U8`, `I8`, `U16`, `I16`, `U32`, `I32`, `I64` |
+| `APISERVICE_STRING(path, buf, access)` | A `char` array that holds a NUL-terminated string | `STRING` |
+| `APISERVICE_BYTES(path, buf, len, access)` | A `uint8_t` array and a `uint8_t` variable that holds the number of bytes in use | `BYTES` |
+| `APISERVICE_DEBUG(var)` | A plain variable for development, under the path `debug.<var>` | Same as `APISERVICE_VAR` |
 
-`APISERVICE_FN`, `APISERVICE_VAR` and `APISERVICE_RANGE` call the
-[entry macro](#entry-macro) `APISERVICE` to create the entry. `APISERVICE_DEBUG`
-calls `APISERVICE_VAR`. How a programmer uses them is described in
+Every value type except `NULL` can be registered from a variable. `U64` has
+no range, see
+[`APISERVICE_RANGE` - Variable with a range](#apiservice_range---variable-with-a-range).
+A string or bytes value for debugging is registered with
+`APISERVICE_STRING` or `APISERVICE_BYTES` and a path under `debug.`.
+
+`APISERVICE_FN`, `APISERVICE_VAR`, `APISERVICE_RANGE`, `APISERVICE_STRING`
+and `APISERVICE_BYTES` call the [entry macro](#entry-macro) `APISERVICE` to
+create the entry. `APISERVICE_DEBUG` calls `APISERVICE_VAR`. How a programmer uses them is described in
 [API for the API Service](#api-for-the-api-service).
 
 #### `APISERVICE_FN`
 
-`APISERVICE_FN` registers get and set functions that are written for one
-entry. It takes the value type as an argument and sets `ctx` to `NULL`:
+`APISERVICE_FN(path, type, get, set)` registers get and set functions that
+are written for one entry:
 
-```c
-#define APISERVICE_FN(path_, type_, get, set)                                     \
-    APISERVICE(path_, type_, get, set, NULL)
-```
-
-`NULL` is passed for a function that the entry does not have.
+- The value type is an argument, since there is no variable to take it from.
+- `NULL` is passed for a function that the entry does not have, which makes
+  the path read-only or write-only.
+- `ctx` is `NULL`. The functions know their own data.
 
 #### Get and set functions for variables
 
@@ -1277,129 +1302,136 @@ The functions are written out by hand, one per value type. They are the same
 apart from the type. No code is generated, so each function can be read and
 stepped through in a debugger.
 
-The supported value types are `BOOL` and the integer types up to 32 bits:
+The supported value types are `BOOL` and the integer types. `STRING` and
+`BYTES` have functions of their own, see
+[`APISERVICE_STRING` and `APISERVICE_BYTES`](#apiservice_string-and-apiservice_bytes):
 
-| Value type | C type | Suffix |
-| --- | --- | --- |
-| `BOOL` | `bool` | `bool` |
-| `U8` | `uint8_t` | `u8` |
-| `I8` | `int8_t` | `i8` |
-| `U16` | `uint16_t` | `u16` |
-| `I16` | `int16_t` | `i16` |
-| `U32` | `uint32_t` | `u32` |
-| `I32` | `int32_t` | `i32` |
+| Value type | C type | Suffix | Plain | With a range |
+| --- | --- | --- | --- | --- |
+| `BOOL` | `bool` | `bool` | Yes | Yes |
+| `U8` | `uint8_t` | `u8` | Yes | Yes |
+| `I8` | `int8_t` | `i8` | Yes | Yes |
+| `U16` | `uint16_t` | `u16` | Yes | Yes |
+| `I16` | `int16_t` | `i16` | Yes | Yes |
+| `U32` | `uint32_t` | `u32` | Yes | Yes |
+| `I32` | `int32_t` | `i32` | Yes | Yes |
+| `U64` | `uint64_t` | `u64` | Yes, with a lock | No |
+| `I64` | `int64_t` | `i64` | Yes, with a lock | Yes, with a lock |
+
+The functions are named after the suffix, for example
+`apiservice_get_var_u8()` and `apiservice_set_range_i16()`.
+
+##### Locking
+
+The API Service task reads and writes a variable while its owner may be
+using it. On the 32-bit QCC743 an aligned value up to 32 bits is copied in
+one access and needs no lock. A 64-bit value takes two accesses, and a string
+or bytes value takes many, so the task could see half of an old value and half
+of a new one.
+
+The functions for these types copy the value inside a FreeRTOS critical
+section. The lock only works when the owner also takes it: code that reads or
+writes a registered 64-bit, string or bytes variable does so inside a
+critical section, see
+[Guidelines for implementing get and set functions](#guidelines-for-implementing-get-and-set-functions).
+
+- A critical section has no storage and no extra macro argument, and it never
+  times out, so the functions never return `APISERVICE_ERROR_BUSY`.
+- It is held for at most a copy of 255 bytes, which takes a few microseconds.
+  Interrupts and task switches wait for that long.
+- The functions must not be called from an interrupt.
+- A get function for a string or bytes value cannot hand out a pointer to the
+  variable, since the owner could change it after the critical section. It
+  copies the value into a buffer in `apiservice_helpers.c` and hands out a
+  pointer to that. One buffer of 256 bytes serves all entries, because only
+  the API Service task calls get functions, one at a time, and the handler
+  copies the bytes into the message before the next call.
 
 ##### `APISERVICE_VAR` - Plain variable
 
-`ctx` points to the variable. The functions for `U8`:
-
-```c
-uint8_t apiservice_get_var_u8(const void *ctx, apiservice_value_t *out)
-{
-    const uint8_t *var = ctx;
-
-    out->u8 = *var;
-    return 0;
-}
-
-uint8_t apiservice_set_var_u8(void *ctx, const apiservice_value_t *in)
-{
-    uint8_t *var = ctx;
-
-    *var = in->u8;
-    return 0;
-}
-```
-
-The other types have the same two functions with their own suffix, C type and
-`apiservice_value_t` field, e.g. `apiservice_get_var_i16()`.
+- `ctx` points to the variable.
+- GET copies the variable into the value, and SET copies the value into the
+  variable. There is no check and no notification.
+- For `U64` and `I64` the copy is done inside a critical section, see
+  [Locking](#locking).
 
 ##### `APISERVICE_RANGE` - Variable with a range
 
-When requesting SET on this variable, a range check is applied. If the requested
-value is greater than max, or less than min, an error is thrown. The variable
-automatically gets read and write access.
+- `ctx` points to a range descriptor, an `apiservice_range_t` in flash, that
+  holds the variable and its limits `min` and `max`.
+- GET is the same as for a plain variable.
+- SET of a value below `min` or above `max` fails with
+  `ERROR invalid_value` and leaves the variable unchanged. Other values are
+  stored.
+- The limits are stored as `int64_t`, so one descriptor type serves all value
+  types. `int64_t` holds every value of every type up to 32 bits, signed or
+  unsigned, and every `int64_t`. It cannot hold every `uint64_t`, which is why
+  `U64` has no range.
+- For `I64` the range check is done first, and only the store is inside a
+  critical section, see [Locking](#locking).
 
-`ctx` points to a struct that holds the variable and its limits. One struct
-serves all value types:
+##### `APISERVICE_STRING` and `APISERVICE_BYTES`
 
-```c
-typedef struct {
-    void *var;
-    int64_t min;
-    int64_t max;
-} apiservice_range_t;
-```
+A string or bytes value is held in an array whose size is the capacity. The
+type lookup in [Taking the type from the variable](#taking-the-type-from-the-variable)
+cannot select on it, since every array size is a C type of its own. String
+and bytes therefore have registration macros of their own, and one pair of
+functions each, which take the capacity from `ctx`.
 
-`int64_t` holds every value of every supported type, signed or unsigned. The
-functions for `U8`:
+`ctx` points to a buffer descriptor, an `apiservice_buffer_t` in flash, that
+holds the array, its capacity and, for bytes, the length variable.
 
-```c
-uint8_t apiservice_get_range_u8(const void *ctx, apiservice_value_t *out)
-{
-    const apiservice_range_t *range = ctx;
-    const uint8_t *var = range->var;
+String:
 
-    out->u8 = *var;
-    return 0;
-}
+- The array is a `char` array that holds a NUL-terminated string. The NUL is
+  only in RAM; on the wire a string has no terminator.
+- GET sends the bytes before the first NUL, but at most the capacity.
+- SET with a length up to the capacity minus one copies the data and writes a
+  NUL after it. A longer value fails with `ERROR invalid_value` and leaves the
+  array unchanged.
+- The capacity is at most 256, so the longest string, 255 bytes, fits in the
+  one-byte length field.
+- SET does not check that the data is UTF-8, in line with the `0.0`
+  decoder, which only rejects NUL bytes in a string.
 
-uint8_t apiservice_set_range_u8(void *ctx, const apiservice_value_t *in)
-{
-    const apiservice_range_t *range = ctx;
-    uint8_t *var = range->var;
+Bytes:
 
-    if (in->u8 < range->min || in->u8 > range->max) {
-        return APISERVICE_ERROR_INVALID_VALUE;
-    }
-    *var = in->u8;
-    return 0;
-}
-```
+- The array is a `uint8_t` array, and the number of bytes in use is held in a
+  separate `uint8_t` variable. `uint8_t` matches the one-byte length field.
+- GET sends the first `len` bytes. A `len` greater than the capacity is a
+  fault in the owner's code and gives `ERROR internal_error`.
+- SET with a length up to the capacity copies the data and stores the length.
+  A longer value fails with `ERROR invalid_value` and leaves the array and
+  `len` unchanged.
+- The capacity is at most 255.
 
-The other types have the same two functions with their own suffix, C type and
-field. In total there are 28 functions: get and set, plain and with a range,
-for seven value types.
+Both get functions copy the value into the shared buffer and both set
+functions copy into the array, inside a critical section, see
+[Locking](#locking). For bytes the array and `len` are copied in the same
+critical section, so they always match.
 
 #### Taking the type from the variable
 
-`APISERVICE_VAR` and `APISERVICE_RANGE` do not take a value type. The type code and the
-functions are looked up from the C type of the variable with `_Generic`. Each
-lookup is a table with one line per type:
+`APISERVICE_VAR` and `APISERVICE_RANGE` do not take a value type. The type
+code and the get and set functions are selected from the C type of the
+variable at compile time, with `_Generic`. There are five lookup tables in
+`apiservice_helpers.h`, each with one line per supported C type:
 
-```c
-#define APISERVICE_TYPE_OF(var_) _Generic(&(var_),                         \
-    bool *:     APISERVICE_VALUE_TYPE_BOOL,                                \
-    uint8_t *:  APISERVICE_VALUE_TYPE_U8,                                  \
-    int8_t *:   APISERVICE_VALUE_TYPE_I8,                                  \
-    uint16_t *: APISERVICE_VALUE_TYPE_U16,                                 \
-    int16_t *:  APISERVICE_VALUE_TYPE_I16,                                 \
-    uint32_t *: APISERVICE_VALUE_TYPE_U32,                                 \
-    int32_t *:  APISERVICE_VALUE_TYPE_I32)
+- the value type code
+- the get and the set function for a plain variable
+- the get and the set function for a variable with a range. These have no
+  line for `uint64_t`, so `APISERVICE_RANGE` with a `uint64_t` variable fails
+  to compile.
 
-#define APISERVICE_VAR_GET_FN_OF(var_) _Generic(&(var_),                   \
-    bool *:     apiservice_get_var_bool,                                   \
-    uint8_t *:  apiservice_get_var_u8,                                     \
-    int8_t *:   apiservice_get_var_i8,                                     \
-    uint16_t *: apiservice_get_var_u16,                                    \
-    int16_t *:  apiservice_get_var_i16,                                    \
-    uint32_t *: apiservice_get_var_u32,                                    \
-    int32_t *:  apiservice_get_var_i32)
-```
-
-There are five tables: `APISERVICE_TYPE_OF`, `APISERVICE_VAR_GET_FN_OF`,
-`APISERVICE_VAR_SET_FN_OF`, `APISERVICE_RANGE_GET_FN_OF` and
-`APISERVICE_RANGE_SET_FN_OF`. The last three look like
-`APISERVICE_VAR_GET_FN_OF` with other function names.
+Consequences:
 
 - The value type and the C type cannot differ, since the value type is not
   written out.
-- `_Generic` selects a constant or a function, so the result can be used in
-  the static initializer of the entry.
-- There is no `default` case. A variable with a C type that is not in the
-  tables, such as a `uint64_t`, a struct or a `char *`, fails to compile. So
-  does a `const` variable, also with access `R`, since `const uint8_t *` does
-  not match `uint8_t *`.
+- The lookup is done at compile time, so the entry is still a constant in
+  flash.
+- A variable with a C type that is not in the tables, such as a `float`, a
+  struct, an array or a `char *`, fails to compile. So does a `const`
+  variable, also with access `R`.
 - Changing the C type of a variable changes the value type that the entry
   reports to clients, with no change at the registration line.
 - An enum variable may fail to compile. The integer type an enum is compatible
@@ -1408,26 +1440,10 @@ There are five tables: `APISERVICE_TYPE_OF`, `APISERVICE_VAR_GET_FN_OF`,
 
 #### `APISERVICE_VAR`
 
-`APISERVICE_VAR(path, var, access)` registers a plain variable. It passes
-`&(var)` as `ctx`:
-
-```c
-#define APISERVICE_GET_IF_R(fn)  fn
-#define APISERVICE_GET_IF_W(fn)  NULL
-#define APISERVICE_GET_IF_RW(fn) fn
-
-#define APISERVICE_SET_IF_R(fn)  NULL
-#define APISERVICE_SET_IF_W(fn)  fn
-#define APISERVICE_SET_IF_RW(fn) fn
-
-#define APISERVICE_VAR(path_, var_, access_)                                      \
-    APISERVICE(path_, APISERVICE_TYPE_OF(var_),                               \
-               APISERVICE_GET_IF_##access_(APISERVICE_VAR_GET_FN_OF(var_)), \
-               APISERVICE_SET_IF_##access_(APISERVICE_VAR_SET_FN_OF(var_)), \
-               &(var_))
-```
-
-`access` selects which of the two functions the entry gets:
+`APISERVICE_VAR(path, var, access)` registers a plain variable. The variable
+is passed as `ctx`, and the value type and the functions come from the
+[type lookup](#taking-the-type-from-the-variable). `access` selects which of
+the two functions the entry gets:
 
 | `access` | `get_fn` | `set_fn` | The path is |
 | --- | --- | --- | --- |
@@ -1435,60 +1451,63 @@ There are five tables: `APISERVICE_TYPE_OF`, `APISERVICE_VAR_GET_FN_OF`,
 | `W` | `NULL` | the set function | write-only |
 | `RW` | the get function | the set function | read-write |
 
-`access` is pasted onto `APISERVICE_GET_IF_` and `APISERVICE_SET_IF_`
-with `##`. Any other word, such as `RO`, gives an identifier that does not
-exist and fails to compile. The argument is always required, so the access of
-a plain variable is visible at every registration line.
+- Any other word than `R`, `W` or `RW`, such as `RO`, fails to compile.
+- The argument is always required, so the access of a plain variable is
+  visible at every registration line.
 
 #### `APISERVICE_RANGE`
 
-`APISERVICE_RANGE(path, var, min, max)` registers a variable with a range. It
-creates the range struct next to the entry. The path is always read-write:
+`APISERVICE_RANGE(path, var, min, max)` registers a variable with a range:
 
-```c
-#define APISERVICE_RANGE(path_, var_, min_, max_)                                 \
-    APISERVICE_RANGE_(path_, var_, min_, max_, __COUNTER__)
+- Each entry gets its own range descriptor in flash, which holds the variable
+  and the limits and is passed as `ctx`.
+- The value type and the range functions come from the
+  [type lookup](#taking-the-type-from-the-variable).
+- The path is always read-write. There is no access argument.
+- A `min` greater than `max` fails to compile.
 
-#define APISERVICE_RANGE_(path_, var_, min_, max_, id)                            \
-    APISERVICE_RANGE__(path_, var_, min_, max_, id)
+#### `APISERVICE_STRING` and `APISERVICE_BYTES` macros
 
-#define APISERVICE_RANGE__(path_, var_, min_, max_, id)                           \
-    _Static_assert((min_) <= (max_), "range min is greater than max");         \
-    static const apiservice_range_t s_apiservice_range_##id = {        \
-        .var = &(var_), .min = (min_), .max = (max_),                          \
-    };                                                                         \
-    APISERVICE(path_, APISERVICE_TYPE_OF(var_),                               \
-               APISERVICE_RANGE_GET_FN_OF(var_),                           \
-               APISERVICE_RANGE_SET_FN_OF(var_),                           \
-               (void *)&s_apiservice_range_##id)
-```
+`APISERVICE_STRING(path, buf, access)` and
+`APISERVICE_BYTES(path, buf, len, access)` are built like `APISERVICE_RANGE`:
 
-The range struct is `const` and stays in flash. The cast to `void *` only
-removes `const` for passing it through `ctx`; the range functions never write
-to the struct.
+- Each entry gets its own read-only descriptor, an `apiservice_buffer_t` in
+  flash, which is passed as `ctx`. It holds the array, its capacity and, for
+  bytes, the length variable. One pair of get and set functions per type
+  then serves every string or bytes entry.
+- The capacity is taken from the size of the array. The developer never
+  writes it, so it cannot disagree with the array.
+- The result is an ordinary entry of type `STRING` or `BYTES` in the entry
+  table. The registry, the handlers, notifications and the table of contents
+  need nothing specific to these macros.
+- `access` selects the get and set functions as for `APISERVICE_VAR`.
+
+Misuse fails to compile:
+
+| Requirement | `APISERVICE_STRING` | `APISERVICE_BYTES` |
+| --- | --- | --- |
+| `buf` is an array, not a pointer | Yes | Yes |
+| Element type of `buf`, not `const` | `char` | `uint8_t` |
+| Size of `buf` | 1 to 256 bytes | 1 to 255 bytes |
+| `len` is a `uint8_t`, not `const` | - | Yes |
+
+- The array check protects the capacity: for a pointer, the size would be
+  that of the pointer and not of the array.
+- The descriptor is 12 bytes of flash on the 32-bit target.
 
 #### `APISERVICE_DEBUG`
 
-`APISERVICE_DEBUG(var)` registers a plain variable for development. It takes only
-the variable. The path is `debug.` followed by the name of the variable, and
-the access is read-write:
-
-```c
-#define APISERVICE_DEBUG(var_) APISERVICE_VAR("debug." #var_, var_, RW)
-```
-
-`#var_` turns the name of the variable into a string literal, and the compiler
-joins it with `"debug."`. The result is still a string literal, so it can be
-used as the path of the entry.
-
-```c
-static uint8_t s_fps_divider = 1;
-
-APISERVICE_DEBUG(s_fps_divider);   // registers the path debug.s_fps_divider
-```
+`APISERVICE_DEBUG(var)` registers a plain variable for development. It takes
+only the variable. It is `APISERVICE_VAR` with access `RW` and a path that is
+`debug.` followed by the name of the variable, which the preprocessor turns
+into a string literal. A variable `s_fps_divider` gets the path
+`debug.s_fps_divider`.
 
 - Everything that holds for `APISERVICE_VAR` holds here: the supported C types,
-  no range check, and no notification of the owner of the variable.
+  no range check, and no notification of the owner of the variable. A 64-bit
+  variable is accepted and locked as described in [Locking](#locking). A
+  string or bytes buffer is not accepted; it is registered with
+  `APISERVICE_STRING` or `APISERVICE_BYTES` and a path under `debug.`.
 - The name of the variable is used as it is written, including an `s_` prefix.
 - The name has to be a valid path segment. A name that starts with an
   underscore, such as `_fps_divider`, fails the path syntax check in the
@@ -1515,25 +1534,37 @@ any other path.
 
 #### Adding a value type
 
-A new value type for variables needs:
+A new scalar value type for variables needs:
 
 1. its type code in `apiservice_value.h` and its field in `apiservice_value_t`
 2. four functions: get and set, plain and with a range, defined in
-   `apiservice_helpers.c` and declared in `apiservice_helpers.h`
-3. one line in each of the five `_Generic` tables in `apiservice_helpers.h`
+   `apiservice_helpers.c` and declared in `apiservice_helpers.h`. A type that
+   is wider than 32 bits copies inside a critical section, see
+   [Locking](#locking), and has no range functions if `int64_t` cannot hold
+   all its values.
+3. one line in each of the five `_Generic` tables in `apiservice_helpers.h`,
+   or only in the three plain tables when it has no range functions
 
 A type that is missing from a table fails to compile at the first
 registration of a variable with that type.
+
+A value type whose size is not fixed by its C type, like `STRING` and
+`BYTES`, gets a registration macro of its own that takes the capacity from
+`sizeof`, see [`APISERVICE_STRING` and `APISERVICE_BYTES`](#apiservice_string-and-apiservice_bytes).
 
 #### Limits
 
 - The set functions for variables only store the value. When a new value must
   be acted on, for example by notifying the owning task, write functions for
   that entry and register them with `APISERVICE_FN`.
-- The concurrency rule in the guidelines applies: direct access is only safe
-  for aligned values up to 32 bits. `U64` and `I64` variables need a
-  lock, so `APISERVICE_VAR` and `APISERVICE_RANGE` do not accept them. They
-  are registered with `APISERVICE_FN`.
+- 64-bit, string and bytes variables are only safe if their owner accesses
+  them inside a critical section, see [Locking](#locking). The compiler cannot
+  check this.
+- A `U64` value with a range is registered with `APISERVICE_FN`.
+- A range limit for an `I64` variable is an `int64_t` constant, so the full
+  `int64_t` range can be used.
+- A string or bytes get function holds the value in one shared 256-byte
+  buffer in `apiservice_helpers.c`, see [Locking](#locking).
 - A limit that does not fit the type of the variable, such as 300 for a
   `uint8_t`, is accepted. The range is then wider than the type can reach.
 - A range struct is 24 bytes of flash on the 32-bit target.
@@ -1640,6 +1671,8 @@ Available registration macros:
 | --- | --- |
 | `APISERVICE_VAR(path, var, access)` | A plain variable. The value type is taken from the C type. `access` is `R`, `W` or `RW`. |
 | `APISERVICE_RANGE(path, var, min, max)` | A variable with a range check on SET. The value type is taken from the C type. |
+| `APISERVICE_STRING(path, buf, access)` | A `char` array that holds a string. |
+| `APISERVICE_BYTES(path, buf, len, access)` | A `uint8_t` array and a `uint8_t` length variable. |
 | `APISERVICE_FN(path, type, get, set)` | Get and set functions written for this entry. |
 | `APISERVICE_DEBUG(var)` | A variable to watch or change during development. The path is `debug.` followed by the name of the variable.
 
@@ -1658,9 +1691,25 @@ APISERVICE_VAR("stream.frame_count", frame_count, R);
 - The last argument is the access: `R` for read-only, `W` for write-only or
   `RW` for read-write.
 - The variable must be `static` or global, and not `const`.
-- Supported value types are `BOOL` and the integer types up to 32 bits.
+- Supported C types are `bool`, `uint8_t`, `int8_t`, `uint16_t`, `int16_t`,
+  `uint32_t`, `int32_t`, `uint64_t` and `int64_t`.
 - GET and SET read and write the variable directly. There is no range check,
   and the owner of the variable is not notified of a change.
+- A `uint64_t` or `int64_t` variable should be read or written inside a
+  critical section, also by its owner, to ensure correct values:
+
+  ```c
+  static uint64_t s_bytes_sent;
+
+  APISERVICE_VAR("stream.bytes_sent", s_bytes_sent, R);
+
+  static void count_sent(uint32_t n)
+  {
+      taskENTER_CRITICAL();
+      s_bytes_sent += n;
+      taskEXIT_CRITICAL();
+  }
+  ```
 
 ### APISERVICE_RANGE - A variable with a range
 
@@ -1671,9 +1720,50 @@ APISERVICE_RANGE("stream.max_mjpeg_quality", s_max_mjpeg_quality, 10, 100);
 ```
 
 - The variable must be `static` or global, and not `const`.
-- Supported value types are the same as for a plain variable.
+- Supported C types are the same as for a plain variable, except `uint64_t`.
+  A `uint64_t` value with a range is registered with `APISERVICE_FN`.
+- An `int64_t` variable must only be read or written inside a critical
+  section, also by its owner, as for a plain variable.
 - The path is read-write. There is no access argument.
 - SET with a value outside `min`..`max` fails with `ERROR invalid_value`.
+
+### APISERVICE_STRING - A string
+
+```c
+static char s_ssid[33];
+
+APISERVICE_STRING("wifi.ssid", s_ssid, RW);
+```
+
+- The buffer must be a `static` or global `char` array, not `const` and not
+  a pointer. Its size is 1 to 256 bytes.
+- The array holds a NUL-terminated string. GET sends the characters before
+  the NUL. SET stores the value followed by a NUL, so the longest value is
+  one byte shorter than the array. A longer value fails with
+  `ERROR invalid_value`.
+- `access` is `R`, `W` or `RW`, as for a plain variable.
+- The owner reads or writes the array only inside a critical section, see
+  [Locking](#locking).
+
+### APISERVICE_BYTES - Bytes
+
+```c
+static uint8_t s_key[16];
+static uint8_t s_key_len;
+
+APISERVICE_BYTES("crypto.key", s_key, s_key_len, W);
+```
+
+- The buffer must be a `static` or global `uint8_t` array, not `const` and
+  not a pointer. Its size is 1 to 255 bytes.
+- The length variable is a `static` or global `uint8_t`, not `const`. It
+  holds the number of bytes in use. GET sends that many bytes, SET stores the
+  value and its length. A value longer than the array fails with
+  `ERROR invalid_value`.
+- `access` is `R`, `W` or `RW`, as for a plain variable.
+- The owner reads or writes the array and the length variable only inside a
+  critical section, and changes both in the same one, see
+  [Locking](#locking).
 
 ### APISERVICE_DEBUG - A variable for debugging
 
@@ -1696,8 +1786,9 @@ APISERVICE_DEBUG(s_fps_divider);
 ### APISERVICE_FN - Functions written for one entry
 
 Write get and set functions for the entry when a variable is not enough, for example
-when the owner must act on a new value, the value is 64 bits and needs a lock,
-or the value is computed.
+when the owner must act on a new value, the value is a `uint64_t` with a range,
+the value is guarded by a lock other than a critical section, or the value is
+computed.
 
 1. Write a get function, a set function, or both, following the guidelines
    below. They can be `static`, and can ignore `ctx`.
@@ -1799,7 +1890,11 @@ firmware. The two paths are examples and are not registered in version `0.0`.
 - The value is read or written from the API Service task while its owner may be
   using it. On the 32-bit QCC743, aligned values up to 32 bits can be
   accessed directly; 64-bit, string and bytes values need a lock or another way
-  to access them atomically.
+  to access them atomically. The functions of `APISERVICE_VAR`,
+  `APISERVICE_STRING` and `APISERVICE_BYTES` use a critical section for
+  these, and the owner of such a variable does too, see [Locking](#locking).
+  A function written for `APISERVICE_FN` may use any lock that the owner
+  also uses.
 
 ### Telling the client that a value changed
 
