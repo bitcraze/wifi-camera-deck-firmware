@@ -1,0 +1,166 @@
+#include "camera.h"
+
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "apiservice.h"
+#include "camera_sensor.h"
+
+#define FRAMING_BYTES 14
+
+/* The camera code gives the error detail where it rejects, so the mapping adds none. */
+static uint8_t set_result(int32_t err)
+{
+    switch (err) {
+    case 0:
+        return 0;
+    case -EINVAL:
+        return APISERVICE_ERROR_INVALID_VALUE;
+    case -EBUSY:
+    case -ENODEV:
+        return APISERVICE_ERROR_BUSY;
+    default:
+        return APISERVICE_ERROR_INTERNAL_ERROR;
+    }
+}
+
+/* A get takes no value from the client, so -EINVAL there is a fault in the firmware. */
+static uint8_t get_result(int32_t err)
+{
+    return err == -EINVAL ? APISERVICE_ERROR_INTERNAL_ERROR : set_result(err);
+}
+
+static uint8_t get_color(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_get_color(&out->b));
+}
+
+static uint8_t set_color(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_set_color(in->b));
+}
+
+static void put_u16(uint8_t *bytes, uint16_t value)
+{
+    bytes[0] = value & 0xFF;
+    bytes[1] = value >> 8;
+}
+
+static uint16_t take_u16(const uint8_t *bytes)
+{
+    return (uint16_t)(bytes[0] | bytes[1] << 8);
+}
+
+static uint8_t get_framing(const void *ctx, apiservice_value_t *out)
+{
+    /* Static: the handler copies the bytes after this function returns. */
+    static uint8_t s_framing_bytes[FRAMING_BYTES];
+    camera_framing_t framing;
+
+    (void)ctx;
+    int32_t err = camera_get_framing(&framing);
+    if (err == 0) {
+        put_u16(&s_framing_bytes[0], framing.crop.x);
+        put_u16(&s_framing_bytes[2], framing.crop.y);
+        put_u16(&s_framing_bytes[4], framing.crop.width);
+        put_u16(&s_framing_bytes[6], framing.crop.height);
+        s_framing_bytes[8]  = framing.skip.x;
+        s_framing_bytes[9]  = framing.skip.y;
+        s_framing_bytes[10] = framing.binning.x;
+        s_framing_bytes[11] = framing.binning.y;
+        s_framing_bytes[12] = framing.scale.x;
+        s_framing_bytes[13] = framing.scale.y;
+        out->data           = s_framing_bytes;
+        out->len            = FRAMING_BYTES;
+    }
+    return get_result(err);
+}
+
+static uint8_t set_framing(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    if (in->len != FRAMING_BYTES) {
+        apiservice_error_detail("framing takes %u bytes, got %u", FRAMING_BYTES, (unsigned)in->len);
+        return APISERVICE_ERROR_INVALID_VALUE;
+    }
+    const camera_framing_t framing = {
+        .crop    = { take_u16(&in->data[0]), take_u16(&in->data[2]), take_u16(&in->data[4]),
+                     take_u16(&in->data[6]) },
+        .skip    = { in->data[8], in->data[9] },
+        .binning = { in->data[10], in->data[11] },
+        .scale   = { in->data[12], in->data[13] },
+    };
+    return set_result(camera_set_framing(&framing));
+}
+
+static uint8_t get_auto_exposure(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_auto_exposure(&out->b));
+}
+
+static uint8_t set_auto_exposure(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_auto_exposure(in->b));
+}
+
+static uint8_t get_exposure(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_exposure(&out->u16));
+}
+
+static uint8_t set_exposure(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_exposure(in->u16));
+}
+
+static uint8_t get_auto_white_balance(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_auto_white_balance(&out->b));
+}
+
+static uint8_t set_auto_white_balance(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_auto_white_balance(in->b));
+}
+
+static uint8_t get_red_gain(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_red_gain(&out->u16));
+}
+
+static uint8_t set_red_gain(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_red_gain(in->u16));
+}
+
+static uint8_t get_blue_gain(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_blue_gain(&out->u16));
+}
+
+static uint8_t set_blue_gain(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_blue_gain(in->u16));
+}
+
+APISERVICE_FN("camera.color", APISERVICE_VALUE_TYPE_BOOL, get_color, set_color);
+APISERVICE_FN("camera.framing", APISERVICE_VALUE_TYPE_BYTES, get_framing, set_framing);
+APISERVICE_FN("camera.auto_exposure", APISERVICE_VALUE_TYPE_BOOL, get_auto_exposure, set_auto_exposure);
+APISERVICE_FN("camera.exposure", APISERVICE_VALUE_TYPE_U16, get_exposure, set_exposure);
+APISERVICE_FN("camera.auto_white_balance", APISERVICE_VALUE_TYPE_BOOL, get_auto_white_balance,
+              set_auto_white_balance);
+APISERVICE_FN("camera.red_gain", APISERVICE_VALUE_TYPE_U16, get_red_gain, set_red_gain);
+APISERVICE_FN("camera.blue_gain", APISERVICE_VALUE_TYPE_U16, get_blue_gain, set_blue_gain);
