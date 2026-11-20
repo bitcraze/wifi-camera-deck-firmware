@@ -18,42 +18,54 @@ version `0.0`. The protocol does not say what a `0.0` client does with a
 receive slot (`syslink2_apiservice.c`), so a `NOTIFY` does not disturb
 its requests.
 
+The deck handles `CMD`, see [CMD handler](#cmd-handler) and
+[Command entries](#command-entries). `CMD` is added to version `0.0`; the version
+is not changed.
+
 ## Definitions
 
 **Component**:
 A component is a subdirectory of `src`.
 
+**State**:
+A path that is read with `GET`, written with `SET` and reported with
+`NOTIFY`, together with its value type.
+
+**Command**:
+A path that is invoked with `CMD`, together with its argument type and its
+result type. States and commands are separate namespaces, see
+[API Service Data Model](common/apiservice.md#api-service-data-model).
+
 **Entry**:
-One registered path of the API Service, with its value type and what can
-be done with it.
+One registered path of the API Service.
 
 **Entry table**:
-All entries, as one array.
+All entries of one kind, as one array.
 
 **Registry**:
-The part of the API Service that holds the entry table and finds the entry
+The part of the API Service that holds the entry tables and finds the entry
 for a path.
 
 **Registration macro**:
-A macro that a programmer writes in application code to make a value available
-as a path of the API Service.
+A macro that a programmer writes in application code to make a state or a
+command available to the API Service.
 
 **Entry macro**:
-The one macro that creates an entry in the entry table. Only the
-registration macros use it.
+A macro that creates an entry in an entry table. Only the registration macros
+use them.
 
 ## Overview
 
 The API Service exposes values in the firmware to a client as paths, e.g.
-`stream.mjpeg_quality`. A client reads a value with `GET` and writes it with
-`SET`. The deck tells the client that a value changed with `NOTIFY`. The
-design has three parts:
+`stream.mjpeg_quality`. A client reads a value with `GET`, writes it with
+`SET` and runs a command with `CMD`. The deck tells the client that a value
+changed with `NOTIFY`. The design has three parts:
 
 - the request path, which every request passes
 through at runtime,
 - the notification path, which sends a `NOTIFY` when application code says
 that a value changed, and
-- registration, which builds the entry table at
+- registration, which builds the entry tables at
 build time.
 
 ### Request path
@@ -63,9 +75,11 @@ handle. The UART runtime copies the payload, unparsed, to the API Service
 with `apiservice_submit_request()` and returns at once. The API
 Service handles the request in a task of its own, the API Service task. It
 parses the operation, the request id and the path, and for a `SET` also
-decodes the value. The GET or SET handler then asks the registry for the
-entry of the path, checks that the operation and the value type are allowed,
-and calls the get or set function of the entry. The result is written as a
+decodes the value, and for a `CMD` the argument, if there is one. The GET or
+SET handler then asks the registry for the state entry of the path, checks that the
+operation and the value type are allowed, and calls the get or set function
+of the entry. The CMD handler asks the registry for the command entry of the path,
+checks the argument and calls the command function. The result is written as a
 `VALUE`, `OK` or `ERROR` response into a buffer, which the API Service task hands
 back to the runtime through the response handler. `main.c` sets
 `uartruntime_submit_apiservice_response()` as the response handler with
@@ -74,15 +88,15 @@ depend on the runtime. The runtime sends the response on the same service
 handle. See [Request design](#request-design)
 for the details.
 
-The get and set functions run in the API Service task, not in the UART runtime.
-They are synchronous and may block, for example on an I2C transfer, without
-delaying the UART Link. See
-[Guidelines for implementing get and set functions](#guidelines-for-implementing-get-and-set-functions).
+The get, set and command functions run in the API Service task, not in the
+UART runtime. They are synchronous and may block, for example on an I2C
+transfer, without delaying the UART Link. See
+[Guidelines for implementing get and set functions](#guidelines-for-implementing-get-and-set-functions)
+and [Guidelines for implementing command functions](#guidelines-for-implementing-command-functions).
 
 ### Notification path
 
-Code that changes a value calls `apiservice_notify(path)`. It marks the
-entry as changed and wakes the API Service task, and never blocks. Between
+Code that changes a value calls `apiservice_notify(path)`. It marks the state entry as changed and wakes the API Service task, and never blocks. Between
 requests, the API Service task reads the current value with the get function of
 the entry, builds a `NOTIFY` message and hands it to the runtime through the
 notify handler. `main.c` sets `uartruntime_submit_apiservice_notify()` as the
@@ -92,14 +106,17 @@ progress. See [Notification design](#notification-design) for the details.
 
 ### Registration
 
-A path is registered in application code with one of the registration
-macros. They expand to the entry macro, which creates one entry. At compile
-time, each entry becomes an object in a section of its own in the
+A state or a command is registered in application code with one of the
+registration macros. They expand to an entry macro, which creates one entry.
+At compile time, each entry becomes an object in a section of its own in the
 object file. A build step then checks that the paths are valid and unique.
-At link time, the linker script collects the sections into the entry table
-in flash, between the symbols `g_apiservice_start` and
-`g_apiservice_end`. At startup, `apiservice_init()` passes the table
-to the registry, which the GET and SET handlers use to find an entry. See
+At link time, the linker script collects the sections into the entry tables
+in flash: the state entry table between the symbols
+`g_apiservice_state_start` and `g_apiservice_state_end`, and the command
+entry table between `g_apiservice_cmd_start` and `g_apiservice_cmd_end`. At
+startup, `apiservice_init()` passes both tables to the registry, which the
+GET and SET handlers use to find a state entry, and the CMD handler to find a
+command entry. See
 [Registration design](#registration-design) for the details.
 
 #### Registering an entry
@@ -115,11 +132,12 @@ These are the components that are involved in the API Service:
 | --- | --- |
 | `uartlink`, `uartruntime` | [Link dispatch](#link-dispatch) and the sending of `NOTIFY` messages, see [Notification design](#notification-design). `uartruntime_core.c` calls `apiservice_submit_request()` and `apiservice_notify_handler_ready()`. `uartruntime.c` provides `uartruntime_submit_apiservice_response()`, which `main.c` sets as the response handler, and `uartruntime_submit_apiservice_notify()`, which `main.c` sets as the notify handler. The dependency goes one way: the runtime depends on the API Service, not the other way around. |
 | `apiservice` | The request design, the notification design and the registration design: the API Service task, message parsing, value encoding and decoding, the registry, the handlers, the notification flags, the get and set functions for variables and the registration macros. |
-| A component that owns a value, e.g. `mjpegstreamer` | The registration line for the value, next to the code that owns it, and the calls of `apiservice_notify()` where the value changes. |
+| A component that owns a state or a command, e.g. `mjpegstreamer` | The registration line for the state or the command, next to the code that owns it, the command function, and the calls of `apiservice_notify()` where the value changes. |
 | `main.c` | Calls `apiservice_init()` and `apiservice_start()`, see [Linking](#linking) and [The API Service task](#the-api-service-task). Wires the runtime to the API Service: sets `uartruntime_submit_apiservice_response()` as the response handler with `apiservice_set_response_handler()` and `uartruntime_submit_apiservice_notify()` as the notify handler with `apiservice_set_notify_handler()`, before `uartruntime_start()`, see [Link dispatch](#link-dispatch). |
 
-Two parts of the [entry table](#entry-table) are outside `src`: the linker
-script `bsp/camera_deck/qcc743_flash.ld` collects the entries into the table,
+Two parts of the [entry tables](#state-entry-table) are outside `src`: the
+linker script `bsp/camera_deck/qcc743_flash.ld` collects the entries into the
+tables,
 and the build step `scripts/check-apiservice-paths.sh` checks the paths.
 
 ### apiservice component
@@ -128,15 +146,19 @@ The units of [src/apiservice/](../../src/apiservice/):
 
 | Unit | Content |
 | --- | --- |
-| `apiservice` | The header is the public interface: the six registration macros, `apiservice_init()`, `apiservice_start()`, `apiservice_response_handler_t`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_handle_request_message()`, `apiservice_error_detail()`, `apiservice_notify()`, `apiservice_notify_handler_t`, `apiservice_set_notify_handler()` and `apiservice_notify_handler_ready()`. The source file has [message parsing](#api-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), `apiservice_init()`, which gives the entry table of the linker script to the registry and clears the notification flags, and [the API Service task](#the-api-service-task): `apiservice_start()`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_set_notify_handler()`, `apiservice_notify_handler_ready()`, `apiservice_wake_task()`, the request buffer, the `NOTIFY` message buffer and the task that calls `apiservice_handle_request_message()`, hands the response to the response handler and then hands pending `NOTIFY` messages to the notify handler. It, `apiservice_notify` and `apiservice_helpers` are the units of the component that use FreeRTOS: this unit for the task, `apiservice_notify` for critical sections around the flags, `apiservice_helpers` for critical sections around variables that cannot be copied in one access. |
+| `apiservice` | The header is the public interface: the seven registration macros, `apiservice_init()`, `apiservice_start()`, `apiservice_response_handler_t`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_handle_request_message()`, `apiservice_error_detail()`, `apiservice_notify()`, `apiservice_notify_handler_t`, `apiservice_set_notify_handler()` and `apiservice_notify_handler_ready()`. The source file has [message parsing](#api-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), the [CMD handler](#cmd-handler), `apiservice_init()`, which gives the state entry table and the command entry table of the linker script to the registry and clears the notification flags, and [the API Service task](#the-api-service-task): `apiservice_start()`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_set_notify_handler()`, `apiservice_notify_handler_ready()`, `apiservice_wake_task()`, the request buffer, the `NOTIFY` message buffer and the task that calls `apiservice_handle_request_message()`, hands the response to the response handler and then hands pending `NOTIFY` messages to the notify handler. It, `apiservice_notify` and `apiservice_helpers` are the units of the component that use FreeRTOS: this unit for the task, `apiservice_notify` for critical sections around the flags, `apiservice_helpers` for critical sections around variables that cannot be copied in one access. |
 | `apiservice_protocol` | Header only. The operation codes and error codes of the [API Service protocol](common/apiservice.md), which is their source of truth. |
 | `apiservice_value` | The value type codes, `apiservice_value_t` and [value encoding and decoding](#value-encoding-and-decoding). |
-| `apiservice_entry` | Header only. The signatures of the get and set functions (`apiservice_get_fn_t` and `apiservice_set_fn_t`) and `apiservice_entry_t`, see [Entries](#entries). The registration macros, the registry and the GET and SET handlers all use the entry, so it has a header of its own. |
-| `apiservice_registry` | The [registry](#registry): `apiservice_init_registry()` and `apiservice_find_entry()`, and for the notification flags `apiservice_entry_count()`, `apiservice_entry_at()` and `apiservice_entry_index()`, which map between an entry and its index in the table. The header is shared by the files of the component and the host tests. |
-| `apiservice_helpers` | The header has what the registration macros expand to: the entry macro `APISERVICE`, the `_Generic` tables, `apiservice_range_t`, `apiservice_buffer_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables and the string and bytes macros refer to. The source file uses FreeRTOS critical sections for the 64-bit, string and bytes functions, see [Locking](#locking). |
+| `apiservice_entry` | Header only. The signatures of the get, set and command functions (`apiservice_get_fn_t`, `apiservice_set_fn_t` and `apiservice_cmd_fn_t`), `APISERVICE_CMD_NONE`, `apiservice_state_entry_t` and `apiservice_cmd_entry_t`, see [State entries](#state-entries) and [Command entries](#command-entries). The registration macros, the registry and the handlers all use the entries, so they have a header of their own. |
+| `apiservice_registry` | The registry: `apiservice_init_registry()`, `apiservice_find_state_entry()` and `apiservice_find_cmd_entry()`, and for the notification flags `apiservice_state_entry_count()`, `apiservice_state_entry_at()` and `apiservice_state_entry_index()`, which map between a state entry and its index in the state entry table. The header is shared by the files of the component and the host tests. |
+| `apiservice_helpers` | The header has what the registration macros expand to: the entry macros `APISERVICE_STATE_ENTRY` and `APISERVICE_CMD_ENTRY`, the `_Generic` tables, `apiservice_range_t`, `apiservice_buffer_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables and the string and bytes macros refer to. The source file uses FreeRTOS critical sections for the 64-bit, string and bytes functions, see [Locking](#locking). |
 | `apiservice_meta` | The `meta.schema_modules` entry and its get function. The header is shared with the host tests. |
 | `apiservice_notify` | The [notification](#notification-design) flags: `apiservice_notify()`, declared in `apiservice.h`, and the functions the API Service task uses to take a flag and build the `NOTIFY` message: `apiservice_notify_reset()`, `apiservice_notify_take()`, `apiservice_notify_restore()` and `apiservice_notify_build()`, and the counters `apiservice_notify_get_ignored()` and `apiservice_notify_get_dropped()`. The header also declares `apiservice_wake_task()`, which `apiservice.c` implements. The header is shared by `apiservice.c` and the host tests. |
 | `apiservice_error` | The [error detail](#error-detail) of the current request: `apiservice_error_detail()`, declared in `apiservice.h`, and the functions the handlers use to clear, read and cut it. |
+
+Commands are not built from variables, so `apiservice_helpers.c` has no
+command functions. A command function is always written in the file that
+registers the command.
 
 ### Compile dependencies
 
@@ -149,10 +171,11 @@ private to A.
 Every header compiles on its own and includes only the headers below it, so
 the include order does not matter. `apiservice.h` includes
 `apiservice_entry.h` directly, although it also gets it through
-`apiservice_helpers.h`, because the get and set functions of `APISERVICE_FN`
-must match the signatures in it. `apiservice.h` includes
-`apiservice_protocol.h`, because the get and set functions of `APISERVICE_FN`
-return its error codes. `apiservice_helpers.h` must be reachable
+`apiservice_helpers.h`, because the get and set functions of
+`APISERVICE_STATE_FN` and the command functions of `APISERVICE_CMD` must
+match the signatures in it. `apiservice.h` includes
+`apiservice_protocol.h`, because the get, set and command functions return
+its error codes. `apiservice_helpers.h` must be reachable
 from `apiservice.h`, because the registration macros expand in the file
 that uses them. `apiservice_registry.h` is not reachable from
 `apiservice.h`, so the registry is not part of the public interface.
@@ -201,11 +224,11 @@ flowchart TB
 
 The units and components depend on each other and on the other components as follows. A
 solid arrow is a function call by name. A dashed arrow is a dependency through
-an entry: either a registration macro that places the entry in the entry table
-at build time, or a call through the `get_fn` or `set_fn` pointer of the
-entry, or a call through the response handler or notify handler pointer. A thick arrow is
-direct access to the entry table: either through the
-symbols of the linker script, or through a pointer to the table.
+an entry: either a registration macro that places it in an entry table at
+build time, or a call through the `get_fn`,
+`set_fn` or `cmd_fn` pointer, or a call through the response handler or notify
+handler pointer. A thick arrow is direct access to the tables: either through
+the symbols of the linker script, or through a pointer to the table.
 
 ```mermaid
 flowchart LR
@@ -223,9 +246,9 @@ flowchart LR
         NOTIFY["apiservice_notify.c"]
     end
 
-    TABLE[("Entry table,<br/>collected by the linker script")]
+    TABLE[("State entry table and command entry table,<br/>collected by the linker script")]
 
-    subgraph owner ["Component that owns a value, e.g. mjpegstreamer"]
+    subgraph owner ["Component that owns a state or a command, e.g. mjpegstreamer"]
         OWN["File that registers the entry"]
     end
 
@@ -236,7 +259,7 @@ flowchart LR
     MAIN -->|"apiservice_init()<br/>apiservice_start()<br/>apiservice_set_response_handler()<br/>apiservice_set_notify_handler()"| CS
 
     CS -->|"apiservice_decode_value()<br/>apiservice_encode_value()"| VAL
-    CS -->|"apiservice_find_entry()"| REG
+    CS -->|"apiservice_find_state_entry()<br/>apiservice_find_cmd_entry()"| REG
     CS -->|"apiservice_init_registry()"| REG
     CS -->|"apiservice_error_detail_begin()<br/>apiservice_error_detail_end()<br/>apiservice_error_detail_get()<br/>apiservice_utf8_prefix_len()<br/>apiservice_error_detail()"| ERR
     VAR -->|"apiservice_error_detail()"| ERR
@@ -244,16 +267,16 @@ flowchart LR
     OWN -->|"apiservice_notify()"| NOTIFY
     NOTIFY -->|"apiservice_wake_task()"| CS
     CS -->|"apiservice_notify_reset()<br/>apiservice_notify_take()<br/>apiservice_notify_restore()<br/>apiservice_notify_build()"| NOTIFY
-    NOTIFY -->|"apiservice_find_entry()<br/>apiservice_entry_count()<br/>apiservice_entry_at()<br/>apiservice_entry_index()"| REG
+    NOTIFY -->|"apiservice_find_state_entry()<br/>apiservice_state_entry_count()<br/>apiservice_state_entry_at()<br/>apiservice_state_entry_index()"| REG
     NOTIFY -->|"apiservice_encode_value()"| VAL
-    CS ==>|"g_apiservice_start<br/>g_apiservice_end"| TABLE
-    REG ==>|"finds the entry"| TABLE
+    CS ==>|"g_apiservice_state_start, g_apiservice_state_end<br/>g_apiservice_cmd_start, g_apiservice_cmd_end"| TABLE
+    REG ==>|"finds the state entry<br/>or the command entry"| TABLE
 
-    OWN -.->|"APISERVICE_VAR, APISERVICE_RANGE,<br/>APISERVICE_FN, APISERVICE_DEBUG"| TABLE
-    META -.->|"APISERVICE_FN"| TABLE
+    OWN -.->|"APISERVICE_VAR, APISERVICE_RANGE,<br/>APISERVICE_STATE_FN, APISERVICE_DEBUG,<br/>APISERVICE_CMD"| TABLE
+    META -.->|"APISERVICE_STATE_FN"| TABLE
 
     CS -.->|"get_fn, set_fn<br/>(APISERVICE_VAR, APISERVICE_RANGE)"| VAR
-    CS -.->|"get_fn, set_fn<br/>(APISERVICE_FN)"| OWN
+    CS -.->|"get_fn, set_fn<br/>(APISERVICE_STATE_FN)<br/>cmd_fn (APISERVICE_CMD)"| OWN
     CS -.->|"get_fn<br/>(meta.schema_modules)"| META
     NOTIFY -.->|"get_fn<br/>(for the NOTIFY value)"| OWN
     VAR -.->|"reads and writes the variable<br/>through ctx"| OWN
@@ -289,8 +312,8 @@ sequenceDiagram
     CS->>CS: apiservice_handle_request_message()
     Note over CS: parses operation, request_id and path
     alt GET
-        CS->>REG: apiservice_find_entry()
-        REG-->>CS: entry
+        CS->>REG: apiservice_find_state_entry()
+        REG-->>CS: state entry
         CS->>VAR: get_fn of the entry
         VAR->>OWN: reads the variable through ctx
         VAR-->>CS: apiservice_value_t
@@ -300,8 +323,8 @@ sequenceDiagram
     else SET
         CS->>VAL: apiservice_decode_value()
         VAL-->>CS: apiservice_value_t
-        CS->>REG: apiservice_find_entry()
-        REG-->>CS: entry
+        CS->>REG: apiservice_find_state_entry()
+        REG-->>CS: state entry
         CS->>VAR: set_fn of the entry
         Note over VAR: checks the range, for APISERVICE_RANGE
         VAR->>OWN: writes the variable through ctx
@@ -320,8 +343,50 @@ response handler, `uartruntime_submit_apiservice_response()`, runs in the API Se
 task, without the runtime lock.
 
 A step that fails ends the request with an ERROR response instead. For an
-entry registered with `APISERVICE_FN`, the get and set functions are in the file
+entry registered with `APISERVICE_STATE_FN`, the get and set functions are in the file
 that registers the entry, and `apiservice_helpers.c` is not involved.
+
+A `CMD` that succeeds goes through the files as follows:
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    box uartruntime
+        participant RT as uartruntime_core.c
+    end
+    box apiservice
+        participant CS as apiservice.c
+        participant VAL as apiservice_value.c
+        participant REG as apiservice_registry.c
+    end
+    box Component that owns the command
+        participant OWN as File that registers the command
+    end
+
+    C->>RT: Link unit with the request
+    RT->>CS: apiservice_submit_request()
+    Note over CS: API Service task wakes up
+    CS->>CS: apiservice_handle_request_message()
+    Note over CS: parses operation, request_id and path
+    opt argument present
+        CS->>VAL: apiservice_decode_value()
+        VAL-->>CS: apiservice_value_t
+    end
+    CS->>REG: apiservice_find_cmd_entry()
+    REG-->>CS: command entry
+    Note over CS: checks the argument<br/>against arg_type
+    CS->>OWN: cmd_fn of the command entry
+    OWN-->>CS: no error
+    alt result_type is APISERVICE_CMD_NONE
+        Note over CS: writes the OK response
+    else result_type is a value type
+        CS->>VAL: apiservice_encode_value()
+        VAL-->>CS: wire TLV
+        Note over CS: writes the VALUE response
+    end
+    CS->>RT: response handler: uartruntime_submit_apiservice_response()
+    RT-->>C: Link unit with the response
+```
 
 A `NOTIFY` goes through the files as follows, for a set function that changes
 another path. The `NOTIFY` is handed over after the `OK`:
@@ -346,8 +411,8 @@ sequenceDiagram
     Note over CS: API Service task handles a SET
     CS->>OWN: set_fn of the entry
     OWN->>NOT: apiservice_notify("other.path")
-    NOT->>REG: apiservice_find_entry()
-    REG-->>NOT: entry
+    NOT->>REG: apiservice_find_state_entry()
+    REG-->>NOT: state entry
     Note over NOT: sets the pending flag of the entry
     NOT->>CS: apiservice_wake_task()
     OWN-->>CS: no error
@@ -356,7 +421,7 @@ sequenceDiagram
     CS->>NOT: apiservice_notify_take()
     NOT-->>CS: index of the entry, flag cleared
     CS->>NOT: apiservice_notify_build()
-    NOT->>REG: apiservice_entry_at()
+    NOT->>REG: apiservice_state_entry_at()
     NOT->>OWN: get_fn of the entry
     OWN-->>NOT: apiservice_value_t
     NOT->>VAL: apiservice_encode_value()
@@ -384,9 +449,9 @@ UART Link unit
   → API Service task                       picks up the request
   → message parsing                    operation, request_id, path, value
   → value decoding                     wire TLV → apiservice_value_t
-  → GET or SET handler
-      → registry lookup                path → entry
-      → get_fn or set_fn of the entry
+  → GET, SET or CMD handler
+      → registry lookup                path → state entry or command entry
+      → get_fn or set_fn of the state entry, or cmd_fn of the command entry
   → value encoding                     apiservice_value_t → wire TLV
   → OK, VALUE or ERROR response
   → Link dispatch                      sends the response
@@ -399,18 +464,25 @@ UART Link unit
   requests, it also sends the pending `NOTIFY` messages, see
   [Notification design](#notification-design).
 - [Message parsing](#api-service-message-parsing) turns the bytes into
-  an `(operation, request_id, path, value)` tuple and routes by operation. It
-  does not know which paths exist.
+  an `(operation, request_id, path, value)` tuple and routes by operation. For
+  `CMD` the value is the argument, which may be absent. It does not know which
+  paths exist.
 - [Value encoding and decoding](#value-encoding-and-decoding) converts
   between the wire format and `apiservice_value_t`, a typed C value.
-- The entry table has one [entry](#entries) per path, and
-  the [registry](#registry) finds the entry for a path. An entry holds the path, the value type, a get function, a set
+- The state entry table has one [state entry](#state-entries) per state, and
+  the registry finds the state entry for a path. A state entry holds the path, the value type, a get function, a set
   function and a context pointer. Which functions are present gives the
   access: read-only, write-only or read-write.
+- The command entry table has one [command entry](#command-entries) per
+  command, and the registry finds the command entry for a path. A command
+  entry holds the path, the
+  argument type, the result type, the command function and a context pointer.
 - The [GET handler](#get-handler) and the [SET handler](#set-handler) look
-  up the entry, check that the operation and the value type are allowed, call
-  the function of the entry and map the result to a response. `CMD` is not
-  part of version `0.0` and is answered with `ERROR unknown_operation`.
+  up the state entry, check that the operation and the value type are allowed, call
+  the function of the entry and map the result to a response.
+- The [CMD handler](#cmd-handler) looks up the command entry, checks the argument,
+  calls the command function and maps the result to an `OK`, `VALUE` or
+  `ERROR` response.
 
 The handlers and the registry are generic. Everything that is specific to a
 path is in its entry.
@@ -517,7 +589,7 @@ The API Service task is owned by the `apiservice` component. Following
 [Application Software Architecture](../application-software-architecture.md),
 the component has one init function and one start function:
 
-- `apiservice_init()` gives the entry table to the registry, see
+- `apiservice_init()` gives the entry tables to the registry, see
   [Linking](#linking).
 - `apiservice_start()` creates the API Service task.
 
@@ -600,12 +672,14 @@ and routes by `operation`:
 
 - `GET` → path parsing → GET handler
 - `SET` → path parsing, value parsing → SET handler
-- other, including `CMD` → `ERROR unknown_operation`
+- `CMD` → path parsing, then either nothing or value parsing of one argument
+  → CMD handler
+- other → `ERROR unknown_operation`
 
-`CMD` is not part of version `0.0`. The rest of a `CMD` message is not parsed,
-so the answer is the same whatever follows the `request_id`. The route, the
-entry field and the handler for commands are added together when commands are
-designed.
+A `CMD` is malformed, and answered with `ERROR malformed_message`, when the
+path is malformed, when the bytes after the path are not exactly one valid
+value TLV, or when bytes follow that TLV. No bytes after the path means that
+there is no argument; the CMD handler then gets no value.
 
 This layer knows nothing about which paths exist. It only turns bytes into a
 `(operation, request_id, path, value)` tuple and turns handler results into
@@ -663,13 +737,14 @@ The value type codes are plain constants in
 | `STRING` | Decoded and encoded |
 | `BYTES` | Decoded and encoded |
 
-`NULL` is not the type of any entry. It is still decoded, so a SET with a
-`NULL` value is answered with `ERROR unsupported_value_type` and not with
-`ERROR malformed_message`.
+`NULL` is not the value type of any state, nor the argument type or result
+type of any command. It is still decoded, so a SET with a `NULL` value, or a CMD with
+a `NULL` argument, is answered with `ERROR unsupported_value_type` and not
+with `ERROR malformed_message`.
 
 ### GET handler
 
-1. Look up the path with `apiservice_find_entry`. Not found → `ERROR unknown_path`.
+1. Look up the path with `apiservice_find_state_entry`. Not found → `ERROR unknown_path`.
 2. `get_fn` is `NULL` → `ERROR operation_not_supported`. GET is not defined for
    write-only paths.
 3. Set `out.type` to the entry's type and call `get_fn(entry->ctx, &out)`. A
@@ -687,7 +762,7 @@ is established again.
 
 ### SET handler
 
-1. Look up the path with `apiservice_find_entry`. Not found → `ERROR unknown_path`.
+1. Look up the path with `apiservice_find_state_entry`. Not found → `ERROR unknown_path`.
 2. `set_fn` is `NULL` → `ERROR operation_not_supported`.
 3. The value's type must equal the entry's type exactly. Otherwise →
    `ERROR unsupported_value_type`, with the detail `expected <type>, got
@@ -696,17 +771,56 @@ is established again.
    that code.
 5. Send `OK`.
 
+### CMD handler
+
+1. Look up the path with `apiservice_find_cmd_entry`. Not found → `ERROR unknown_path`.
+2. Check the argument against `arg_type` of the command. On a mismatch →
+   `ERROR unsupported_value_type`, with optional detail `expected <type>, got
+   <type>`, where a missing argument, or a command without an argument, is
+   written as `none`:
+   - `arg_type` is `APISERVICE_CMD_NONE` and an argument was sent →
+     (optional) `expected none, got <type>`
+   - `arg_type` is a value type and no argument was sent →
+     (optional) `expected <type>, got none`
+   - both are value types and they differ → (optional) `expected <type>, got <type>`.
+     No implicit widening or narrowing, as for SET.
+3. If `result_type` is a value type, set `out.type` to it. Call
+   `cmd_fn(cmd->ctx, arg, out)`, where `arg` is `NULL` when `arg_type` is
+   `APISERVICE_CMD_NONE`, and `out` is `NULL` when `result_type` is
+   `APISERVICE_CMD_NONE`. A non-zero return is sent as `ERROR` with that code.
+4. If `result_type` is `APISERVICE_CMD_NONE`, send `OK`.
+5. Otherwise, encode the value. If it does not fit in the response buffer →
+   `ERROR internal_error`. Send `VALUE`.
+
+The CMD handler only looks in the command entry table, and the GET and SET
+handlers only in the state entry table. States and commands are separate
+namespaces, see [API Service Data Model](common/apiservice.md#api-service-data-model):
+
+- `CMD` on a state → `ERROR unknown_path`.
+- `GET` or `SET` on a command → `ERROR unknown_path`.
+- A path may be registered both as a state and as a command. `CMD` then runs
+  the command, and `GET`, `SET` and `NOTIFY` use the state.
+
+`operation_not_supported` is therefore only sent for states: `GET` on a
+write-only state and `SET` on a read-only state.
+
+The response kind on success is given by the command entry, not chosen by the
+command function: a command with a result type always answers `VALUE`, and a
+command without one always answers `OK`.
+
 The error codes used by the handlers are the v1 error codes defined in
 [Error codes](common/apiservice.md#error-codes).
 
-The handlers send the code that a get or set function returns unchanged. They
-do not check that it is one of the codes a function is allowed to return, see
-[Guidelines for implementing get and set functions](#guidelines-for-implementing-get-and-set-functions).
+The handlers send the code that a get, set or command function returns
+unchanged. They do not check that it is one of the codes a function is allowed
+to return, see
+[Guidelines for implementing get and set functions](#guidelines-for-implementing-get-and-set-functions)
+and [Guidelines for implementing command functions](#guidelines-for-implementing-command-functions).
 
 ### Error detail
 
 An `ERROR` response carries a UTF-8 `detail` that tells a person why the
-request failed. A get or set function sets it by calling
+request failed. A get, set or command function sets it by calling
 `apiservice_error_detail(fmt, ...)` just before it returns an error code:
 
 ```c
@@ -724,7 +838,11 @@ if (streaming) {
   each request, so a detail is only sent with the request that set it.
 - `write_error()` sends the detail with every `ERROR`, cut to the response
   capacity. A detail set by a function that returns `0` is not sent, and a
-  call outside a get or set function does nothing.
+  call outside a get, set or command function does nothing.
+- The SET handler sets `"expected <type>, got <type>"` on a value of the wrong
+  type, and the CMD handler sets the same text on an argument that does not
+  match, with `none` for a missing or unexpected argument, see
+  [CMD handler](#cmd-handler).
 - The range functions of `APISERVICE_RANGE` set `"<value> < min <min>"` or
   `"<value> > max <max>"`.
 - The set functions of `APISERVICE_STRING` and `APISERVICE_BYTES` set
@@ -756,11 +874,11 @@ static uint8_t set_resolution(void *ctx, const apiservice_value_t *in)
 ```
 
 - `apiservice_notify()` can be called from any task, but not from an
-  interrupt. It never blocks: it sets the pending flag of the entry, in a
+  interrupt. It never blocks: it sets the pending flag of the state entry, in a
   critical section, and wakes the API Service task. An unknown path, a path
   without a get function and a path past `APISERVICE_NOTIFY_MAX_ENTRIES`
   (256) are ignored and counted.
-- The flags are in `apiservice_notify.c`, one bit per entry of the table.
+- The flags are in `apiservice_notify.c`, one bit per entry of the state entry table.
   Several changes before the `NOTIFY` is sent give one `NOTIFY`.
 - The API Service task sends pending notifications after it has handed over the
   response of the request in progress, and only while no request is in
@@ -783,6 +901,11 @@ static uint8_t set_resolution(void *ctx, const apiservice_value_t *in)
 - A `SET` does not notify its own path: its `OK` confirms the value. A set
   function that changes other paths, or stores another value than the one it
   received, notifies them. Their `NOTIFY` messages are sent after the `OK`.
+- A command function that changes states notifies them, as a set function
+  does. Their `NOTIFY` messages are sent after the `OK` or `VALUE` of the
+  `CMD`. A command is never notified: `apiservice_notify()` only looks in the
+  state entry table, so for a path that is registered both as a state and as a
+  command, it notifies the state.
 
 The runtime holds one `NOTIFY` at a time. `uartruntime_submit_apiservice_notify()`
 returns false while it holds one, and the API Service task then keeps the flag
@@ -836,9 +959,10 @@ The host tests cover both sides:
 
 ## Registration design
 
-### Entries
+### State entries
 
-The entry table is a set of entries, one per exposed path. Each entry defines:
+The state entry table is a set of state entries, one per state. Each state
+entry defines:
 
 - **path**: the full ASCII path string, e.g. `"stream.mjpeg_quality"`
 - **type**: the value type code, e.g. `APISERVICE_VALUE_TYPE_U8`, see
@@ -858,15 +982,15 @@ typedef struct {
     apiservice_get_fn_t get_fn;  // NULL if not readable
     apiservice_set_fn_t set_fn;  // NULL if not writable
     void *ctx;                       // passed to get_fn and set_fn
-} apiservice_entry_t;
+} apiservice_state_entry_t;
 ```
 
 The typedefs and the struct are in `apiservice_entry.h`, see
 [Compile dependencies](#compile-dependencies).
 
-An entry is a path, not an operation. `get_fn` and `set_fn` are what can be
-done with the path. Commands will add a function field to the same struct, see
-[API Service message parsing](#api-service-message-parsing).
+A state entry is a path, not an operation. `get_fn` and `set_fn` are what can
+be done with the path. A command has a [command entry](#command-entries),
+with a struct and a table of its own.
 
 Access is given by which functions are present: `get_fn` only is read-only,
 `set_fn` only is write-only, and both is read-write.
@@ -897,33 +1021,84 @@ written out in the struct:
 
 #### The `meta.schema_modules` entry
 
-`meta.*` paths are registered like any other entry, backed by functions.
+`meta.*` paths are registered like any other state, backed by functions.
 
-`meta.schema_modules` is provided in version `0.0`. It is a read-only entry of
-type `BYTES`, registered with `APISERVICE_FN`, and returns an empty schema
+`meta.schema_modules` is provided in version `0.0`. It is a read-only state of
+type `BYTES`, registered with `APISERVICE_STATE_FN`, and returns an empty schema
 module table (`count = 0`). The Crazyflie firmware sends
 `GET meta.schema_modules` as its probe of the API Service after binding
 it, and only accepts a `VALUE` response with a well-formed table.
 
-### Entry table
+### Command entries
+
+The command entry table is a set of command entries, one per command. Each
+command entry defines:
+
+- **path**: the full ASCII path string, e.g. `"camera.capture"`
+- **arg_type**: the value type code of the argument, or
+  `APISERVICE_CMD_NONE` for a command without an argument
+- **result_type**: the value type code of the result, or
+  `APISERVICE_CMD_NONE` for a command that answers `OK`
+- **cmd_fn**: the command function
+- **ctx**: a context pointer that is passed to `cmd_fn`, or `NULL`
+
+```c
+#define APISERVICE_CMD_NONE 0xffu
+
+typedef uint8_t (*apiservice_cmd_fn_t)(void *ctx,
+                                       const apiservice_value_t *arg,
+                                       apiservice_value_t *out);
+
+typedef struct {
+    const char *path;
+    size_t path_len;
+    uint8_t arg_type;               // APISERVICE_CMD_NONE if no argument
+    uint8_t result_type;            // APISERVICE_CMD_NONE if the answer is OK
+    apiservice_cmd_fn_t cmd_fn;
+    void *ctx;                      // passed to cmd_fn
+} apiservice_cmd_entry_t;
+```
+
+The define, the typedef and the struct are in `apiservice_entry.h`, next to
+those of the state entry, see [Compile dependencies](#compile-dependencies).
+
+- `arg` is `NULL` when `arg_type` is `APISERVICE_CMD_NONE`. Otherwise it
+  points to an argument that already has the type `arg_type`.
+- `out` is `NULL` when `result_type` is `APISERVICE_CMD_NONE`. Otherwise
+  `out->type` is already set to `result_type`, as for a get function, and the
+  function fills in the value.
+- `ctx` is `void *`, not `const void *`, because a command acts.
+- `arg_type` and `result_type` share one pointer-sized slot. The struct is
+  five pointer-sized slots: 20 bytes on the target and 40 bytes on a 64-bit
+  host.
+
+A command entry is a struct of its own and not a state entry with a command
+function, because it fits commands exactly: a state entry would use `type`
+with another meaning, leave `get_fn` and `set_fn` unused, and have no field
+for the result type. The cost is a second table, see
+[Command entry table](#command-entry-table).
+
+### State entry table
 
 Entries are registered with section-based registration. Each entry is placed
 in its own linker section, and the linker collects the sections into one
-contiguous table.
+contiguous table per kind. This section describes the state entry table. The
+command entry table is built the same way, see
+[Command entry table](#command-entry-table).
 
 #### From registration macro to registry
 
-The entry table is built in steps, from a registration macro in a source file
-to the table that the registry searches. A thin arrow is a step that produces
-the next thing. A thick arrow is direct access to the entry table: either
+The state entry table is built in steps, from a registration macro in a
+source file to the table that the registry searches. A thin arrow is a step that produces
+the next thing. A thick arrow is direct access to the state entry table: either
 through the symbols of the linker script, or through a pointer to the table.
 
 ```mermaid
 flowchart TD
     subgraph compile ["Compile time, per source file"]
-        REGM["Registration macro at file scope<br/>APISERVICE_VAR, APISERVICE_RANGE,<br/>APISERVICE_FN, APISERVICE_DEBUG"]
-        ENTM["Entry macro APISERVICE"]
-        OBJ["static const apiservice_entry_t<br/>in section .apiservice.&lt;path&gt;<br/>of the object file"]
+        REGM["Registration macro at file scope<br/>APISERVICE_VAR, APISERVICE_RANGE,<br/>APISERVICE_STATE_FN, APISERVICE_DEBUG"]
+        ENTM["State entry macro APISERVICE_STATE_ENTRY"]
+        OBJ["static const apiservice_state_entry_t<br/>in section .apiservice_state.&lt;path&gt;<br/>of the object file"]
         REGM -->|"expands to"| ENTM
         ENTM -->|"expands to"| OBJ
     end
@@ -933,8 +1108,8 @@ flowchart TD
     end
 
     subgraph link ["Link time, qcc743_flash.ld"]
-        COLLECT["KEEP(*(SORT_BY_NAME(.apiservice.*)))"]
-        TABLE[("Entry table in flash<br/>g_apiservice_start ..<br/>g_apiservice_end")]
+        COLLECT["KEEP(*(SORT_BY_NAME(.apiservice_state.*)))"]
+        TABLE[("State entry table in flash<br/>g_apiservice_state_start ..<br/>g_apiservice_state_end")]
         COLLECT -->|"sorts by path and<br/>places contiguously"| TABLE
     end
 
@@ -942,7 +1117,7 @@ flowchart TD
         MAIN["main.c"]
         INIT["apiservice_init()<br/>apiservice.c"]
         REG["apiservice_init_registry(table, count)<br/>apiservice_registry.c"]
-        STATE["s_table, s_count"]
+        STATE["s_state_table, s_state_count"]
         MAIN -->|"calls, before<br/>uartruntime_start()"| INIT
         INIT -->|"start symbol and<br/>(end - start) as count"| REG
         REG -->|"stores"| STATE
@@ -956,14 +1131,14 @@ flowchart TD
 ```
 
 - **Compile time**: a [registration macro](#registration-macros) expands to
-  the [entry macro](#entry-macro), which places one `const` entry in a section
+  the [state entry macro](#state-entry-macro), which places one `const` entry in a section
   named after the path.
 - **Build step**: `scripts/check-apiservice-paths.sh` reads the section names and
   stops the build before the link on a bad or duplicate path, see
   [Checks](#checks).
 - **Link time**: the linker script sorts the sections by name and collects
-  them into one table, between the symbols `g_apiservice_start` and
-  `g_apiservice_end`, see [Linking](#linking).
+  them into one table, between the symbols `g_apiservice_state_start` and
+  `g_apiservice_state_end`, see [Linking](#linking).
 - **Startup**: `main.c` calls `apiservice_init()`, which passes the table
   and the number of entries to the registry. This is the only point where the
   `apiservice` component is told where the table is.
@@ -973,11 +1148,11 @@ flash and the number of entries.
 
 #### Why section-based registration
 
-An entry is declared at file scope, next to the code that owns the value. No C
-file defines the entry table. The linker builds it from the entries of all
-modules, as `const` data in flash.
+An entry is declared at file scope, next to the code that owns the state or
+the command. No C file defines the entry tables. The linker builds them from
+the entries of all modules, as `const` data in flash.
 
-Two other ways to build the entry table were considered:
+Two other ways to build the entry tables were considered:
 
 | Alternative | How it works | Why it was not chosen |
 | --- | --- | --- |
@@ -988,8 +1163,8 @@ What section-based registration gives:
 
 - A path is registered in one line, in the file that owns the value. No other
   file is edited.
-- The variables and the get and set functions can be `static`.
-- Nothing is registered at runtime. The table uses no RAM and needs no init
+- The variables and the get, set and command functions can be `static`.
+- Nothing is registered at runtime. The tables use no RAM and needs no init
   order between modules.
 - `SORT_BY_NAME` sorts the entries by path, which allows binary search later.
 
@@ -998,26 +1173,26 @@ What it costs:
 - The linker script has to collect the sections, see [Linking](#linking).
 - The C compiler cannot check that paths are valid and unique across files.
   A build step does that, see [Checks](#checks).
-- A host build has no entry table from the linker. The host tests are linked
-  with a linker script fragment that adds it.
-- The entry macro relies on GCC attributes (`section`, `used`, `aligned`).
+- A host build has no entry tables from the linker. The host tests are linked
+  with a linker script fragment that adds them.
+- The entry macros rely on GCC attributes (`section`, `used`, `aligned`).
 
 The decision is hard to change later. The registration lines are spread over
 every module that exposes a value, and a central table would need all of them
 moved into one file.
 
-#### Entry macro
+#### State entry macro
 
-`APISERVICE` is the entry macro. It creates one entry in the table. It is the
-only macro that does, and it is only used by the
+`APISERVICE_STATE_ENTRY` is the entry macro for states. It creates one state
+entry in the state entry table. It is the only macro that does, and it is only used by the
 [registration macros](#registration-macros), not by application code.
 
 An entry is created with a complete path. The macro does not build the
 path from parts:
 
 ```c
-APISERVICE("stream.mjpeg_quality", APISERVICE_VALUE_TYPE_U8, get_fn, set_fn,
-           ctx);
+APISERVICE_STATE_ENTRY("stream.mjpeg_quality", APISERVICE_VALUE_TYPE_U8,
+                       get_fn, set_fn, ctx);
 ```
 
 Arguments:
@@ -1031,27 +1206,27 @@ Arguments:
 Definition:
 
 ```c
-#define APISERVICE(path_, type_, get, set, ctx)                                   \
-    APISERVICE_(path_, type_, get, set, ctx, __COUNTER__)
+#define APISERVICE_STATE_ENTRY(path_, type_, get, set, ctx)                        \
+    APISERVICE_STATE_ENTRY_(path_, type_, get, set, ctx, __COUNTER__)
 
-#define APISERVICE_(path_, type_, get, set, ctx, id)                              \
-    APISERVICE__(path_, type_, get, set, ctx, id)
+#define APISERVICE_STATE_ENTRY_(path_, type_, get, set, ctx, id)                   \
+    APISERVICE_STATE_ENTRY__(path_, type_, get, set, ctx, id)
 
-#define APISERVICE__(path_, type_, get, set, ctx_, id)                            \
+#define APISERVICE_STATE_ENTRY__(path_, type_, get, set, ctx_, id)                 \
     _Static_assert(sizeof(path_) > 1, "API Service path is empty");                \
     _Static_assert(sizeof(path_) - 1 <= UINT8_MAX, "API Service path too long");   \
-    static const apiservice_entry_t s_apiservice_entry_##id            \
-        __attribute__((used, aligned(4), section(".apiservice." path_))) = { \
-        .path     = path_,                                                     \
-        .path_len = sizeof(path_) - 1,                                         \
-        .type     = type_,                                                     \
-        .get_fn   = get,                                                       \
-        .set_fn   = set,                                                       \
-        .ctx      = ctx_,                                                      \
+    static const apiservice_state_entry_t s_apiservice_state_entry_##id            \
+        __attribute__((used, aligned(4), section(".apiservice_state." path_))) = { \
+        .path     = path_,                                                         \
+        .path_len = sizeof(path_) - 1,                                             \
+        .type     = type_,                                                         \
+        .get_fn   = get,                                                           \
+        .set_fn   = set,                                                           \
+        .ctx      = ctx_,                                                          \
     }
 ```
 
-- The path must be a string literal. `".apiservice." path_` and
+- The path must be a string literal. `".apiservice_state." path_` and
   `sizeof(path_)` both depend on it, so passing a `const char *` does not
   compile.
 - An identifier cannot be created from a string literal, so the entry object
@@ -1070,81 +1245,88 @@ Definition:
   to be registered.
 - A path built from parts, such as a namespace and a name, can be added later
   as a separate registration macro that builds the string literal and calls
-  `APISERVICE`.
+  `APISERVICE_STATE_ENTRY`.
 
 #### Linking
 
-The linker script collects the sections into one table:
+The linker script collects the sections of the states into the state entry
+table:
 
 ```ld
 . = ALIGN(4);
-g_apiservice_start = .;
-KEEP(*(SORT_BY_NAME(.apiservice.*)))
-g_apiservice_end = .;
+g_apiservice_state_start = .;
+KEEP(*(SORT_BY_NAME(.apiservice_state.*)))
+g_apiservice_state_end = .;
 ```
 
 `KEEP` and the `used` attribute stop `--gc-sections` and LTO from removing
 entries that nothing references.
 
-The table is only added to `qcc743_flash.ld`, which is the linker script that
+The tables are only added to `qcc743_flash.ld`, which is the linker script that
 the firmware is built with. The BSP has two more linker scripts,
 `qcc743_chip_psram.ld` (selected by `CONFIG_PSRAM_COPY_CODE`) and
-`qcc743_lp.ld` (selected by `CONFIG_LPAPP`). They do not have the table. A
+`qcc743_lp.ld` (selected by `CONFIG_LPAPP`). They do not have the tables. A
 build with one of them fails at link time with an undefined reference to
-`g_apiservice_start`. The table then has to be added to that script too,
+`g_apiservice_state_start`. The tables then have to be added to that script too,
 in a section that stays in flash.
 
-The registry does not locate the table itself. It is given the table once, at
-startup:
+The registry does not locate the tables itself. It is given the state entry
+table and the [command entry table](#command-entry-table) once, at startup:
 
 ```c
-void apiservice_init_registry(const apiservice_entry_t *table,
-                                  size_t count);
+void apiservice_init_registry(const apiservice_state_entry_t *state_table,
+                              size_t state_count,
+                              const apiservice_cmd_entry_t *cmd_table,
+                              size_t cmd_count);
 ```
 
-The firmware passes the table that the linker builds. A host test passes an
-array that it defines itself.
+The firmware passes the tables that the linker builds. A host test passes
+arrays that it defines itself.
 
-The firmware sees the table as an array and passes it to the registry at
+The firmware sees the tables as arrays and passes them to the registry at
 startup. This is done by `apiservice_init()`, in
 `src/apiservice/apiservice.c`:
 
 ```c
-/* Symbols of the linker script, at the start and the end of the entry table.
+/* Symbols of the linker script, at the start and the end of the entry tables.
  * They are an accepted exception to the coding rule that global variables
  * may not be defined: the linker script defines them, and this file only
  * declares them. The host tests get them from a linker script fragment. */
-extern const apiservice_entry_t g_apiservice_start[];
-extern const apiservice_entry_t g_apiservice_end[];
+extern const apiservice_state_entry_t g_apiservice_state_start[];
+extern const apiservice_state_entry_t g_apiservice_state_end[];
+extern const apiservice_cmd_entry_t g_apiservice_cmd_start[];
+extern const apiservice_cmd_entry_t g_apiservice_cmd_end[];
 
 void apiservice_init(void)
 {
     apiservice_init_registry(
-        g_apiservice_start,
-        (size_t)(g_apiservice_end - g_apiservice_start));
+        g_apiservice_state_start,
+        (size_t)(g_apiservice_state_end - g_apiservice_state_start),
+        g_apiservice_cmd_start,
+        (size_t)(g_apiservice_cmd_end - g_apiservice_cmd_start));
 }
 ```
 
 `main.c` calls `apiservice_init()` together with the init functions of the
-other modules, before `uartruntime_start()`, so the table is set before the
+other modules, before `uartruntime_start()`, so the tables are set before the
 first request can arrive.
 
-`apiservice.c` is the only file of the firmware that references the two
+`apiservice.c` is the only file of the firmware that references the four
 symbols. A host build has no linker script that defines them, so every host
 test that links `apiservice.c` is linked with the fragment
-`tests/uart_link/apiservice_table.ld`, which adds the table to the default linker
-script of the host. Only the test of the registration macros uses that table.
-The other tests do not call `apiservice_init()`: they pass a hand-written
-table to `apiservice_init_registry()`.
+`tests/uart_link/apiservice_table.ld`, which adds both tables to the default
+linker script of the host. Only the test of the registration macros uses those tables.
+The other tests do not call `apiservice_init()`: they pass hand-written
+tables to `apiservice_init_registry()`.
 
-If `apiservice_init()` is not called, the registry has an empty table and
+If `apiservice_init()` is not called, the registry has empty tables and
 every path is answered with `ERROR unknown_path`.
 
 This only works if the entries follow each other with no gaps. Every entry
-therefore has to have the same size and alignment, and `APISERVICE` must be
-the only way to place an object in a `.apiservice.*` section.
+of a table therefore has to have the same size and alignment, and `APISERVICE_STATE_ENTRY` must be
+the only way to place an object in a `.apiservice_state.*` section.
 
-`SORT_BY_NAME` sorts by section name, which is `.apiservice.` followed by
+`SORT_BY_NAME` sorts by section name, which is `.apiservice_state.` followed by
 the path. The table is therefore in the byte order of the paths, which is the
 order a `memcmp`-based binary search needs. If two translation units register
 the same path, both sections have the same name and end up next to each other
@@ -1159,9 +1341,9 @@ and host tests:
 | Check | Where | How |
 | --- | --- | --- |
 | Path is a string literal | Compile time | String concatenation in `section()` and `sizeof(path_)` fail otherwise |
-| Path is not empty | Compile time | `_Static_assert` in `APISERVICE` |
-| Path length fits in the one-byte length field of the message | Compile time | `_Static_assert` in `APISERVICE` |
-| Type code exists | Compile time | A misspelled `APISERVICE_VALUE_TYPE_*` constant is an undefined identifier. Any other integer expression is accepted. |
+| Path is not empty | Compile time | `_Static_assert` in `APISERVICE_STATE_ENTRY` and `APISERVICE_CMD_ENTRY` |
+| Path length fits in the one-byte length field of the message | Compile time | `_Static_assert` in `APISERVICE_STATE_ENTRY` and `APISERVICE_CMD_ENTRY` |
+| Value type code exists | Compile time | A misspelled `APISERVICE_VALUE_TYPE_*` constant is an undefined identifier. Any other integer expression is accepted. |
 | Get and set functions match the signatures | Compile time | Assignment to `apiservice_get_fn_t` / `apiservice_set_fn_t` fields |
 | Variable passed to `APISERVICE_VAR` or `APISERVICE_RANGE` has a supported C type | Compile time | `_Generic` without `default` in `APISERVICE_TYPE_OF` and the function tables |
 | No `uint64_t` variable is passed to `APISERVICE_RANGE` | Compile time | The range function tables have no `uint64_t` line |
@@ -1170,15 +1352,20 @@ and host tests:
 | Access passed to `APISERVICE_STRING` or `APISERVICE_BYTES` is `R`, `W` or `RW` | Compile time | Same as for `APISERVICE_VAR` |
 | Access passed to `APISERVICE_VAR` is `R`, `W` or `RW` | Compile time | Any other word is pasted into an identifier that does not exist |
 | Range passed to `APISERVICE_RANGE` has `min` not greater than `max` | Compile time | `_Static_assert` in the macro |
-| Entry size is a multiple of the section alignment, so there are no gaps | Compile time | `_Static_assert(sizeof(apiservice_entry_t) % 4 == 0)` in the registry |
-| Entry is six pointer-sized fields, with `type`, `get_fn` and `set_fn` in the slots that the linker script and the TOC script assume | Compile time | `_Static_assert` on `sizeof` and `offsetof` in the registry |
-| Table size is a multiple of the entry size | Link time | `ASSERT` in the linker script |
-| Path syntax: `segment("." segment)*`, segment `[A-Za-z0-9][A-Za-z0-9_]*` | Build step | A script lists the `.apiservice.*` section names in the compiled application code and validates each path |
-| Paths are unique | Build step | The same script fails if a path occurs more than once |
+| State entry size is a multiple of the section alignment, so there are no gaps | Compile time | `_Static_assert(sizeof(apiservice_state_entry_t) % 4 == 0)` in the registry |
+| State entry is six pointer-sized fields, with `type`, `get_fn` and `set_fn` in the slots that the linker script and the TOC script assume | Compile time | `_Static_assert` on `sizeof` and `offsetof` in the registry |
+| Command entry is five pointer-sized fields, with `arg_type`, `result_type` and `cmd_fn` in the places that the linker script and the TOC script assume | Compile time | `_Static_assert` on `sizeof` and `offsetof` in the registry |
+| Command function matches the signature | Compile time | Assignment to the `apiservice_cmd_fn_t` field |
+| Argument type and result type are a value type code or `APISERVICE_CMD_NONE` | Compile time | As for the value type of a state entry: a misspelled constant is an undefined identifier. Any other integer expression is accepted. |
+| State entry table size is a multiple of the state entry size, and the command entry table size a multiple of the command entry size | Link time | `ASSERT` in the linker script, one per table |
+| Path syntax: `segment("." segment)*`, segment `[A-Za-z0-9][A-Za-z0-9_]*` | Build step | A script lists the `.apiservice_state.*` and `.apiservice_cmd.*` section names in the compiled application code and validates each path |
+| Paths are unique within each table | Build step | The same script fails if a path occurs more than once in one table. A path that is in both tables is allowed. |
+| A path in both tables works as a state for `GET`, `SET` and `NOTIFY` and as a command for `CMD` | Host test | One path registered both ways |
+| `CMD` parsing, each error of the CMD handler, a command with and without an argument, and `OK` and `VALUE` responses | Host test | Hand-written command entry tables |
 | A value that does not fit in the response gives `ERROR internal_error` | Host test | A GET is handled with a response capacity that is smaller than the value |
 | Lookup and handler logic | Host test | The registry is given a pointer and a count, so it can be tested with hand-written tables |
 | Get and set functions for variables return only `0` or `invalid_value` | Host test | Each function is called with values inside and outside its range |
-| Macros produce one sorted table with no gaps | Host test | One test registers paths with the macros and is linked with a linker script fragment |
+| Macros produce one sorted table per kind with no gaps | Host test | One test registers paths with the macros and is linked with a linker script fragment |
 | The longest error detail fills an `ERROR` response with the message limit | Compile time | `_Static_assert` in `apiservice.c` that `APISERVICE_ERROR_DETAIL_MAX_BYTES` is `APISERVICE_MAX_MESSAGE_BYTES` minus the four bytes before the detail |
 | The [error detail](#error-detail) is sent with the error of a get or set function, is ignored on success and outside a request, and is cleared per request | Host test | Get and set functions that set a detail and return an error code or `0` |
 | The error detail is cut to 60 bytes and to the response capacity, never inside a UTF-8 character | Host test | Long details, with multi-byte characters at the cut, and responses with a small capacity |
@@ -1207,9 +1394,17 @@ the object file of `main.c` exists when the script runs. A path registered in
 both `main.c` and another source file is reported as a duplicate, because the
 script compares the paths of all files it is given.
 
-The script takes the `readelf` to use, the entry size and the files to read
-as arguments, so the host tests run it on host-compiled object files. The
-firmware build passes 24, and the host test passes 48 on a 64-bit host.
+The script takes the `readelf` to use, the state entry size, the command
+entry size and the files to read as arguments, so the host tests run it on
+host-compiled object files. The firmware build passes 24 and 20, and the host
+test passes 48 and 40 on a 64-bit host. The two tables are checked
+separately: a path must be unique within its
+table, and may be in both tables.
+
+The sections of states and commands have different prefixes,
+`.apiservice_state.` and `.apiservice_cmd.`. A path registered as both a
+state and a command is therefore in two sections with different names, and
+ends up once in each table.
 
 Two entries with the same path in one source file share one section. The
 script finds them by the size of the section, which is then larger than the
@@ -1219,7 +1414,7 @@ check, so a wrong entry size cannot hide duplicates.
 There is no self-check of the table at startup. Lookup is a linear search, so
 the faults that the build step cannot see do not give wrong answers:
 
-- An entry with both `get_fn` and `set_fn` set to `NULL` answers
+- A state entry with both `get_fn` and `set_fn` set to `NULL` answers
   `ERROR operation_not_supported` to both GET and SET.
 - A table that the target linker did not sort is searched the same way as a
   sorted one.
@@ -1228,21 +1423,21 @@ If lookup is changed to binary search, the order of the table on the target
 has to be checked first, because an unsorted table would then make existing
 paths answer `ERROR unknown_path`.
 
-The linker `ASSERT` has to hard-code the entry size, e.g. 24 bytes on the
+The linker `ASSERT` has to hard-code the state entry size, e.g. 24 bytes on the
 32-bit target:
 
 ```ld
-ASSERT((g_apiservice_end - g_apiservice_start) % 24 == 0,
-       "apiservice table is not a multiple of the entry size")
+ASSERT((g_apiservice_state_end - g_apiservice_state_start) % 24 == 0,
+       "apiservice state entry table is not a multiple of the entry size")
 ```
 
-The linker `ASSERT`, the entry size that `CMakeLists.txt` passes to the
+The linker `ASSERT`, the state entry size that `CMakeLists.txt` passes to the
 build step, and the TOC script (see
 [Table of contents build artifact](#table-of-contents-build-artifact)) depend
-on the layout of `apiservice_entry_t`. The registry ties them to the
+on the layout of `apiservice_state_entry_t`. The registry ties them to the
 struct with `_Static_assert`s:
 
-- `sizeof(apiservice_entry_t) == 6 * sizeof(void *)`, which is 24 bytes
+- `sizeof(apiservice_state_entry_t) == 6 * sizeof(void *)`, which is 24 bytes
   on the target and 48 bytes on a 64-bit host
 - `type`, `get_fn` and `set_fn` are in pointer-sized slots 2, 3 and 4
 
@@ -1255,19 +1450,87 @@ The build step works on `libapp.a` and the object file of `main.c`, not the
 final ELF, because the linker merges the input sections into one output
 section and their names are lost.
 
+### Command entry table
+
+The command entry table is built in the same steps as the state entry table, see
+[From registration macro to registry](#from-registration-macro-to-registry),
+with names of its own:
+
+| | State entry table | Command entry table |
+| --- | --- | --- |
+| Registration macro | `APISERVICE_STATE_FN`, `APISERVICE_VAR`, ... | `APISERVICE_CMD` |
+| Entry macro | `APISERVICE_STATE_ENTRY` | `APISERVICE_CMD_ENTRY` |
+| Struct | `apiservice_state_entry_t`, six slots, 24 bytes on the target | `apiservice_cmd_entry_t`, five slots, 20 bytes on the target |
+| Section of one object | `.apiservice_state.<path>` | `.apiservice_cmd.<path>` |
+| Linker symbols | `g_apiservice_state_start`, `g_apiservice_state_end` | `g_apiservice_cmd_start`, `g_apiservice_cmd_end` |
+| Lookup | `apiservice_find_state_entry()` | `apiservice_find_cmd_entry()` |
+| Used by | GET handler, SET handler, notify | CMD handler |
+
+The linker script collects the command entry table in flash next to the state
+entry table:
+
+```ld
+. = ALIGN(4);
+g_apiservice_cmd_start = .;
+KEEP(*(SORT_BY_NAME(.apiservice_cmd.*)))
+g_apiservice_cmd_end = .;
+```
+
+with an `ASSERT` of its own:
+
+```ld
+ASSERT((g_apiservice_cmd_end - g_apiservice_cmd_start) % 20 == 0,
+       "apiservice command entry table is not a multiple of the entry size")
+```
+
+`APISERVICE_CMD_ENTRY`, the entry macro for commands, is built like the state
+entry macro, with the same
+`__COUNTER__` levels, `_Static_assert`s on the path and attributes:
+
+```c
+#define APISERVICE_CMD_ENTRY__(path_, arg_type_, result_type_, fn_, ctx_, id)    \
+    _Static_assert(sizeof(path_) > 1, "API Service path is empty");              \
+    _Static_assert(sizeof(path_) - 1 <= UINT8_MAX, "API Service path too long"); \
+    static const apiservice_cmd_entry_t s_apiservice_cmd_entry_##id              \
+        __attribute__((used, aligned(4),                                         \
+                       section(".apiservice_cmd." path_))) = {                   \
+        .path        = path_,                                                    \
+        .path_len    = sizeof(path_) - 1,                                        \
+        .arg_type    = arg_type_,                                                \
+        .result_type = result_type_,                                             \
+        .cmd_fn      = fn_,                                                      \
+        .ctx         = ctx_,                                                     \
+    }
+```
+
+The layout of `apiservice_cmd_entry_t` is tied to the linker `ASSERT`, the command
+size that `CMakeLists.txt` passes to the build step and the TOC script by
+`_Static_assert`s in the registry, as for the state entry:
+
+- `sizeof(apiservice_cmd_entry_t) == 5 * sizeof(void *)`
+- `arg_type` and `result_type` are the first two bytes of slot 2, and
+  `cmd_fn` is in slot 3
+
+The registry searches the command entry table the same way as the state entry
+table, with
+a linear search. Everything in [Linking](#linking) and [Checks](#checks) about
+gaps, sorting and the absence of a startup self-check also holds for the
+command entry table.
+
 ### Registration macros
 
 The registration macros are the macros that a programmer uses in application
-code to register a path. There are six:
+code to register a state or a command. There are seven:
 
 | Registration macro | Registers | Value types |
 | --- | --- | --- |
-| `APISERVICE_FN(path, type, get, set)` | Get and set functions that are written for this entry | All except `NULL` |
+| `APISERVICE_STATE_FN(path, type, get, set)` | Get and set functions that are written for this state | All except `NULL` |
 | `APISERVICE_VAR(path, var, access)` | A plain variable | `BOOL`, `U8`, `I8`, `U16`, `I16`, `U32`, `I32`, `U64`, `I64` |
 | `APISERVICE_RANGE(path, var, min, max)` | A variable with a range check on SET | `BOOL`, `U8`, `I8`, `U16`, `I16`, `U32`, `I32`, `I64` |
 | `APISERVICE_STRING(path, buf, access)` | A `char` array that holds a NUL-terminated string | `STRING` |
 | `APISERVICE_BYTES(path, buf, len, access)` | A `uint8_t` array and a `uint8_t` variable that holds the number of bytes in use | `BYTES` |
 | `APISERVICE_DEBUG(var)` | A plain variable for development, under the path `debug.<var>` | Same as `APISERVICE_VAR` |
+| `APISERVICE_CMD(path, arg_type, result_type, fn)` | A command, see [`APISERVICE_CMD`](#apiservice_cmd) | Argument and result: all except `NULL`, or `APISERVICE_CMD_NONE` |
 
 Every value type except `NULL` can be registered from a variable. `U64` has
 no range, see
@@ -1275,20 +1538,34 @@ no range, see
 A string or bytes value for debugging is registered with
 `APISERVICE_STRING` or `APISERVICE_BYTES` and a path under `debug.`.
 
-`APISERVICE_FN`, `APISERVICE_VAR`, `APISERVICE_RANGE`, `APISERVICE_STRING`
-and `APISERVICE_BYTES` call the [entry macro](#entry-macro) `APISERVICE` to
-create the entry. `APISERVICE_DEBUG` calls `APISERVICE_VAR`. How a programmer uses them is described in
+`APISERVICE_STATE_FN`, `APISERVICE_VAR`, `APISERVICE_RANGE`, `APISERVICE_STRING`
+and `APISERVICE_BYTES` call the [state entry macro](#state-entry-macro) `APISERVICE_STATE_ENTRY` to
+create the state entry. `APISERVICE_DEBUG` calls `APISERVICE_VAR`.
+`APISERVICE_CMD` calls `APISERVICE_CMD_ENTRY`, the entry macro for commands,
+to create the command entry. How a programmer uses them is described in
 [API for the API Service](#api-for-the-api-service).
 
-#### `APISERVICE_FN`
+#### `APISERVICE_STATE_FN`
 
-`APISERVICE_FN(path, type, get, set)` registers get and set functions that
-are written for one entry:
+`APISERVICE_STATE_FN(path, type, get, set)` registers get and set functions that
+are written for one state:
 
 - The value type is an argument, since there is no variable to take it from.
 - `NULL` is passed for a function that the entry does not have, which makes
   the path read-only or write-only.
 - `ctx` is `NULL`. The functions know their own data.
+
+#### `APISERVICE_CMD`
+
+`APISERVICE_CMD(path, arg_type, result_type, fn)` registers a command
+function:
+
+- The argument type and the result type are arguments, written as the full
+  constant, e.g. `APISERVICE_VALUE_TYPE_U16`, or `APISERVICE_CMD_NONE`.
+- `ctx` is `NULL`, as for `APISERVICE_STATE_FN`. The function knows its own data.
+- It is the only registration macro for commands. A command does something,
+  so there is no variable to build it from, and no variants like
+  `APISERVICE_VAR` or `APISERVICE_RANGE`.
 
 #### Get and set functions for variables
 
@@ -1477,8 +1754,8 @@ the two functions the entry gets:
   then serves every string or bytes entry.
 - The capacity is taken from the size of the array. The developer never
   writes it, so it cannot disagree with the array.
-- The result is an ordinary entry of type `STRING` or `BYTES` in the entry
-  table. The registry, the handlers, notifications and the table of contents
+- The result is an ordinary state entry of type `STRING` or `BYTES` in the
+  state entry table. The registry, the handlers, notifications and the table of contents
   need nothing specific to these macros.
 - `access` selects the get and set functions as for `APISERVICE_VAR`.
 
@@ -1556,11 +1833,11 @@ A value type whose size is not fixed by its C type, like `STRING` and
 
 - The set functions for variables only store the value. When a new value must
   be acted on, for example by notifying the owning task, write functions for
-  that entry and register them with `APISERVICE_FN`.
+  that entry and register them with `APISERVICE_STATE_FN`.
 - 64-bit, string and bytes variables are only safe if their owner accesses
   them inside a critical section, see [Locking](#locking). The compiler cannot
   check this.
-- A `U64` value with a range is registered with `APISERVICE_FN`.
+- A `U64` value with a range is registered with `APISERVICE_STATE_FN`.
 - A range limit for an `I64` variable is an `int64_t` constant, so the full
   `int64_t` range can be used.
 - A string or bytes get function holds the value in one shared 256-byte
@@ -1568,7 +1845,7 @@ A value type whose size is not fixed by its C type, like `STRING` and
 - A limit that does not fit the type of the variable, such as 300 for a
   `uint8_t`, is accepted. The range is then wider than the type can reach.
 - A range struct is 24 bytes of flash on the 32-bit target.
-- Each entry is 4 bytes larger because of `ctx`, also for entries that do not
+- Each state entry is 4 bytes larger because of `ctx`, also for entries that do not
   use it.
 - A message has to fit in the payload that is negotiated for the Link, see
   [Link dispatch](#link-dispatch). This limits what is worth registering:
@@ -1580,13 +1857,16 @@ A value type whose size is not fixed by its C type, like `STRING` and
     Link rejects it before the API Service sees it, so the API Service
     has nothing to handle. A GET request is 3 bytes plus the path, and a SET
     request is 5 bytes plus the path and the value. A path has to be short
-    enough for both to fit.
+    enough for both to fit. A CMD request is 3 bytes plus the path without an
+    argument, and 5 bytes plus the path and the argument with one.
+  - A command result that does not fit in one `VALUE` response is answered
+    with `ERROR internal_error`, as for GET. The command has then already run.
   - A `NOTIFY` is 4 bytes plus the path and the value. A value that can be
     written with `SET` therefore also fits in a `NOTIFY`. A read-only value
     can fit in a `VALUE` response but not in a `NOTIFY`; that `NOTIFY` is
     dropped by the runtime, see [Notification design](#notification-design).
 - Only the first `APISERVICE_NOTIFY_MAX_ENTRIES` (256) entries of the
-  table can be notified. The order of the table is the link order, so which
+  state entry table can be notified. The order of the table is the link order, so which
   entries are past the limit is not chosen by the developer. A
   `apiservice_notify()` for such an entry is ignored and counted.
 
@@ -1600,13 +1880,13 @@ the API Service paths.
 The table of contents should be a YAML file. It should be called
 `apiservice-toc.yaml` and placed in the same directory as the .elf file.
 
-The first level should be operation (get, set). For each operation, all entries should be listed which allow for that operation.
+The first level should be operation (get, set, cmd). Under `get` and `set`, all states should be listed which allow for that operation. Under `cmd`, all commands are listed.
 
-Each entry should carry this information: path, type (see [Value encoding](common/apiservice.md#value-encoding)). Path values and type values should be in quotes.
+Each state under `get` and `set` should carry this information: path, type (see [Value encoding](common/apiservice.md#value-encoding)). Each command under `cmd` should carry: path, arg, result, where arg and result are a type, or `"none"` for `APISERVICE_CMD_NONE`. Path values and type values should be in quotes.
 
 Within each operation, the paths should be sorted in ASCII order from smallest to largest.
 
-An operation with no entries should be written as an empty list.
+An operation with no paths should be written as an empty list.
 
 Example:
 
@@ -1624,24 +1904,41 @@ set:
     type: "u8"
   - path: "group.write_only_value"
     type: "bool"
+
+cmd:
+  - path: "group.do_something"
+    arg: "none"
+    result: "none"
+  - path: "group.do_with_value"
+    arg: "u16"
+    result: "u32"
 ```
+
+The table of contents is the only way for a client to list the commands. A
+listing at runtime, through `meta.*` paths, is not part of this design.
 
 #### Design
 
 The table of contents is created by a Python script that reads the entry
-table from the linked firmware ELF.
+tables from the linked firmware ELF.
 
-The script reads the entries between the symbols `g_apiservice_start` and
-`g_apiservice_end`. For each entry it:
+The script reads the state entries between the symbols `g_apiservice_state_start` and
+`g_apiservice_state_end`. For each state entry it:
 
 - follows the `path` pointer and reads the path string
 - reads the `type` code
 - lists the entry under `get` if `get_fn` is not `NULL`, and under `set` if
   `set_fn` is not `NULL`
 
-The script treats each entry as six pointer-sized fields and reads `path`,
-`type`, `get_fn` and `set_fn` from fixed slots. The pointer size and byte
-order are taken from the ELF header. The layout is checked at compile time,
+It then reads the command entries between `g_apiservice_cmd_start` and
+`g_apiservice_cmd_end`, and lists each one under `cmd` with its path,
+`arg_type` and `result_type`.
+
+The script treats each state entry as six pointer-sized fields and reads `path`,
+`type`, `get_fn` and `set_fn` from fixed slots. It treats each command entry as five
+pointer-sized fields and reads `path` from slot 0 and `arg_type` and
+`result_type` from the first two bytes of slot 2. The pointer size and byte
+order are taken from the ELF header. The layouts are checked at compile time,
 see [Checks](#checks).
 
 The script runs as the `just build-toc` recipe. `just build` runs
@@ -1657,12 +1954,12 @@ The script uses only the Python standard library:
 
 ## API for the API Service
 
-This section covers how a developer should register entries for use
-with the API Service.
+This section covers how a developer should register states and commands for
+use with the API Service.
 
-Include `apiservice.h` in the source file that owns the value, and
-register the path at file scope with one of the macros below. No other file
-needs to change. The linker adds the entry to the table. A bad or duplicate
+Include `apiservice.h` in the source file that owns the state or the
+command, and register the path at file scope with one of the macros below. No other file
+needs to change. The linker adds the entry to its table. A bad or duplicate
 path fails the build, see [Checks](#checks).
 
 Available registration macros:
@@ -1673,8 +1970,9 @@ Available registration macros:
 | `APISERVICE_RANGE(path, var, min, max)` | A variable with a range check on SET. The value type is taken from the C type. |
 | `APISERVICE_STRING(path, buf, access)` | A `char` array that holds a string. |
 | `APISERVICE_BYTES(path, buf, len, access)` | A `uint8_t` array and a `uint8_t` length variable. |
-| `APISERVICE_FN(path, type, get, set)` | Get and set functions written for this entry. |
+| `APISERVICE_STATE_FN(path, type, get, set)` | Get and set functions written for this state. |
 | `APISERVICE_DEBUG(var)` | A variable to watch or change during development. The path is `debug.` followed by the name of the variable.
+| `APISERVICE_CMD(path, arg_type, result_type, fn)` | A command function, invoked with `CMD`. |
 
 When the value of a registered path changes other than through a `SET` of the
 same path, call `apiservice_notify(path)` so that the client gets a
@@ -1721,7 +2019,7 @@ APISERVICE_RANGE("stream.max_mjpeg_quality", s_max_mjpeg_quality, 10, 100);
 
 - The variable must be `static` or global, and not `const`.
 - Supported C types are the same as for a plain variable, except `uint64_t`.
-  A `uint64_t` value with a range is registered with `APISERVICE_FN`.
+  A `uint64_t` value with a range is registered with `APISERVICE_STATE_FN`.
 - An `int64_t` variable must only be read or written inside a critical
   section, also by its owner, as for a plain variable.
 - The path is read-write. There is no access argument.
@@ -1783,16 +2081,16 @@ APISERVICE_DEBUG(s_fps_divider);
   under `debug.` can change or disappear in any firmware version, see
   [The `debug` namespace](#the-debug-namespace).
 
-### APISERVICE_FN - Functions written for one entry
+### APISERVICE_STATE_FN - Functions written for one state
 
-Write get and set functions for the entry when a variable is not enough, for example
+Write get and set functions for the state when a variable is not enough, for example
 when the owner must act on a new value, the value is a `uint64_t` with a range,
 the value is guarded by a lock other than a critical section, or the value is
 computed.
 
 1. Write a get function, a set function, or both, following the guidelines
    below. They can be `static`, and can ignore `ctx`.
-2. Register the path with `APISERVICE_FN`. Pass `NULL` for a function that is
+2. Register the path with `APISERVICE_STATE_FN`. Pass `NULL` for a function that is
    not used.
 
 Example: A computed value that can only be read. The set function is `NULL`:
@@ -1805,7 +2103,7 @@ static uint8_t get_wifi_connected(const void *ctx, apiservice_value_t *out)
     return 0;
 }
 
-APISERVICE_FN("wifi.connected", APISERVICE_VALUE_TYPE_BOOL,
+APISERVICE_STATE_FN("wifi.connected", APISERVICE_VALUE_TYPE_BOOL,
            get_wifi_connected, NULL);
 ```
 
@@ -1835,7 +2133,7 @@ static uint8_t set_ap_blink_period(void *ctx, const apiservice_value_t *in)
     return 0;
 }
 
-APISERVICE_FN("led.ap_blink_period_ms", APISERVICE_VALUE_TYPE_U16,
+APISERVICE_STATE_FN("led.ap_blink_period_ms", APISERVICE_VALUE_TYPE_U16,
            get_ap_blink_period, set_ap_blink_period);
 ```
 
@@ -1893,8 +2191,94 @@ firmware. The two paths are examples and are not registered in version `0.0`.
   to access them atomically. The functions of `APISERVICE_VAR`,
   `APISERVICE_STRING` and `APISERVICE_BYTES` use a critical section for
   these, and the owner of such a variable does too, see [Locking](#locking).
-  A function written for `APISERVICE_FN` may use any lock that the owner
+  A function written for `APISERVICE_STATE_FN` may use any lock that the owner
   also uses.
+
+### APISERVICE_CMD - A command
+
+Register a command when the client asks the deck to do something, rather than
+to read or write a value. If the command has state that the client should
+see, expose that state as a separate state, not through the command.
+
+1. Write a command function, following the guidelines below. It can be
+   `static`, and can ignore `ctx`.
+2. Register the path with `APISERVICE_CMD`, with the argument type and the
+   result type. Pass `APISERVICE_CMD_NONE` for a command without an argument,
+   or for a command that answers `OK`.
+
+Example: A command without an argument that answers `OK`, and refuses while
+the stream is running:
+
+```c
+static uint8_t cmd_capture(void *ctx, const apiservice_value_t *arg,
+                           apiservice_value_t *out)
+{
+    (void)ctx; (void)arg; (void)out;   /* arg and out are NULL */
+    if (streaming) {
+        apiservice_error_detail("stop the stream first");
+        return APISERVICE_ERROR_COMMAND_REJECTED;
+    }
+    start_capture();
+    return 0;                          /* → OK */
+}
+
+APISERVICE_CMD("camera.capture", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE,
+               cmd_capture);
+```
+
+Example: A command with a `u16` argument that answers `VALUE` with a `u32`:
+
+```c
+static uint8_t cmd_snapshot(void *ctx, const apiservice_value_t *arg,
+                            apiservice_value_t *out)
+{
+    (void)ctx;
+    if (arg->u16 == 0u) {
+        return APISERVICE_ERROR_INVALID_VALUE;
+    }
+    out->u32 = take_snapshot(arg->u16); /* out->type is already U32 */
+    return 0;                           /* → VALUE */
+}
+
+APISERVICE_CMD("camera.snapshot", APISERVICE_VALUE_TYPE_U16,
+               APISERVICE_VALUE_TYPE_U32, cmd_snapshot);
+```
+
+`camera.capture` and `camera.snapshot` are examples. Which commands the deck
+registers is decided separately.
+
+#### Guidelines for implementing command functions
+
+- The return value is `0` on success, otherwise one of these error codes. A
+  function that fails can say why with `apiservice_error_detail()`, see
+  [Error detail](#error-detail).
+
+  | Error code | Use |
+  | --- | --- |
+  | `APISERVICE_ERROR_COMMAND_REJECTED` | The command cannot be run in the current state, for example while the stream is running |
+  | `APISERVICE_ERROR_BUSY` | The command cannot be run right now, but may succeed if it is sent again later |
+  | `APISERVICE_ERROR_INVALID_VALUE` | The argument is not acceptable for this command, for example out of range |
+  | `APISERVICE_ERROR_INTERNAL_ERROR` | Something went wrong in the firmware |
+
+  A function must not return any other error code. The handler sends the
+  returned code to the client unchanged.
+- On success the handler sends `OK` when the result type is
+  `APISERVICE_CMD_NONE`, and `VALUE` with `out` otherwise. The function cannot
+  choose between them.
+- `arg` already has the declared argument type; the function only checks its
+  range and meaning. It is `NULL` for a command without an argument.
+- `out` already has `out->type` set to the result type, and the function only
+  fills in the value, as a get function does. For string and bytes, `data`
+  must point to storage that is still valid after the function returns. `out`
+  is `NULL` for a command without a result.
+- A command function is synchronous: it returns when the command is complete,
+  or when it has been started if the command takes long. Any later outcome is
+  exposed through states and `NOTIFY`.
+- Everything else in
+  [Guidelines for implementing get and set functions](#guidelines-for-implementing-get-and-set-functions)
+  also holds for command functions: they run in the API Service task, may
+  block with a timeout, must not send on the API Service handle, and call
+  `apiservice_notify()` for the states they change.
 
 ### Telling the client that a value changed
 
