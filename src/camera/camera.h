@@ -39,23 +39,18 @@ typedef struct {
     uint8_t y;
 } camera_factor_t;
 
-/* The part of the 1280x720 view that is read out; (0, 0) is the top-left corner.
- * -EINVAL if it doesn't fit the current skipping. Restarts the video. */
-int32_t  camera_set_crop(const camera_rect_t *crop);
-int32_t  camera_get_crop(camera_rect_t *crop);
+typedef struct {
+    /* The part of the 1280x720 view that is read out; (0, 0) is the top-left corner. */
+    camera_rect_t   crop;
+    /* Read every nth column (x) and row (y), 1 to 4. */
+    camera_factor_t skip;
+    /* Average n columns (x) or rows (y) into one pixel. */
+    camera_factor_t binning;
+    /* Scale the picture down by a whole factor per axis, 1 to 4. */
+    camera_factor_t scale;
+} camera_framing_t;
 
-/* Read every nth column (x) and row (y), 1 to 4. -EINVAL if the current crop
- * doesn't fit. Restarts the video. */
-int32_t  camera_set_skip(const camera_factor_t *skip);
-int32_t  camera_get_skip(camera_factor_t *skip);
-
-/* Average n columns (x) or rows (y) into one pixel. -EINVAL if the sensor can't
- * bin that way or the result doesn't fit the current crop and skip. Restarts the
- * video. */
-int32_t  camera_set_binning(const camera_factor_t *binning);
-int32_t  camera_get_binning(camera_factor_t *binning);
-
-/* Scale the picture down by a whole factor per axis, 1 to 4. -EINVAL if the
- * result doesn't fit. Restarts the video. */
-int32_t  camera_set_scale(const camera_factor_t *scale);
-int32_t  camera_get_scale(camera_factor_t *scale);
+/* Crop, skipping, binning and scaling are set together. -EINVAL if the sensor can't do the
+ * combination or the result doesn't fit. Restarts the video. */
+int32_t  camera_set_framing(const camera_framing_t *framing);
+int32_t  camera_get_framing(camera_framing_t *framing);
