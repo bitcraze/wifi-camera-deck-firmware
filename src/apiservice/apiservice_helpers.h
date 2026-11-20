@@ -108,6 +108,11 @@ uint8_t apiservice_set_bytes(void *ctx, const apiservice_value_t *in);
 #define APISERVICE_CMD_ENTRY__(path_, arg_type_, result_type_, fn_, ctx_, id)    \
     _Static_assert(sizeof(path_) > 1, "API Service path is empty");              \
     _Static_assert(sizeof(path_) - 1 <= UINT8_MAX, "API Service path too long"); \
+    /* fn_ must name a function, so NULL or a function pointer fails. */         \
+    _Static_assert(__builtin_types_compatible_p(                                 \
+                       __typeof__(fn_), __typeof__(*(apiservice_cmd_fn_t)0)),    \
+                   "API Service command function is not a function of type "    \
+                   "apiservice_cmd_fn_t");                                       \
     static const apiservice_cmd_entry_t s_apiservice_cmd_entry_##id              \
         __attribute__((used, aligned(4),                                         \
                        section(".apiservice_cmd." path_))) = {                   \

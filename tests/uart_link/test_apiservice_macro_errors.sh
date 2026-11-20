@@ -110,8 +110,8 @@ static uint8_t s_buf[8];
 static const uint8_t s_len = 0;
 APISERVICE_BYTES("a.bytes", s_buf, s_len, R);'
 
-# A command function must match apiservice_cmd_fn_t.
-expect_error cmd_signature "incompatible" '
+# A command function must be a function that matches apiservice_cmd_fn_t.
+expect_error cmd_signature "not a function of type apiservice_cmd_fn_t" '
 static uint8_t cmd(void *ctx, const apiservice_value_t *arg)
 { (void)ctx; (void)arg; return 0; }
 APISERVICE_CMD("a.cmd", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE, cmd);'
@@ -127,3 +127,13 @@ static uint8_t cmd(void *ctx, const apiservice_value_t *arg,
                    apiservice_value_t *out)
 { (void)ctx; (void)arg; (void)out; return 0; }
 APISERVICE_CMD("", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE, cmd);'
+
+expect_error cmd_null "not a function of type apiservice_cmd_fn_t" '
+APISERVICE_CMD("a.cmd", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE, NULL);'
+
+expect_error cmd_function_pointer "not a function of type apiservice_cmd_fn_t" '
+static uint8_t cmd(void *ctx, const apiservice_value_t *arg,
+                   apiservice_value_t *out)
+{ (void)ctx; (void)arg; (void)out; return 0; }
+static apiservice_cmd_fn_t const s_fn = cmd;
+APISERVICE_CMD("a.cmd", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE, s_fn);'

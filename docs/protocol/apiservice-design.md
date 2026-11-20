@@ -1563,6 +1563,11 @@ function:
 - The argument type and the result type are arguments, written as the full
   constant, e.g. `APISERVICE_VALUE_TYPE_U16`, or `APISERVICE_CMD_NONE`.
 - `ctx` is `NULL`, as for `APISERVICE_STATE_FN`. The function knows its own data.
+- `fn` must name a function of type `apiservice_cmd_fn_t`. A command without a
+  function has nothing to do, so `NULL` is not allowed. `NULL`, a function
+  pointer variable or a function with another signature fails to compile, with
+  a `_Static_assert` on `__builtin_types_compatible_p`. `cmd_fn` is therefore
+  never `NULL`, and the CMD handler does not check it.
 - It is the only registration macro for commands. A command does something,
   so there is no variable to build it from, and no variants like
   `APISERVICE_VAR` or `APISERVICE_RANGE`.

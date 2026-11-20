@@ -59,7 +59,9 @@
 /* A command function, invoked with CMD. arg_type is the value type code of
  * the argument and result_type the value type code of the result, written as
  * the full constant, e.g. APISERVICE_VALUE_TYPE_U16. Pass APISERVICE_CMD_NONE
- * for a command without an argument, or for a command that answers OK. */
+ * for a command without an argument, or for a command that answers OK. fn is
+ * a function of type apiservice_cmd_fn_t, named directly; NULL or a function
+ * pointer variable does not compile. */
 #define APISERVICE_CMD(path_, arg_type_, result_type_, fn_)                        \
     APISERVICE_CMD_ENTRY(path_, arg_type_, result_type_, fn_, NULL)
 
