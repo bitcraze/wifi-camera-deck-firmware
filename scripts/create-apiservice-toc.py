@@ -10,6 +10,7 @@ g_apiservice_cmd_end. Each command is listed under "cmd" with its argument
 type and result type.
 
 The ELF is read with readelf, so only the Python standard library is needed.
+The ELF is assumed to be little-endian, as the firmware target is.
 
 Usage: create-apiservice-toc.py <readelf> <elf> <output.yaml>
 """
@@ -76,18 +77,16 @@ def run_readelf(readelf, args, elf):
     return result.stdout
 
 
-def read_header(readelf, elf):
-    """Return (pointer size, byte order) of the ELF."""
+def read_pointer_size(readelf, elf):
+    """Return the pointer size of the ELF."""
     header = run_readelf(readelf, ["-h", "-W"], elf)
     elf_class = re.search(r"^\s*Class:\s*(\S+)", header, re.MULTILINE)
-    data = re.search(r"^\s*Data:\s*.*(little|big) endian", header,
-                     re.MULTILINE)
-    if not elf_class or not data:
-        raise TocError("cannot read the ELF class and byte order")
+    if not elf_class:
+        raise TocError("cannot read the ELF class")
     pointer_size = {"ELF32": 4, "ELF64": 8}.get(elf_class.group(1))
     if pointer_size is None:
         raise TocError(f"unknown ELF class {elf_class.group(1)}")
-    return pointer_size, data.group(1)
+    return pointer_size
 
 
 def read_symbols(readelf, elf, names):
@@ -174,12 +173,12 @@ def read_entries(readelf, elf):
 
     states is a list of (path, type name, has get, has set), commands a list
     of (path, argument type name, result type name)."""
-    pointer_size, byte_order = read_header(readelf, elf)
+    pointer_size = read_pointer_size(readelf, elf)
     memory = Memory(readelf, elf)
 
     def field(table, offset, index):
         begin = offset + index * pointer_size
-        return int.from_bytes(table[begin:begin + pointer_size], byte_order)
+        return int.from_bytes(table[begin:begin + pointer_size], "little")
 
     def path_of(table, offset):
         path_len = field(table, offset, FIELD_PATH_LEN)
@@ -194,8 +193,6 @@ def read_entries(readelf, elf):
         path = path_of(table, offset)
         # type is a uint8_t at the start of its slot.
         type_offset = offset + FIELD_TYPE * pointer_size
-        if byte_order == "big":
-            type_offset += pointer_size - 1
         type_code = table[type_offset]
         if type_code not in TYPE_NAMES:
             raise TocError(f"path '{path}' has unknown type code "
