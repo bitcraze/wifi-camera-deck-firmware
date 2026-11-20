@@ -153,6 +153,22 @@ static uint16_t make_set(uint8_t *request, uint8_t request_id, const char *path,
     return (uint16_t)(len + data_len);
 }
 
+static uint16_t make_cmd(uint8_t *request, uint8_t request_id, const char *path) {
+    uint16_t len = make_get(request, request_id, path);
+
+    request[0] = APISERVICE_OP_CMD;
+    return len;
+}
+
+static uint16_t make_cmd_arg(uint8_t *request, uint8_t request_id,
+                             const char *path, uint8_t type,
+                             const uint8_t *data, uint8_t data_len) {
+    uint16_t len = make_set(request, request_id, path, type, data, data_len);
+
+    request[0] = APISERVICE_OP_CMD;
+    return len;
+}
+
 static void expect_error_detail(const uint8_t *request, uint16_t request_len,
                                 uint8_t error_code, const char *detail) {
     uint8_t expected[300];
@@ -231,33 +247,48 @@ static void expect_set_error(uint8_t request_id, const char *path, uint8_t type,
 
 static void test_no_table_answers_unknown_path(void) {
     const uint8_t one = 1u;
+    uint8_t request[64];
 
     expect_get_error(0x01, "meta.schema_modules",
                      APISERVICE_ERROR_UNKNOWN_PATH);
     expect_get_error(0x02, "test.u8_rw", APISERVICE_ERROR_UNKNOWN_PATH);
     expect_set_error(0x03, "test.u8_rw", APISERVICE_VALUE_TYPE_U8, &one, 1u,
                      APISERVICE_ERROR_UNKNOWN_PATH);
-    TEST_ASSERT_TRUE(apiservice_find_entry(
+    expect_error(request, make_cmd(request, 0x04, "test.cmd_none"),
+                 APISERVICE_ERROR_UNKNOWN_PATH);
+    TEST_ASSERT_TRUE(apiservice_find_state_entry(
                          (const uint8_t *)"test.u8_rw", 10u) == NULL);
+    TEST_ASSERT_TRUE(apiservice_find_cmd_entry(
+                         (const uint8_t *)"test.cmd_none", 13u) == NULL);
 }
 
 static void test_registry_find_matches_the_whole_path(void) {
-    const apiservice_entry_t *entry;
+    const apiservice_state_entry_t *entry;
+    const apiservice_cmd_entry_t *cmd;
 
     apiservice_test_use_table();
-    entry = apiservice_find_entry((const uint8_t *)"test.u8_rw", 10u);
+    entry = apiservice_find_state_entry((const uint8_t *)"test.u8_rw", 10u);
     TEST_ASSERT_TRUE(entry != NULL);
     TEST_ASSERT_TRUE(entry->ctx == &apiservice_test_u8_rw);
     /* A prefix of a path and a path with a known prefix are not the path. */
-    TEST_ASSERT_TRUE(apiservice_find_entry(
+    TEST_ASSERT_TRUE(apiservice_find_state_entry(
                          (const uint8_t *)"test.u8_r", 9u)->ctx ==
                      &apiservice_test_u8_r);
-    TEST_ASSERT_TRUE(apiservice_find_entry(
+    TEST_ASSERT_TRUE(apiservice_find_state_entry(
                          (const uint8_t *)"test.u8_", 8u) == NULL);
-    TEST_ASSERT_TRUE(apiservice_find_entry(
+    TEST_ASSERT_TRUE(apiservice_find_state_entry(
                          (const uint8_t *)"test.u8_rwx", 11u) == NULL);
-    TEST_ASSERT_TRUE(apiservice_find_entry(
+    TEST_ASSERT_TRUE(apiservice_find_state_entry(
                          (const uint8_t *)"Test.u8_rw", 10u) == NULL);
+
+    cmd = apiservice_find_cmd_entry((const uint8_t *)"test.cmd_u16", 12u);
+    TEST_ASSERT_TRUE(cmd != NULL);
+    TEST_ASSERT_TRUE(cmd->cmd_fn == apiservice_test_cmd_u16);
+    TEST_ASSERT_TRUE(apiservice_find_cmd_entry(
+                         (const uint8_t *)"test.cmd_u16_u32", 16u)->cmd_fn ==
+                     apiservice_test_cmd_u16_u32);
+    TEST_ASSERT_TRUE(apiservice_find_cmd_entry(
+                         (const uint8_t *)"test.cmd_u1", 11u) == NULL);
 }
 
 /* GET */
@@ -665,33 +696,267 @@ static void test_set_unknown_path(void) {
 
 /* Other operations */
 
-static void test_cmd_returns_unknown_operation_error(void) {
-    const uint8_t with_path[] = {
-        APISERVICE_OP_CMD, 0x13, 0x09, 'a', 'p', 'p', '.', 'r', 'e', 's', 'e', 't',
-    };
-    /* A registered path, with an argument. */
-    const uint8_t with_known_path[] = {
-        APISERVICE_OP_CMD, 0x14, 0x0a,
-        't', 'e', 's', 't', '.', 'u', '8', '_', 'r', 'w',
-        APISERVICE_VALUE_TYPE_U8, 0x01, 0x05,
-    };
-    /* The rest of the message is not parsed, so it may be malformed. */
-    const uint8_t header_only[] = { APISERVICE_OP_CMD, 0x15 };
-    const uint8_t empty_path[] = { APISERVICE_OP_CMD, 0x16, 0x00 };
-    const uint8_t truncated_path[] = { APISERVICE_OP_CMD, 0x17, 0x09, 'a' };
+static void test_cmd_without_argument_answers_ok(void) {
+    uint8_t request[64];
 
     apiservice_test_use_table();
-    expect_error(with_path, sizeof(with_path),
-                 APISERVICE_ERROR_UNKNOWN_OPERATION);
-    expect_error(with_known_path, sizeof(with_known_path),
-                 APISERVICE_ERROR_UNKNOWN_OPERATION);
-    expect_error(header_only, sizeof(header_only),
-                 APISERVICE_ERROR_UNKNOWN_OPERATION);
-    expect_error(empty_path, sizeof(empty_path),
-                 APISERVICE_ERROR_UNKNOWN_OPERATION);
-    expect_error(truncated_path, sizeof(truncated_path),
-                 APISERVICE_ERROR_UNKNOWN_OPERATION);
+    expect_ok(request, make_cmd(request, 0x13, "test.cmd_none"));
+    TEST_ASSERT_EQ_INT(1u, apiservice_test_cmd_calls);
+    TEST_ASSERT_TRUE(apiservice_test_cmd_arg_null);
+    TEST_ASSERT_TRUE(apiservice_test_cmd_out_null);
+}
+
+static void test_cmd_with_argument_answers_ok(void) {
+    uint8_t request[64];
+    const uint8_t arg[] = { 0x34, 0x12 };
+
+    apiservice_test_use_table();
+    expect_ok(request,
+              make_cmd_arg(request, 0x14, "test.cmd_u16",
+                           APISERVICE_VALUE_TYPE_U16, arg, sizeof(arg)));
+    TEST_ASSERT_EQ_INT(1u, apiservice_test_cmd_calls);
+    TEST_ASSERT_TRUE(!apiservice_test_cmd_arg_null);
+    TEST_ASSERT_TRUE(apiservice_test_cmd_out_null);
+    TEST_ASSERT_EQ_INT(0x1234, apiservice_test_cmd_value);
+}
+
+static void test_cmd_with_result_answers_value(void) {
+    uint8_t request[64];
+    const uint8_t expected[] = {
+        APISERVICE_OP_VALUE, 0x15, APISERVICE_VALUE_TYPE_U32, 0x04,
+        0x78, 0x56, 0x34, 0x12,
+    };
+
+    apiservice_test_use_table();
+    apiservice_test_cmd_value = 0x12345678u;
+    assert_apiservice_response(request,
+                               make_cmd(request, 0x15, "test.cmd_u32"),
+                               expected, sizeof(expected));
+    TEST_ASSERT_EQ_INT(1u, apiservice_test_cmd_calls);
+    TEST_ASSERT_TRUE(apiservice_test_cmd_arg_null);
+    TEST_ASSERT_TRUE(!apiservice_test_cmd_out_null);
+    /* out->type is set before the command function is called. */
+    TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_U32, apiservice_test_cmd_out_type);
+}
+
+static void test_cmd_with_argument_and_result(void) {
+    uint8_t request[64];
+    const uint8_t arg[] = { 0x15, 0x00 };
+    const uint8_t expected[] = {
+        APISERVICE_OP_VALUE, 0x16, APISERVICE_VALUE_TYPE_U32, 0x04,
+        42, 0, 0, 0,
+    };
+
+    apiservice_test_use_table();
+    assert_apiservice_response(request,
+                               make_cmd_arg(request, 0x16, "test.cmd_u16_u32",
+                                            APISERVICE_VALUE_TYPE_U16,
+                                            arg, sizeof(arg)),
+                               expected, sizeof(expected));
+    TEST_ASSERT_TRUE(!apiservice_test_cmd_arg_null);
+    TEST_ASSERT_TRUE(!apiservice_test_cmd_out_null);
+}
+
+static void test_cmd_bytes_argument_and_result(void) {
+    uint8_t request[64];
+    const uint8_t arg[] = { 0x00, 0xff, 0x7f };
+    const uint8_t expected[] = {
+        APISERVICE_OP_VALUE, 0x17, APISERVICE_VALUE_TYPE_BYTES, 0x03,
+        0x00, 0xff, 0x7f,
+    };
+    const uint8_t expected_empty[] = {
+        APISERVICE_OP_VALUE, 0x18, APISERVICE_VALUE_TYPE_BYTES, 0x00,
+    };
+
+    apiservice_test_use_table();
+    assert_apiservice_response(request,
+                               make_cmd_arg(request, 0x17, "test.cmd_echo",
+                                            APISERVICE_VALUE_TYPE_BYTES,
+                                            arg, sizeof(arg)),
+                               expected, sizeof(expected));
+    /* An empty argument is an argument, not a missing one. */
+    assert_apiservice_response(request,
+                               make_cmd_arg(request, 0x18, "test.cmd_echo",
+                                            APISERVICE_VALUE_TYPE_BYTES,
+                                            NULL, 0u),
+                               expected_empty, sizeof(expected_empty));
+}
+
+/* States and commands are separate namespaces. */
+static void test_cmd_and_state_namespaces(void) {
+    uint8_t request[64];
+    const uint8_t one = 1u;
+
+    apiservice_test_use_table();
+    expect_error(request, make_cmd(request, 0x20, "no.such_path"),
+                 APISERVICE_ERROR_UNKNOWN_PATH);
+    /* CMD on a state. */
+    expect_error(request, make_cmd(request, 0x21, "test.u8_rw"),
+                 APISERVICE_ERROR_UNKNOWN_PATH);
+    expect_error(request,
+                 make_cmd_arg(request, 0x22, "test.u8_rw",
+                              APISERVICE_VALUE_TYPE_U8, &one, 1u),
+                 APISERVICE_ERROR_UNKNOWN_PATH);
+    /* GET and SET on a command. */
+    expect_get_error(0x23, "test.cmd_none", APISERVICE_ERROR_UNKNOWN_PATH);
+    expect_set_error(0x24, "test.cmd_u16", APISERVICE_VALUE_TYPE_U16,
+                     (const uint8_t[]){ 1, 0 }, 2u,
+                     APISERVICE_ERROR_UNKNOWN_PATH);
+    TEST_ASSERT_EQ_INT(0u, apiservice_test_cmd_calls);
     TEST_ASSERT_EQ_INT(1, apiservice_test_u8_rw);
+}
+
+/* test.u8_r is a read-only state and a command. */
+static void test_path_that_is_a_state_and_a_command(void) {
+    uint8_t request[64];
+    const uint8_t expected[] = {
+        APISERVICE_OP_VALUE, 0x26, APISERVICE_VALUE_TYPE_U8, 0x01, 8,
+    };
+
+    apiservice_test_use_table();
+    expect_get_value(0x25, "test.u8_r", APISERVICE_VALUE_TYPE_U8,
+                     (const uint8_t[]){ 7 }, 1u);
+    assert_apiservice_response(request, make_cmd(request, 0x26, "test.u8_r"),
+                               expected, sizeof(expected));
+    expect_get_value(0x27, "test.u8_r", APISERVICE_VALUE_TYPE_U8,
+                     (const uint8_t[]){ 8 }, 1u);
+    /* SET uses the state, which is read-only. */
+    expect_set_error(0x28, "test.u8_r", APISERVICE_VALUE_TYPE_U8,
+                     (const uint8_t[]){ 1 }, 1u,
+                     APISERVICE_ERROR_OPERATION_NOT_SUPPORTED);
+    TEST_ASSERT_EQ_INT(1u, apiservice_test_cmd_calls);
+}
+
+static void test_cmd_argument_type_mismatch(void) {
+    uint8_t request[64];
+    const uint8_t one = 1u;
+
+    apiservice_test_use_table();
+    /* An argument to a command without one. */
+    expect_error_detail(request,
+                        make_cmd_arg(request, 0x30, "test.cmd_none",
+                                     APISERVICE_VALUE_TYPE_U8, &one, 1u),
+                        APISERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
+                        "expected none, got u8");
+    /* No argument to a command with one. */
+    expect_error_detail(request, make_cmd(request, 0x31, "test.cmd_u16"),
+                        APISERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
+                        "expected u16, got none");
+    /* No implicit widening. */
+    expect_error_detail(request,
+                        make_cmd_arg(request, 0x32, "test.cmd_u16",
+                                     APISERVICE_VALUE_TYPE_U8, &one, 1u),
+                        APISERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
+                        "expected u16, got u8");
+    /* A NULL argument is decoded, so it is unsupported, not malformed. */
+    expect_error_detail(request,
+                        make_cmd_arg(request, 0x33, "test.cmd_u16",
+                                     APISERVICE_VALUE_TYPE_NULL, NULL, 0u),
+                        APISERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
+                        "expected u16, got null");
+    expect_error_detail(request,
+                        make_cmd_arg(request, 0x34, "test.cmd_u32",
+                                     APISERVICE_VALUE_TYPE_NULL, NULL, 0u),
+                        APISERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
+                        "expected none, got null");
+    TEST_ASSERT_EQ_INT(0u, apiservice_test_cmd_calls);
+}
+
+static void test_cmd_malformed(void) {
+    const uint8_t header_only[] = { APISERVICE_OP_CMD, 0x40 };
+    const uint8_t empty_path[] = { APISERVICE_OP_CMD, 0x41, 0x00 };
+    const uint8_t truncated_path[] = { APISERVICE_OP_CMD, 0x42, 0x09, 'a' };
+    const uint8_t bad_path[] = {
+        APISERVICE_OP_CMD, 0x43, 0x05, 't', 'e', 's', 't', '.',
+    };
+    /* A type code without a length. */
+    const uint8_t truncated_value[] = {
+        APISERVICE_OP_CMD, 0x44, 0x0c,
+        't', 'e', 's', 't', '.', 'c', 'm', 'd', '_', 'u', '1', '6',
+        APISERVICE_VALUE_TYPE_U16,
+    };
+    /* A u16 with a length of 1. */
+    const uint8_t wrong_length[] = {
+        APISERVICE_OP_CMD, 0x45, 0x0c,
+        't', 'e', 's', 't', '.', 'c', 'm', 'd', '_', 'u', '1', '6',
+        APISERVICE_VALUE_TYPE_U16, 0x01, 0x05,
+    };
+    const uint8_t unknown_type[] = {
+        APISERVICE_OP_CMD, 0x46, 0x0c,
+        't', 'e', 's', 't', '.', 'c', 'm', 'd', '_', 'u', '1', '6',
+        0xff, 0x00,
+    };
+    const uint8_t trailing_bytes[] = {
+        APISERVICE_OP_CMD, 0x47, 0x0c,
+        't', 'e', 's', 't', '.', 'c', 'm', 'd', '_', 'u', '1', '6',
+        APISERVICE_VALUE_TYPE_U16, 0x02, 0x05, 0x00, 0x00,
+    };
+
+    apiservice_test_use_table();
+    expect_error(header_only, sizeof(header_only),
+                 APISERVICE_ERROR_MALFORMED_MESSAGE);
+    expect_error(empty_path, sizeof(empty_path),
+                 APISERVICE_ERROR_MALFORMED_MESSAGE);
+    expect_error(truncated_path, sizeof(truncated_path),
+                 APISERVICE_ERROR_MALFORMED_MESSAGE);
+    expect_error(bad_path, sizeof(bad_path),
+                 APISERVICE_ERROR_MALFORMED_MESSAGE);
+    expect_error(truncated_value, sizeof(truncated_value),
+                 APISERVICE_ERROR_MALFORMED_MESSAGE);
+    expect_error(wrong_length, sizeof(wrong_length),
+                 APISERVICE_ERROR_MALFORMED_MESSAGE);
+    expect_error(unknown_type, sizeof(unknown_type),
+                 APISERVICE_ERROR_MALFORMED_MESSAGE);
+    expect_error(trailing_bytes, sizeof(trailing_bytes),
+                 APISERVICE_ERROR_MALFORMED_MESSAGE);
+    TEST_ASSERT_EQ_INT(0u, apiservice_test_cmd_calls);
+}
+
+static void test_cmd_function_error_is_sent_unchanged(void) {
+    uint8_t request[64];
+
+    apiservice_test_use_table();
+    apiservice_test_error_code = APISERVICE_ERROR_COMMAND_REJECTED;
+    apiservice_test_error_detail = "stop the stream first";
+    expect_error_detail(request, make_cmd(request, 0x50, "test.cmd_none"),
+                        APISERVICE_ERROR_COMMAND_REJECTED,
+                        "stop the stream first");
+    /* A command with a result answers ERROR, not VALUE. */
+    apiservice_test_error_code = APISERVICE_ERROR_BUSY;
+    apiservice_test_error_detail = NULL;
+    expect_error(request, make_cmd(request, 0x51, "test.cmd_u32"),
+                 APISERVICE_ERROR_BUSY);
+    TEST_ASSERT_EQ_INT(2u, apiservice_test_cmd_calls);
+
+    /* A detail set by a command that succeeds is not sent. */
+    apiservice_test_error_code = 0u;
+    apiservice_test_error_detail = "ignored";
+    expect_ok(request, make_cmd(request, 0x52, "test.cmd_none"));
+    apiservice_test_error_detail = NULL;
+}
+
+static void test_cmd_result_that_does_not_fit(void) {
+    uint8_t request[64];
+    uint8_t response[64];
+    size_t response_len = 0u;
+    const uint16_t request_len = make_cmd(request, 0x60, "test.cmd_string");
+
+    apiservice_test_use_table();
+    /* VALUE is the header and the TLV: 4 bytes plus the string. */
+    apiservice_test_string_len = 60u;
+    TEST_ASSERT_TRUE(apiservice_handle_request_message(
+        request, request_len, response, sizeof(response), &response_len));
+    TEST_ASSERT_EQ_INT(64u, response_len);
+    TEST_ASSERT_EQ_INT(APISERVICE_OP_VALUE, response[0]);
+
+    apiservice_test_string_len = 61u;
+    TEST_ASSERT_TRUE(apiservice_handle_request_message(
+        request, request_len, response, sizeof(response), &response_len));
+    TEST_ASSERT_EQ_INT(4u, response_len);
+    TEST_ASSERT_EQ_INT(APISERVICE_OP_ERROR, response[0]);
+    TEST_ASSERT_EQ_INT(APISERVICE_ERROR_INTERNAL_ERROR, response[2]);
+    /* The command has run. */
+    TEST_ASSERT_EQ_INT(2u, apiservice_test_cmd_calls);
 }
 
 /* The API Service task. Requests go through apiservice_submit_request() and
@@ -787,11 +1052,12 @@ static void task_get_u8(uint8_t request_id, const char *path, uint8_t value) {
 }
 
 static void test_set_response_handler_receives_the_response(void) {
-    const uint8_t cmd[] = { APISERVICE_OP_CMD, 0x9f };
+    const uint8_t unknown[] = { 0x04, 0x9f };
 
     apiservice_set_response_handler(apiservice_task_fake_response_handler);
     TEST_ASSERT_EQ_INT(0u, g_apiservice_task_fake.response_calls);
-    task_expect_error(cmd, sizeof(cmd), APISERVICE_ERROR_UNKNOWN_OPERATION);
+    task_expect_error(unknown, sizeof(unknown),
+                      APISERVICE_ERROR_UNKNOWN_OPERATION);
     TEST_ASSERT_EQ_INT(1u, g_apiservice_task_fake.response_calls);
 }
 
@@ -849,14 +1115,15 @@ static void test_task_answers_every_request_once(void) {
     uint8_t request[64];
     uint16_t request_len;
     const uint8_t too_short[] = { APISERVICE_OP_GET };
-    const uint8_t cmd[] = { APISERVICE_OP_CMD, 0xa5 };
+    const uint8_t unknown[] = { 0x04, 0xa5 };
 
     apiservice_test_use_table();
     request_len = make_get(request, 0xa3, "no.such_path");
     task_expect_error(request, request_len, APISERVICE_ERROR_UNKNOWN_PATH);
     request_len = make_get(request, 0xa4, "test.u8_rw.");
     task_expect_error(request, request_len, APISERVICE_ERROR_MALFORMED_MESSAGE);
-    task_expect_error(cmd, sizeof(cmd), APISERVICE_ERROR_UNKNOWN_OPERATION);
+    task_expect_error(unknown, sizeof(unknown),
+                      APISERVICE_ERROR_UNKNOWN_OPERATION);
     apiservice_test_error_code = APISERVICE_ERROR_BUSY;
     request_len = make_get(request, 0xa6, "test.error_fn");
     task_expect_error(request, request_len, APISERVICE_ERROR_BUSY);
@@ -1195,6 +1462,24 @@ static void test_set_that_notifies_answers_before_the_notify(void) {
     expect_notify_u8("test.u8_r", 5u);
 }
 
+static void test_cmd_that_notifies_answers_before_the_notify(void) {
+    uint8_t request[64];
+    const uint8_t expected[] = {
+        APISERVICE_OP_VALUE, 0xb1, APISERVICE_VALUE_TYPE_U8, 0x01, 8,
+    };
+
+    apiservice_test_use_table();
+    reset_notify_fake();
+    task_expect(request, make_cmd(request, 0xb1, "test.u8_r"),
+                expected, sizeof(expected));
+    TEST_ASSERT_EQ_INT(2u, g_apiservice_task_fake.order_len);
+    TEST_ASSERT_BYTES_EQ((const uint8_t *)"RN",
+                         (const uint8_t *)g_apiservice_task_fake.order, 2u);
+    /* The NOTIFY is of the state test.u8_r, read with its get function. */
+    TEST_ASSERT_EQ_INT(1u, g_apiservice_task_fake.notify_taken);
+    expect_notify_u8("test.u8_r", 8u);
+}
+
 static void test_notify_with_a_failing_get_is_dropped(void) {
     apiservice_test_use_table();
     reset_notify_fake();
@@ -1284,7 +1569,17 @@ int main(void) {
     test_set_function_error_is_sent_unchanged();
     test_set_malformed_value();
     test_set_unknown_path();
-    test_cmd_returns_unknown_operation_error();
+    test_cmd_without_argument_answers_ok();
+    test_cmd_with_argument_answers_ok();
+    test_cmd_with_result_answers_value();
+    test_cmd_with_argument_and_result();
+    test_cmd_bytes_argument_and_result();
+    test_cmd_and_state_namespaces();
+    test_path_that_is_a_state_and_a_command();
+    test_cmd_argument_type_mismatch();
+    test_cmd_malformed();
+    test_cmd_function_error_is_sent_unchanged();
+    test_cmd_result_that_does_not_fit();
     test_set_function_detail_is_sent_with_the_error();
     test_get_function_detail_is_sent_with_the_error();
     test_detail_is_ignored_on_success_and_cleared_per_request();
@@ -1309,13 +1604,14 @@ int main(void) {
     test_notify_unknown_or_unreadable_path_is_ignored();
     test_notify_stays_pending_while_the_handler_is_busy();
     test_set_that_notifies_answers_before_the_notify();
+    test_cmd_that_notifies_answers_before_the_notify();
     test_notify_with_a_failing_get_is_dropped();
     test_notify_too_large_for_a_message_is_dropped();
     test_notify_sends_every_pending_path();
     test_notify_takes_paths_in_turn();
 
     /* An empty table again answers unknown_path. */
-    apiservice_init_registry(NULL, 0u);
+    apiservice_init_registry(NULL, 0u, NULL, 0u);
     test_no_table_answers_unknown_path();
     return 0;
 }

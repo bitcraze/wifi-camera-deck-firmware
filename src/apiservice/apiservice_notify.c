@@ -11,7 +11,7 @@
 #define BITS_PER_WORD 32u
 #define NOTIFY_HEADER_SIZE 2u /* kind and path length */
 
-/* One pending flag per entry. Set from any task, taken by the API Service task,
+/* One pending flag per state entry. Set from any task, taken by the API Service task,
  * so every change of a word is made in a critical section. */
 static uint32_t s_pending[APISERVICE_NOTIFY_MAX_ENTRIES / BITS_PER_WORD];
 /* Index where apiservice_notify_take() starts looking. API Service task only. */
@@ -21,7 +21,7 @@ static uint32_t s_dropped;
 
 static size_t notifiable_count(void)
 {
-    const size_t count = apiservice_entry_count();
+    const size_t count = apiservice_state_entry_count();
 
     return count < APISERVICE_NOTIFY_MAX_ENTRIES ?
                count : APISERVICE_NOTIFY_MAX_ENTRIES;
@@ -36,19 +36,19 @@ static void set_flag(size_t index)
 
 void apiservice_notify(const char *path)
 {
-    const apiservice_entry_t *entry;
+    const apiservice_state_entry_t *entry;
     size_t index;
 
     if (path == NULL) {
         s_ignored++;
         return;
     }
-    entry = apiservice_find_entry((const uint8_t *)path, strlen(path));
+    entry = apiservice_find_state_entry((const uint8_t *)path, strlen(path));
     if (entry == NULL || entry->get_fn == NULL) {
         s_ignored++;
         return;
     }
-    index = apiservice_entry_index(entry);
+    index = apiservice_state_entry_index(entry);
     if (index >= APISERVICE_NOTIFY_MAX_ENTRIES) {
         s_ignored++;
         return;
@@ -103,7 +103,7 @@ void apiservice_notify_restore(size_t index)
 bool apiservice_notify_build(size_t index, uint8_t *message,
                                  size_t capacity, size_t *message_len)
 {
-    const apiservice_entry_t *entry = apiservice_entry_at(index);
+    const apiservice_state_entry_t *entry = apiservice_state_entry_at(index);
     apiservice_value_t value = {0};
     size_t value_len = 0u;
     uint8_t error_code;

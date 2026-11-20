@@ -10,31 +10,48 @@
                          (const uint8_t *)(actual), (length))
 
 /* The test paths, registered with the registration macros. This test is
- * linked with apiservice_table.ld, so the linker builds the entry table from
+ * linked with apiservice_table.ld, so the linker builds the entry tables from
  * these lines and from the one in apiservice_meta.c. The order here is not
- * the order of the table. */
+ * the order of the tables. */
 APISERVICE_VAR("test.u8_w", apiservice_test_u8_w, W);
 APISERVICE_VAR("test.u8_rw", apiservice_test_u8_rw, RW);
 APISERVICE_VAR("test.u8_r", apiservice_test_u8_r, R);
-APISERVICE_FN("test.u64_fn", APISERVICE_VALUE_TYPE_U64,
-           apiservice_test_get_u64, apiservice_test_set_u64);
+APISERVICE_STATE_FN("test.u64_fn", APISERVICE_VALUE_TYPE_U64,
+                    apiservice_test_get_u64, apiservice_test_set_u64);
 APISERVICE_RANGE("test.u8_range", apiservice_test_u8_range, 10, 100);
 APISERVICE_VAR("test.bool_rw", apiservice_test_bool_rw, RW);
-APISERVICE_FN("test.string_fn", APISERVICE_VALUE_TYPE_STRING,
-           apiservice_test_get_string, NULL);
+APISERVICE_STATE_FN("test.string_fn", APISERVICE_VALUE_TYPE_STRING,
+                    apiservice_test_get_string, NULL);
 APISERVICE_VAR("test.i32_rw", apiservice_test_i32_rw, RW);
 APISERVICE_RANGE("test.i16_range", apiservice_test_i16_range, -500, 500);
 APISERVICE_DEBUG(dbg_var);
-APISERVICE_FN("test.error_fn", APISERVICE_VALUE_TYPE_U8,
-           apiservice_test_get_error, apiservice_test_set_error);
-APISERVICE_FN("test.u8_notify", APISERVICE_VALUE_TYPE_U8,
-           apiservice_test_get_notify, apiservice_test_set_notify);
+APISERVICE_STATE_FN("test.error_fn", APISERVICE_VALUE_TYPE_U8,
+                    apiservice_test_get_error, apiservice_test_set_error);
+APISERVICE_STATE_FN("test.u8_notify", APISERVICE_VALUE_TYPE_U8,
+                    apiservice_test_get_notify, apiservice_test_set_notify);
 APISERVICE_VAR("test.u64_rw", apiservice_test_u64_rw, RW);
 APISERVICE_RANGE("test.i64_range", apiservice_test_i64_range,
                  INT64_C(-5000000000), INT64_C(5000000000));
 APISERVICE_STRING("test.string_rw", apiservice_test_string_rw, RW);
 APISERVICE_BYTES("test.bytes_rw", apiservice_test_bytes_rw,
                  apiservice_test_bytes_rw_len, RW);
+
+/* The commands of the hand-written command entry table. test.u8_r is also a
+ * state, registered above. */
+APISERVICE_CMD("test.u8_r", APISERVICE_CMD_NONE, APISERVICE_VALUE_TYPE_U8,
+               apiservice_test_cmd_u8_r);
+APISERVICE_CMD("test.cmd_u32", APISERVICE_CMD_NONE, APISERVICE_VALUE_TYPE_U32,
+               apiservice_test_cmd_u32);
+APISERVICE_CMD("test.cmd_u16_u32", APISERVICE_VALUE_TYPE_U16,
+               APISERVICE_VALUE_TYPE_U32, apiservice_test_cmd_u16_u32);
+APISERVICE_CMD("test.cmd_none", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE,
+               apiservice_test_cmd_none);
+APISERVICE_CMD("test.cmd_u16", APISERVICE_VALUE_TYPE_U16, APISERVICE_CMD_NONE,
+               apiservice_test_cmd_u16);
+APISERVICE_CMD("test.cmd_string", APISERVICE_CMD_NONE,
+               APISERVICE_VALUE_TYPE_STRING, apiservice_test_cmd_string);
+APISERVICE_CMD("test.cmd_echo", APISERVICE_VALUE_TYPE_BYTES,
+               APISERVICE_VALUE_TYPE_BYTES, apiservice_test_cmd_echo);
 
 /* Access of string and bytes, checked on the entry only. These are not in
  * the hand-written table. */
@@ -60,37 +77,44 @@ static int32_t s_i32;
 static uint64_t s_u64;
 static int64_t s_i64;
 
-extern const apiservice_entry_t g_apiservice_start[];
-extern const apiservice_entry_t g_apiservice_end[];
+extern const apiservice_state_entry_t g_apiservice_state_start[];
+extern const apiservice_state_entry_t g_apiservice_state_end[];
+extern const apiservice_cmd_entry_t g_apiservice_cmd_start[];
+extern const apiservice_cmd_entry_t g_apiservice_cmd_end[];
 
 static size_t table_count(void)
 {
-    return (size_t)(g_apiservice_end - g_apiservice_start);
+    return (size_t)(g_apiservice_state_end - g_apiservice_state_start);
 }
 
-static const apiservice_entry_t *find(const char *path)
+static size_t cmd_table_count(void)
 {
-    const apiservice_entry_t *entry =
-        apiservice_find_entry((const uint8_t *)path,
-                                  (uint8_t)strlen(path));
+    return (size_t)(g_apiservice_cmd_end - g_apiservice_cmd_start);
+}
+
+static const apiservice_state_entry_t *find(const char *path)
+{
+    const apiservice_state_entry_t *entry =
+        apiservice_find_state_entry((const uint8_t *)path,
+                                    (uint8_t)strlen(path));
     TEST_ASSERT_TRUE(entry != NULL);
     return entry;
 }
 
 static void test_table_has_one_entry_per_registration_with_no_gaps(void)
 {
-    const size_t bytes = (size_t)((const char *)g_apiservice_end -
-                                  (const char *)g_apiservice_start);
+    const size_t bytes = (size_t)((const char *)g_apiservice_state_end -
+                                  (const char *)g_apiservice_state_start);
 
     /* 16 registrations of the hand-written table, meta.schema_modules and
      * the 4 zz. registrations, which sort last. */
     TEST_ASSERT_EQ_INT(21u, table_count());
-    TEST_ASSERT_EQ_INT(21u * sizeof(apiservice_entry_t), bytes);
+    TEST_ASSERT_EQ_INT(21u * sizeof(apiservice_state_entry_t), bytes);
     TEST_ASSERT_EQ_INT(apiservice_test_table_count + 4u, table_count());
 
     /* A gap would show as an entry with no path or a wrong path_len. */
     for (size_t i = 0u; i < table_count(); i++) {
-        const apiservice_entry_t *entry = &g_apiservice_start[i];
+        const apiservice_state_entry_t *entry = &g_apiservice_state_start[i];
 
         TEST_ASSERT_TRUE(entry->path != NULL);
         TEST_ASSERT_EQ_INT(strlen(entry->path), entry->path_len);
@@ -101,8 +125,8 @@ static void test_table_has_one_entry_per_registration_with_no_gaps(void)
 static void test_table_is_sorted_by_path(void)
 {
     for (size_t i = 1u; i < table_count(); i++) {
-        TEST_ASSERT_TRUE(strcmp(g_apiservice_start[i - 1u].path,
-                                g_apiservice_start[i].path) < 0);
+        TEST_ASSERT_TRUE(strcmp(g_apiservice_state_start[i - 1u].path,
+                                g_apiservice_state_start[i].path) < 0);
     }
 }
 
@@ -111,8 +135,8 @@ static void test_table_is_sorted_by_path(void)
 static void test_table_matches_the_hand_written_table(void)
 {
     for (size_t i = 0u; i < apiservice_test_table_count; i++) {
-        const apiservice_entry_t *entry = &g_apiservice_start[i];
-        const apiservice_entry_t *expected = &apiservice_test_table[i];
+        const apiservice_state_entry_t *entry = &g_apiservice_state_start[i];
+        const apiservice_state_entry_t *expected = &apiservice_test_table[i];
 
         TEST_ASSERT_EQ_INT(0, strcmp(expected->path, entry->path));
         TEST_ASSERT_EQ_INT(expected->path_len, entry->path_len);
@@ -120,6 +144,66 @@ static void test_table_matches_the_hand_written_table(void)
         TEST_ASSERT_TRUE(expected->get_fn == entry->get_fn);
         TEST_ASSERT_TRUE(expected->set_fn == entry->set_fn);
     }
+}
+
+static void test_cmd_table_has_one_entry_per_registration_with_no_gaps(void)
+{
+    const size_t bytes = (size_t)((const char *)g_apiservice_cmd_end -
+                                  (const char *)g_apiservice_cmd_start);
+
+    TEST_ASSERT_EQ_INT(7u, cmd_table_count());
+    TEST_ASSERT_EQ_INT(7u * sizeof(apiservice_cmd_entry_t), bytes);
+    TEST_ASSERT_EQ_INT(apiservice_test_cmd_table_count, cmd_table_count());
+
+    /* A gap would show as an entry with no path or a wrong path_len. */
+    for (size_t i = 0u; i < cmd_table_count(); i++) {
+        const apiservice_cmd_entry_t *entry = &g_apiservice_cmd_start[i];
+
+        TEST_ASSERT_TRUE(entry->path != NULL);
+        TEST_ASSERT_EQ_INT(strlen(entry->path), entry->path_len);
+        TEST_ASSERT_TRUE(entry->cmd_fn != NULL);
+        TEST_ASSERT_TRUE(entry->ctx == NULL);
+    }
+}
+
+static void test_cmd_table_is_sorted_by_path(void)
+{
+    for (size_t i = 1u; i < cmd_table_count(); i++) {
+        TEST_ASSERT_TRUE(strcmp(g_apiservice_cmd_start[i - 1u].path,
+                                g_apiservice_cmd_start[i].path) < 0);
+    }
+}
+
+/* The macros must give the same path, types and function as the
+ * hand-written command entry table. */
+static void test_cmd_table_matches_the_hand_written_table(void)
+{
+    for (size_t i = 0u; i < apiservice_test_cmd_table_count; i++) {
+        const apiservice_cmd_entry_t *entry = &g_apiservice_cmd_start[i];
+        const apiservice_cmd_entry_t *expected = &apiservice_test_cmd_table[i];
+
+        TEST_ASSERT_EQ_INT(0, strcmp(expected->path, entry->path));
+        TEST_ASSERT_EQ_INT(expected->path_len, entry->path_len);
+        TEST_ASSERT_EQ_INT(expected->arg_type, entry->arg_type);
+        TEST_ASSERT_EQ_INT(expected->result_type, entry->result_type);
+        TEST_ASSERT_TRUE(expected->cmd_fn == entry->cmd_fn);
+    }
+}
+
+/* test.u8_r is registered both ways and is found in both tables. */
+static void test_path_in_both_tables(void)
+{
+    const apiservice_cmd_entry_t *cmd =
+        apiservice_find_cmd_entry((const uint8_t *)"test.u8_r", 9u);
+
+    TEST_ASSERT_TRUE(find("test.u8_r")->get_fn == apiservice_get_var_u8);
+    TEST_ASSERT_TRUE(cmd != NULL);
+    TEST_ASSERT_TRUE(cmd->cmd_fn == apiservice_test_cmd_u8_r);
+    /* A state only is not a command, and a command only is not a state. */
+    TEST_ASSERT_TRUE(apiservice_find_cmd_entry(
+                         (const uint8_t *)"test.u8_rw", 10u) == NULL);
+    TEST_ASSERT_TRUE(apiservice_find_state_entry(
+                         (const uint8_t *)"test.cmd_none", 13u) == NULL);
 }
 
 static void test_type_is_taken_from_the_c_type(void)
@@ -156,9 +240,9 @@ static void test_type_is_taken_from_the_c_type(void)
 
 static void test_apiservice_var_access(void)
 {
-    const apiservice_entry_t *r = find("test.u8_r");
-    const apiservice_entry_t *w = find("test.u8_w");
-    const apiservice_entry_t *rw = find("test.u8_rw");
+    const apiservice_state_entry_t *r = find("test.u8_r");
+    const apiservice_state_entry_t *w = find("test.u8_w");
+    const apiservice_state_entry_t *rw = find("test.u8_rw");
 
     TEST_ASSERT_TRUE(r->get_fn == apiservice_get_var_u8);
     TEST_ASSERT_TRUE(r->set_fn == NULL);
@@ -175,7 +259,7 @@ static void test_apiservice_var_access(void)
 
 static void test_apiservice_range(void)
 {
-    const apiservice_entry_t *entry = find("test.i16_range");
+    const apiservice_state_entry_t *entry = find("test.i16_range");
     const apiservice_range_t *range = entry->ctx;
     apiservice_value_t value = {0};
 
@@ -205,7 +289,7 @@ static void test_apiservice_range(void)
 
 static void test_apiservice_64_bit(void)
 {
-    const apiservice_entry_t *entry = find("test.u64_rw");
+    const apiservice_state_entry_t *entry = find("test.u64_rw");
     const apiservice_range_t *range;
 
     TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_U64, entry->type);
@@ -221,7 +305,7 @@ static void test_apiservice_64_bit(void)
 
 static void test_apiservice_string_and_bytes(void)
 {
-    const apiservice_entry_t *entry = find("test.string_rw");
+    const apiservice_state_entry_t *entry = find("test.string_rw");
     const apiservice_buffer_t *buffer = entry->ctx;
 
     TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_STRING, entry->type);
@@ -261,7 +345,7 @@ static void test_apiservice_string_and_bytes(void)
 
 static void test_apiservice_debug(void)
 {
-    const apiservice_entry_t *entry = find("debug.dbg_var");
+    const apiservice_state_entry_t *entry = find("debug.dbg_var");
 
     TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_U8, entry->type);
     TEST_ASSERT_TRUE(entry->get_fn == apiservice_get_var_u8);
@@ -269,9 +353,9 @@ static void test_apiservice_debug(void)
     TEST_ASSERT_TRUE(entry->ctx == &dbg_var);
 }
 
-static void test_apiservice_fn(void)
+static void test_apiservice_state_fn(void)
 {
-    const apiservice_entry_t *entry = find("test.u64_fn");
+    const apiservice_state_entry_t *entry = find("test.u64_fn");
 
     TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_U64, entry->type);
     TEST_ASSERT_TRUE(entry->get_fn == apiservice_test_get_u64);
@@ -446,24 +530,52 @@ static void test_get_and_set_through_the_handler(void)
                     5u);
 }
 
+/* CMD through the handler, with the command entry table of the linker. */
+static void test_cmd_through_the_handler(void)
+{
+    const uint8_t cmd[] = {
+        APISERVICE_OP_CMD, 0x20, 0x10,
+        't', 'e', 's', 't', '.', 'c', 'm', 'd', '_', 'u', '1', '6', '_', 'u',
+        '3', '2',
+        APISERVICE_VALUE_TYPE_U16, 0x02, 0x15, 0x00,
+    };
+    const uint8_t cmd_none[] = {
+        APISERVICE_OP_CMD, 0x21, 0x0d,
+        't', 'e', 's', 't', '.', 'c', 'm', 'd', '_', 'n', 'o', 'n', 'e',
+    };
+
+    assert_response(cmd, sizeof(cmd),
+                    (const uint8_t[]){ APISERVICE_OP_VALUE, 0x20,
+                                       APISERVICE_VALUE_TYPE_U32, 0x04,
+                                       42, 0, 0, 0 },
+                    8u);
+    assert_response(cmd_none, sizeof(cmd_none),
+                    (const uint8_t[]){ APISERVICE_OP_OK, 0x21 }, 2u);
+}
+
 int main(void)
 {
     apiservice_test_reset();
-    /* The firmware start-up call: gives the table of the linker to the
+    /* The firmware start-up call: gives the tables of the linker to the
      * registry. */
     apiservice_init();
 
     test_table_has_one_entry_per_registration_with_no_gaps();
     test_table_is_sorted_by_path();
     test_table_matches_the_hand_written_table();
+    test_cmd_table_has_one_entry_per_registration_with_no_gaps();
+    test_cmd_table_is_sorted_by_path();
+    test_cmd_table_matches_the_hand_written_table();
+    test_path_in_both_tables();
     test_type_is_taken_from_the_c_type();
     test_apiservice_var_access();
     test_apiservice_range();
     test_apiservice_64_bit();
     test_apiservice_string_and_bytes();
     test_apiservice_debug();
-    test_apiservice_fn();
+    test_apiservice_state_fn();
     test_get_and_set_through_the_handler();
     test_new_types_through_the_handler();
+    test_cmd_through_the_handler();
     return 0;
 }

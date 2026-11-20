@@ -1,14 +1,19 @@
-/* Adds the API Service entry table to the default linker script of the
+/* Adds the API Service entry tables to the default linker script of the
  * host, for every host test that links apiservice.c. Only
- * test_apiservice_macros.c uses the table. An entry is 48 bytes on a
- * 64-bit host, so the table is aligned to 8 and has no size ASSERT. */
+ * test_apiservice_macros.c uses the tables. A state entry is 48 bytes and a
+ * command entry 40 bytes on a 64-bit host, so the tables are aligned to 8
+ * and have no size ASSERT. */
 SECTIONS
 {
     .apiservice : {
         . = ALIGN(8);
-        g_apiservice_start = .;
-        KEEP(*(SORT_BY_NAME(.apiservice.*)))
-        g_apiservice_end = .;
+        g_apiservice_state_start = .;
+        KEEP(*(SORT_BY_NAME(.apiservice_state.*)))
+        g_apiservice_state_end = .;
+        . = ALIGN(8);
+        g_apiservice_cmd_start = .;
+        KEEP(*(SORT_BY_NAME(.apiservice_cmd.*)))
+        g_apiservice_cmd_end = .;
     }
 }
 INSERT AFTER .rodata;

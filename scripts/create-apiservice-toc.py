@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Write the table of contents of the API Service paths.
 
-The entries are read from the linked firmware ELF, between the symbols
-g_apiservice_start and g_apiservice_end. Each entry is listed under
-"get" if get_fn is not NULL, and under "set" if set_fn is not NULL.
+The state entries are read from the linked firmware ELF, between the symbols
+g_apiservice_state_start and g_apiservice_state_end. Each state is listed
+under "get" if get_fn is not NULL, and under "set" if set_fn is not NULL.
+
+The command entries are read between g_apiservice_cmd_start and
+g_apiservice_cmd_end. Each command is listed under "cmd" with its argument
+type and result type.
 
 The ELF is read with readelf, so only the Python standard library is needed.
 
@@ -14,18 +18,30 @@ import re
 import subprocess
 import sys
 
-START_SYMBOL = "g_apiservice_start"
-END_SYMBOL = "g_apiservice_end"
+STATE_START_SYMBOL = "g_apiservice_state_start"
+STATE_END_SYMBOL = "g_apiservice_state_end"
+CMD_START_SYMBOL = "g_apiservice_cmd_start"
+CMD_END_SYMBOL = "g_apiservice_cmd_end"
 
-# apiservice_entry_t: path, path_len, type, get_fn, set_fn, ctx.
+# apiservice_state_entry_t: path, path_len, type, get_fn, set_fn, ctx.
 # Every field takes one pointer-sized slot. The size and the field offsets are
 # checked by _Static_asserts in src/apiservice/apiservice_registry.c.
-ENTRY_FIELDS = 6
+STATE_ENTRY_FIELDS = 6
 FIELD_PATH = 0
 FIELD_PATH_LEN = 1
 FIELD_TYPE = 2
 FIELD_GET_FN = 3
 FIELD_SET_FN = 4
+
+# apiservice_cmd_entry_t: path, path_len, arg_type and result_type, cmd_fn,
+# ctx. arg_type and result_type are the first two bytes of slot 2, every other
+# field takes one pointer-sized slot. Checked by _Static_asserts in
+# src/apiservice/apiservice_registry.c.
+CMD_ENTRY_FIELDS = 5
+FIELD_ARG_RESULT_TYPE = 2
+
+# APISERVICE_CMD_NONE: a command without an argument or without a result.
+CMD_NONE = 0xff
 
 # Width of the hex columns in a line of "readelf -x": four groups of 8 digits.
 HEX_AREA_WIDTH = 35
@@ -137,30 +153,45 @@ class Memory:
         return self.contents[name]
 
 
-def read_entries(readelf, elf):
-    """Return a list of (path, type name, has get, has set)."""
-    pointer_size, byte_order = read_header(readelf, elf)
-    symbols = read_symbols(readelf, elf, [START_SYMBOL, END_SYMBOL])
-    start = symbols[START_SYMBOL]
-    end = symbols[END_SYMBOL]
+def read_table(readelf, elf, memory, pointer_size, start_symbol, end_symbol,
+               fields, kind):
+    """Return the bytes of one entry table and the size of an entry."""
+    symbols = read_symbols(readelf, elf, [start_symbol, end_symbol])
+    start = symbols[start_symbol]
+    end = symbols[end_symbol]
 
-    entry_size = ENTRY_FIELDS * pointer_size
+    entry_size = fields * pointer_size
     if end < start or (end - start) % entry_size != 0:
-        raise TocError(f"the entry table is {end - start} bytes, which is not "
-                       f"a multiple of the entry size {entry_size}")
+        raise TocError(f"the {kind} entry table is {end - start} bytes, which "
+                       f"is not a multiple of the entry size {entry_size}")
 
-    memory = Memory(readelf, elf)
     table = memory.read(start, end - start) if end > start else b""
+    return table, entry_size
 
-    entries = []
+
+def read_entries(readelf, elf):
+    """Return (states, commands).
+
+    states is a list of (path, type name, has get, has set), commands a list
+    of (path, argument type name, result type name)."""
+    pointer_size, byte_order = read_header(readelf, elf)
+    memory = Memory(readelf, elf)
+
+    def field(table, offset, index):
+        begin = offset + index * pointer_size
+        return int.from_bytes(table[begin:begin + pointer_size], byte_order)
+
+    def path_of(table, offset):
+        path_len = field(table, offset, FIELD_PATH_LEN)
+        return memory.read(field(table, offset, FIELD_PATH),
+                           path_len).decode("ascii")
+
+    table, entry_size = read_table(readelf, elf, memory, pointer_size,
+                                   STATE_START_SYMBOL, STATE_END_SYMBOL,
+                                   STATE_ENTRY_FIELDS, "state")
+    states = []
     for offset in range(0, len(table), entry_size):
-        def field(index):
-            begin = offset + index * pointer_size
-            return int.from_bytes(table[begin:begin + pointer_size],
-                                  byte_order)
-
-        path_len = field(FIELD_PATH_LEN)
-        path = memory.read(field(FIELD_PATH), path_len).decode("ascii")
+        path = path_of(table, offset)
         # type is a uint8_t at the start of its slot.
         type_offset = offset + FIELD_TYPE * pointer_size
         if byte_order == "big":
@@ -169,9 +200,30 @@ def read_entries(readelf, elf):
         if type_code not in TYPE_NAMES:
             raise TocError(f"path '{path}' has unknown type code "
                            f"0x{type_code:02x}")
-        entries.append((path, TYPE_NAMES[type_code],
-                        field(FIELD_GET_FN) != 0, field(FIELD_SET_FN) != 0))
-    return entries
+        states.append((path, TYPE_NAMES[type_code],
+                       field(table, offset, FIELD_GET_FN) != 0,
+                       field(table, offset, FIELD_SET_FN) != 0))
+
+    table, entry_size = read_table(readelf, elf, memory, pointer_size,
+                                   CMD_START_SYMBOL, CMD_END_SYMBOL,
+                                   CMD_ENTRY_FIELDS, "command")
+    commands = []
+    for offset in range(0, len(table), entry_size):
+        path = path_of(table, offset)
+        # arg_type and result_type are two uint8_t at the start of their slot.
+        type_offset = offset + FIELD_ARG_RESULT_TYPE * pointer_size
+        names = []
+        for name, code in (("argument", table[type_offset]),
+                           ("result", table[type_offset + 1])):
+            if code == CMD_NONE:
+                names.append("none")
+            elif code in TYPE_NAMES:
+                names.append(TYPE_NAMES[code])
+            else:
+                raise TocError(f"command '{path}' has unknown {name} type "
+                               f"code 0x{code:02x}")
+        commands.append((path, names[0], names[1]))
+    return states, commands
 
 
 def format_operation(name, entries):
@@ -185,12 +237,26 @@ def format_operation(name, entries):
     return "\n".join(lines) + "\n"
 
 
-def format_toc(entries):
-    get = [(path, type_name) for path, type_name, has_get, _ in entries
+def format_commands(commands):
+    if not commands:
+        return "cmd: []\n"
+    lines = ["cmd:"]
+    # Paths only hold [A-Za-z0-9_.], and '.' sorts first in ASCII.
+    for path, arg, result in sorted(commands):
+        lines.append(f'  - path: "{path}"')
+        lines.append(f'    arg: "{arg}"')
+        lines.append(f'    result: "{result}"')
+    return "\n".join(lines) + "\n"
+
+
+def format_toc(states, commands):
+    get = [(path, type_name) for path, type_name, has_get, _ in states
            if has_get]
-    set_ = [(path, type_name) for path, type_name, _, has_set in entries
+    set_ = [(path, type_name) for path, type_name, _, has_set in states
             if has_set]
-    return format_operation("get", get) + "\n" + format_operation("set", set_)
+    return (format_operation("get", get) + "\n" +
+            format_operation("set", set_) + "\n" +
+            format_commands(commands))
 
 
 def main(argv):
@@ -200,13 +266,14 @@ def main(argv):
         return 2
     readelf, elf, output = argv[1:]
     try:
-        entries = read_entries(readelf, elf)
+        states, commands = read_entries(readelf, elf)
     except (TocError, UnicodeDecodeError, OSError) as error:
         print(f"error: API Service toc: {error}", file=sys.stderr)
         return 1
     with open(output, "w", encoding="ascii") as file:
-        file.write(format_toc(entries))
-    print(f"API Service toc: {len(entries)} entries written to {output}")
+        file.write(format_toc(states, commands))
+    print(f"API Service toc: {len(states)} states and {len(commands)} "
+          f"commands written to {output}")
     return 0
 
 

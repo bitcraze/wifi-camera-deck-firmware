@@ -3,7 +3,7 @@
 #include "apiservice.h"
 
 /* Test paths of the API Service host tests. The variables and functions
- * here back both the hand-written entry table below and the registrations in
+ * here back both the hand-written entry tables below and the registrations in
  * test_apiservice_macros.c. */
 
 extern uint8_t apiservice_test_u8_rw;
@@ -51,10 +51,45 @@ uint8_t apiservice_test_set_error(void *ctx, const apiservice_value_t *in);
 uint8_t apiservice_test_get_notify(const void *ctx, apiservice_value_t *out);
 uint8_t apiservice_test_set_notify(void *ctx, const apiservice_value_t *in);
 
-extern const apiservice_entry_t apiservice_test_table[];
+/* Commands. Every command function counts the call, records whether arg and
+ * out were NULL and the type of out, and gives apiservice_test_error_detail
+ * and returns apiservice_test_error_code like the functions of
+ * test.error_fn. On success:
+ * - test.cmd_none (none, none) does nothing else.
+ * - test.cmd_u16 (u16, none) stores the argument in apiservice_test_cmd_value.
+ * - test.cmd_u32 (none, u32) returns apiservice_test_cmd_value.
+ * - test.cmd_u16_u32 (u16, u32) returns twice the argument.
+ * - test.cmd_echo (bytes, bytes) returns the argument.
+ * - test.cmd_string (none, string) returns the string of test.string_fn.
+ * - test.u8_r (none, u8), also a state, adds one to the state, notifies it
+ *   and returns the new value. */
+extern unsigned int apiservice_test_cmd_calls;
+extern bool apiservice_test_cmd_arg_null;
+extern bool apiservice_test_cmd_out_null;
+extern uint8_t apiservice_test_cmd_out_type;
+extern uint32_t apiservice_test_cmd_value;
+
+uint8_t apiservice_test_cmd_none(void *ctx, const apiservice_value_t *arg,
+                                 apiservice_value_t *out);
+uint8_t apiservice_test_cmd_u16(void *ctx, const apiservice_value_t *arg,
+                                apiservice_value_t *out);
+uint8_t apiservice_test_cmd_u32(void *ctx, const apiservice_value_t *arg,
+                                apiservice_value_t *out);
+uint8_t apiservice_test_cmd_u16_u32(void *ctx, const apiservice_value_t *arg,
+                                    apiservice_value_t *out);
+uint8_t apiservice_test_cmd_echo(void *ctx, const apiservice_value_t *arg,
+                                 apiservice_value_t *out);
+uint8_t apiservice_test_cmd_string(void *ctx, const apiservice_value_t *arg,
+                                   apiservice_value_t *out);
+uint8_t apiservice_test_cmd_u8_r(void *ctx, const apiservice_value_t *arg,
+                                 apiservice_value_t *out);
+
+extern const apiservice_state_entry_t apiservice_test_table[];
 extern const size_t apiservice_test_table_count;
+extern const apiservice_cmd_entry_t apiservice_test_cmd_table[];
+extern const size_t apiservice_test_cmd_table_count;
 
 /* Set every variable above to its start value. */
 void apiservice_test_reset(void);
-/* Reset the variables and give the hand-written table to the registry. */
+/* Reset the variables and give the hand-written tables to the registry. */
 void apiservice_test_use_table(void);

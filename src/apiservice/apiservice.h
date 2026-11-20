@@ -20,20 +20,21 @@
  * negotiates a payload larger than this. */
 #define APISERVICE_MAX_MESSAGE_BYTES 64u
 
-/* Registration macros. Use one of these at file scope to register a path. */
+/* Registration macros. Use one of these at file scope to register a state
+ * or a command. */
 
-/* Get and set functions written for this entry. Pass NULL for a function
- * that the entry does not have. */
-#define APISERVICE_FN(path_, type_, get, set)                                     \
-    APISERVICE(path_, type_, get, set, NULL)
+/* Get and set functions written for this state. Pass NULL for a function
+ * that the state does not have. */
+#define APISERVICE_STATE_FN(path_, type_, get, set)                               \
+    APISERVICE_STATE_ENTRY(path_, type_, get, set, NULL)
 
 /* A plain variable. access is R, W or RW. A 64-bit variable is copied
  * inside a critical section, and its owner accesses it only inside one. */
 #define APISERVICE_VAR(path_, var_, access_)                                      \
-    APISERVICE(path_, APISERVICE_TYPE_OF(var_),                               \
-               APISERVICE_GET_IF_##access_(APISERVICE_VAR_GET_FN_OF(var_)), \
-               APISERVICE_SET_IF_##access_(APISERVICE_VAR_SET_FN_OF(var_)), \
-               &(var_))
+    APISERVICE_STATE_ENTRY(path_, APISERVICE_TYPE_OF(var_),                       \
+        APISERVICE_GET_IF_##access_(APISERVICE_VAR_GET_FN_OF(var_)),              \
+        APISERVICE_SET_IF_##access_(APISERVICE_VAR_SET_FN_OF(var_)),              \
+        &(var_))
 
 /* A variable with a range check on SET. The path is read-write. Not for a
  * uint64_t variable. */
@@ -55,17 +56,26 @@
 /* A variable for development, read-write, under the path debug.<var>. */
 #define APISERVICE_DEBUG(var_) APISERVICE_VAR("debug." #var_, var_, RW)
 
+/* A command function, invoked with CMD. arg_type is the value type code of
+ * the argument and result_type the value type code of the result, written as
+ * the full constant, e.g. APISERVICE_VALUE_TYPE_U16. Pass APISERVICE_CMD_NONE
+ * for a command without an argument, or for a command that answers OK. */
+#define APISERVICE_CMD(path_, arg_type_, result_type_, fn_)                        \
+    APISERVICE_CMD_ENTRY(path_, arg_type_, result_type_, fn_, NULL)
+
 /**
- * @brief Give a reason for the error that a get or set function returns.
+ * @brief Give a reason for the error that a get, set or command function
+ * returns.
  *
- * Call it from a get or set function, just before it returns an error code.
+ * Call it from a get, set or command function, just before it returns an
+ * error code.
  * The text is sent as the detail of the ERROR response, so the client can
  * show why the request failed. It is formatted like printf() and cut to
  * fit in the response (60 bytes with the 64-byte message limit), never
  * inside a UTF-8 character.
  *
  * The detail is cleared before each request. It is ignored when the function
- * returns 0, and a call outside a get or set function does nothing.
+ * returns 0, and a call outside a get, set or command function does nothing.
  *
  * Example: apiservice_error_detail("stop the stream first");
  *
@@ -85,10 +95,12 @@ void apiservice_error_detail(const char *fmt, ...)
  *
  * A SET does not notify its own path: the OK confirms it. A set function that
  * changes other paths, or stores another value than the one it received,
- * calls this function for those paths. The NOTIFY messages are sent after
- * the response to the SET.
+ * calls this function for those paths. A command function calls it for the
+ * states it changes. The NOTIFY messages are sent after the response to the
+ * SET or CMD.
  *
- * A path that is unknown or not readable is ignored.
+ * Only states are notified. A path that is not a state, or not readable, is
+ * ignored.
  *
  * @param path The path, for example "stream.fps_max".
  */
@@ -185,11 +197,13 @@ bool apiservice_submit_request(const uint8_t *request,
  * @brief Handle one request message and write the response message.
  *
  * Supported request types:
- * - GET: read the value of a path. The response is VALUE.
- * - SET: write a value to a path. The response is OK.
+ * - GET: read the value of a state. The response is VALUE.
+ * - SET: write a value to a state. The response is OK.
+ * - CMD: invoke a command, with or without an argument. The response is OK
+ *   for a command without a result type, otherwise VALUE.
  *
- * Any other request type, including CMD, gets an ERROR response. So does a
- * GET or SET request that fails.
+ * Any other request type gets an ERROR response. So does a request that
+ * fails.
  *
  * @param request           Buffer holding the encoded request.
  * @param request_len       Length of request in bytes.
