@@ -127,7 +127,8 @@ bool apiservice_notify_build(size_t index, uint8_t *message,
             &value, &message[NOTIFY_HEADER_SIZE + entry->path_len],
             capacity - NOTIFY_HEADER_SIZE - entry->path_len, &value_len)) {
         s_dropped++;
-        printf("[APISERVICE] NOTIFY %s dropped: too large\r\n", entry->path);
+        printf("[APISERVICE] NOTIFY %s dropped: could not be encoded\r\n",
+               entry->path);
         return false;
     }
 

@@ -30,8 +30,9 @@ pre-contract implementation marker used during bring-up. A peer must not treat
 The current Camera Deck firmware advertises `bitcraze.api` as version `0.0`
 while it implements only a bring-up subset of this document. In particular, a
 `0.0` implementation is not required to provide all stable v1 behavior such as
-full UTF-8 string validation, the complete stable error taxonomy,
-notifications, or full path/value validation.
+the complete stable error taxonomy, notifications, or full path/value
+validation. Strings are an exception: `0.0` validates them in full, as UTF-8
+without NUL bytes.
 
 Scope of `bitcraze.api` version `0.0`:
 

@@ -3,6 +3,7 @@
 #include "apiservice_task_fake.h"
 #include "apiservice_test_table.h"
 #include "apiservice.h"
+#include "apiservice_error.h"
 #include "apiservice_notify.h"
 #include "apiservice_registry.h"
 #include "apiservice_value.h"
@@ -1658,6 +1659,153 @@ static void test_notify_takes_paths_in_turn(void) {
     TEST_ASSERT_TRUE(!apiservice_notify_take(&third));
 }
 
+/* String validation */
+
+#define INVALID_STRING_DETAIL "string has NUL or invalid UTF-8"
+
+typedef struct {
+    uint8_t bytes[6];
+    uint8_t len;
+} string_case_t;
+
+static void test_string_validation_accepts_well_formed_utf8(void) {
+    static const string_case_t cases[] = {
+        { { 'a' }, 1u },
+        { { 0x7f }, 1u },
+        { { 0xc2, 0x80 }, 2u },                     /* U+0080 */
+        { { 0xc3, 0xa5, 0xc3, 0xa4, 0xc3, 0xb6 }, 6u }, /* åäö */
+        { { 0xdf, 0xbf }, 2u },                     /* U+07FF */
+        { { 0xe0, 0xa0, 0x80 }, 3u },               /* U+0800 */
+        { { 0xe2, 0x82, 0xac }, 3u },               /* U+20AC */
+        { { 0xed, 0x9f, 0xbf }, 3u },               /* U+D7FF */
+        { { 0xee, 0x80, 0x80 }, 3u },               /* U+E000 */
+        { { 0xef, 0xbf, 0xbf }, 3u },               /* U+FFFF */
+        { { 0xf0, 0x90, 0x80, 0x80 }, 4u },         /* U+10000 */
+        { { 0xf0, 0x9f, 0x98, 0x80 }, 4u },         /* U+1F600 */
+        { { 0xf4, 0x8f, 0xbf, 0xbf }, 4u },         /* U+10FFFF */
+    };
+
+    TEST_ASSERT_TRUE(apiservice_string_is_valid(NULL, 0u));
+    for (size_t i = 0u; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        TEST_ASSERT_TRUE(apiservice_string_is_valid(cases[i].bytes,
+                                                    cases[i].len));
+    }
+}
+
+static void test_string_validation_rejects_malformed_utf8(void) {
+    static const string_case_t cases[] = {
+        { { 0x00 }, 1u },                   /* NUL */
+        { { 'a', 0x00, 'b' }, 3u },         /* embedded NUL */
+        { { 0x80 }, 1u },                   /* stray continuation */
+        { { 0xbf }, 1u },
+        { { 'a', 0x80 }, 2u },
+        { { 0xc0, 0x80 }, 2u },             /* overlong NUL */
+        { { 0xc1, 0xbf }, 2u },             /* overlong */
+        { { 0xe0, 0x80, 0x80 }, 3u },
+        { { 0xe0, 0x9f, 0xbf }, 3u },
+        { { 0xf0, 0x80, 0x80, 0x80 }, 4u },
+        { { 0xf0, 0x8f, 0xbf, 0xbf }, 4u },
+        { { 0xed, 0xa0, 0x80 }, 3u },       /* U+D800 */
+        { { 0xed, 0xbf, 0xbf }, 3u },       /* U+DFFF */
+        { { 0xf4, 0x90, 0x80, 0x80 }, 4u }, /* U+110000 */
+        { { 0xf5, 0x80, 0x80, 0x80 }, 4u },
+        { { 0xfe }, 1u },
+        { { 0xff }, 1u },
+        { { 0xe5 }, 1u },                   /* Latin-1 å */
+        { { 0xc2 }, 1u },                   /* truncated */
+        { { 0xe2, 0x82 }, 2u },
+        { { 0xf0, 0x9f, 0x98 }, 3u },
+        { { 0xc2, 'a' }, 2u },              /* bad continuation */
+        { { 0xe2, 0x82, 'a' }, 3u },
+        { { 0xf0, 0x9f, 0x98, 'a' }, 4u },
+    };
+
+    TEST_ASSERT_TRUE(!apiservice_string_is_valid(NULL, 1u));
+    for (size_t i = 0u; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        TEST_ASSERT_TRUE(!apiservice_string_is_valid(cases[i].bytes,
+                                                     cases[i].len));
+    }
+}
+
+static void test_set_and_cmd_reject_an_invalid_string(void) {
+    static const uint8_t invalid[] = { 0xe5 };
+    static const uint8_t aao[] = { 0xc3, 0xa5, 0xc3, 0xa4, 0xc3, 0xb6 };
+    uint8_t request[64];
+
+    apiservice_test_use_table();
+    expect_set_ok(0xc0, "test.string_rw", APISERVICE_VALUE_TYPE_STRING,
+                  aao, sizeof(aao));
+    expect_get_value(0xc1, "test.string_rw", APISERVICE_VALUE_TYPE_STRING,
+                     aao, sizeof(aao));
+
+    /* The stored value is unchanged. */
+    expect_set_error(0xc2, "test.string_rw", APISERVICE_VALUE_TYPE_STRING,
+                     invalid, sizeof(invalid),
+                     APISERVICE_ERROR_MALFORMED_MESSAGE);
+    expect_get_value(0xc3, "test.string_rw", APISERVICE_VALUE_TYPE_STRING,
+                     aao, sizeof(aao));
+
+    /* The command is not called. */
+    expect_error(request,
+                 make_cmd_arg(request, 0xc4, "test.cmd_none",
+                              APISERVICE_VALUE_TYPE_STRING,
+                              invalid, sizeof(invalid)),
+                 APISERVICE_ERROR_MALFORMED_MESSAGE);
+    TEST_ASSERT_EQ_INT(0u, apiservice_test_cmd_calls);
+}
+
+static void test_get_and_cmd_do_not_send_an_invalid_string(void) {
+    static const uint8_t with_nul[] = { 'a', 0x00, 'b' };
+    static const uint8_t invalid[] = { 'a', 0xff };
+    uint8_t request[64];
+
+    apiservice_test_use_table();
+    apiservice_test_set_string(with_nul, sizeof(with_nul));
+    expect_error_detail(request, make_get(request, 0xc5, "test.string_fn"),
+                        APISERVICE_ERROR_INTERNAL_ERROR, INVALID_STRING_DETAIL);
+    expect_error_detail(request, make_cmd(request, 0xc6, "test.cmd_string"),
+                        APISERVICE_ERROR_INTERNAL_ERROR, INVALID_STRING_DETAIL);
+
+    apiservice_test_set_string(invalid, sizeof(invalid));
+    expect_error_detail(request, make_get(request, 0xc7, "test.string_fn"),
+                        APISERVICE_ERROR_INTERNAL_ERROR, INVALID_STRING_DETAIL);
+    expect_error_detail(request, make_cmd(request, 0xc8, "test.cmd_string"),
+                        APISERVICE_ERROR_INTERNAL_ERROR, INVALID_STRING_DETAIL);
+
+    /* Invalid bytes that the owner put in an APISERVICE_STRING array. */
+    apiservice_test_string_rw[0] = (char)0xff;
+    apiservice_test_string_rw[1] = '\0';
+    expect_error_detail(request, make_get(request, 0xc9, "test.string_rw"),
+                        APISERVICE_ERROR_INTERNAL_ERROR, INVALID_STRING_DETAIL);
+}
+
+static void test_notify_with_an_invalid_string_is_dropped(void) {
+    static const uint8_t invalid[] = { 0xc0, 0x80 };
+
+    apiservice_test_use_table();
+    reset_notify_fake();
+
+    apiservice_test_set_string(invalid, sizeof(invalid));
+    apiservice_notify("test.string_fn");
+    apiservice_task_fake_run_until_blocked();
+    TEST_ASSERT_EQ_INT(1u, apiservice_notify_get_dropped());
+    TEST_ASSERT_EQ_INT(0u, g_apiservice_task_fake.notify_calls);
+}
+
+static void test_error_detail_with_invalid_utf8_is_empty(void) {
+    const uint8_t *detail = NULL;
+
+    apiservice_error_detail_begin();
+    apiservice_error_detail("value %s", "\xff");
+    TEST_ASSERT_EQ_INT(0u, apiservice_error_detail_get(&detail));
+
+    /* A valid detail is kept. */
+    apiservice_error_detail("v\xc3\xa4rde");
+    TEST_ASSERT_EQ_INT(6u, apiservice_error_detail_get(&detail));
+    TEST_ASSERT_BYTES_EQ((const uint8_t *)"v\xc3\xa4rde", detail, 6u);
+    apiservice_error_detail_end();
+}
+
 int main(void) {
     /* Must run first: the registry has not been given a table yet. */
     test_no_table_answers_unknown_path();
@@ -1736,6 +1884,13 @@ int main(void) {
     test_notify_null_value();
     test_notify_sends_every_pending_path();
     test_notify_takes_paths_in_turn();
+
+    test_string_validation_accepts_well_formed_utf8();
+    test_string_validation_rejects_malformed_utf8();
+    test_set_and_cmd_reject_an_invalid_string();
+    test_get_and_cmd_do_not_send_an_invalid_string();
+    test_notify_with_an_invalid_string_is_dropped();
+    test_error_detail_with_invalid_utf8_is_empty();
 
     /* An empty table again answers unknown_path. */
     apiservice_init_registry(NULL, 0u, NULL, 0u);

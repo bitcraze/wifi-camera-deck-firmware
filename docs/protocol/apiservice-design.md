@@ -210,6 +210,7 @@ flowchart TB
     CS -.-> REG
     CS -.-> ERR
     ERR -.-> CS
+    ERR -.-> VAL
     CS -.-> NOTIFY
     NOTIFY -.-> CS
     NOTIFY -.-> REG
@@ -258,7 +259,8 @@ flowchart LR
     CS -.->|"notify handler<br/>(uartruntime_submit_apiservice_notify)"| RTT
     MAIN -->|"apiservice_init()<br/>apiservice_start()<br/>apiservice_set_response_handler()<br/>apiservice_set_notify_handler()"| CS
 
-    CS -->|"apiservice_decode_value()<br/>apiservice_encode_value()"| VAL
+    CS -->|"apiservice_decode_value()<br/>apiservice_encode_value()<br/>apiservice_string_is_valid()"| VAL
+    ERR -->|"apiservice_string_is_valid()"| VAL
     CS -->|"apiservice_find_state_entry()<br/>apiservice_find_cmd_entry()"| REG
     CS -->|"apiservice_init_registry()"| REG
     CS -->|"apiservice_error_detail_begin()<br/>apiservice_error_detail_end()<br/>apiservice_error_detail_get()<br/>apiservice_utf8_prefix_len()<br/>apiservice_error_detail()"| ERR
@@ -707,12 +709,45 @@ bool apiservice_decode_value(const uint8_t *msg, size_t msg_len,
                                  size_t *offset, apiservice_value_t *out);
 bool apiservice_encode_value(const apiservice_value_t *value,
                                  uint8_t *buf, size_t capacity, size_t *len);
+bool apiservice_string_is_valid(const uint8_t *data, size_t len);
 ```
 
 Decoding validates the value as described in
 [Value encoding](common/apiservice.md#value-encoding) and converts
 little-endian integers. Encoding does the reverse. The GET and SET handlers
 only work with `apiservice_value_t` and do not depend on specific types.
+
+#### String validation
+
+`apiservice_string_is_valid()` is the one check of string content. It returns
+`true` if `data` is well-formed UTF-8 without a NUL byte. An empty string is
+valid, and `data` that is `NULL` with a `len` above 0 is not. Well-formed
+UTF-8 excludes:
+
+- stray continuation bytes and truncated sequences,
+- overlong encodings,
+- the surrogates U+D800 to U+DFFF,
+- code points above U+10FFFF.
+
+The check is used in both directions:
+
+| Where | On an invalid string |
+| --- | --- |
+| `apiservice_decode_value()`: `SET` value and `CMD` argument | `ERROR malformed_message`. The get, set or command function is not called. |
+| `apiservice_encode_value()`, from `write_value()`: `VALUE` of `GET` and `CMD` | `ERROR internal_error` with the detail `string has NUL or invalid UTF-8`. |
+| `apiservice_encode_value()`, from `apiservice_notify_build()`: `NOTIFY` | The notification is dropped, counted and printed on the console, see [Notification design](#notification-design). |
+| `apiservice_error_detail()`: `ERROR.detail` | The detail is sent empty, see [Error detail](#error-detail). |
+
+An invalid string on the way out is a fault in the firmware, since every
+string that comes in has been checked. It is therefore `internal_error`, and
+nothing that is not valid according to the protocol leaves the deck.
+
+The encoder only returns `false`, and does not set the detail, so that
+`apiservice_value` depends on no other unit. When encoding fails for a string,
+`write_value()` calls `apiservice_string_is_valid()` to tell an invalid string
+from one that does not fit, and sets the detail only for an invalid string.
+
+`BYTES` values are opaque and are not checked.
 
 #### Value type codes
 
@@ -750,8 +785,8 @@ answered with `OK`.
    write-only paths.
 3. Set `out.type` to the entry's type and call `get_fn(entry->ctx, &out)`. A
    non-zero return is sent as `ERROR` with that code.
-4. Encode the value. If it does not fit in the response buffer →
-   `ERROR internal_error`.
+4. Encode the value. If it does not fit in the response buffer, or is a string
+   that fails [string validation](#string-validation) → `ERROR internal_error`.
 5. Send `VALUE`.
 
 An `ERROR` response is 4 bytes, and the smallest payload that a Link can
@@ -790,7 +825,8 @@ is established again.
    `APISERVICE_CMD_NONE`, and `out` is `NULL` when `result_type` is
    `APISERVICE_CMD_NONE`. A non-zero return is sent as `ERROR` with that code.
 4. If `result_type` is `APISERVICE_CMD_NONE`, send `OK`.
-5. Otherwise, encode the value. If it does not fit in the response buffer →
+5. Otherwise, encode the value. If it does not fit in the response buffer, or
+   is a string that fails [string validation](#string-validation) →
    `ERROR internal_error`. Send `VALUE`.
 
 The CMD handler only looks in the command entry table, and the GET and SET
@@ -835,6 +871,10 @@ if (streaming) {
   `APISERVICE_ERROR_DETAIL_MAX_BYTES` (60) bytes, which is what fits in an
   `ERROR` with the 64-byte message limit. Longer text is cut, and never inside a
   UTF-8 character.
+- After the cut, `apiservice_error_detail()` checks the text with
+  [`apiservice_string_is_valid()`](#string-validation). Text that fails, for
+  example from a `%s` of raw data, is discarded and the detail is sent empty,
+  which the protocol allows. The error code is still sent.
 - `apiservice_handle_request_message()` clears the detail before and after
   each request, so a detail is only sent with the request that set it.
 - `write_error()` sends the detail with every `ERROR`, cut to the response
@@ -890,9 +930,11 @@ static uint8_t set_resolution(void *ctx, const apiservice_value_t *in)
   cannot keep the others waiting.
 - The flag is cleared before the value is read, so a change during the read
   sets it again and is not lost.
-- A get function that fails, or a value that does not fit in
-  `APISERVICE_MAX_MESSAGE_BYTES`, drops that notification. It is counted
-  in `apiservice_notify_get_dropped()` and printed on the console. A get
+- A get function that fails, a value that does not fit in
+  `APISERVICE_MAX_MESSAGE_BYTES`, or a string that fails
+  [string validation](#string-validation) drops that notification. It is
+  counted in `apiservice_notify_get_dropped()` and printed on the console,
+  with a message that says the value could not be encoded. A get
   function that runs for a `NOTIFY` runs outside a request, so an
   [error detail](#error-detail) that it sets is discarded; only the error code
   is printed.
@@ -1370,6 +1412,8 @@ and host tests:
 | The longest error detail fills an `ERROR` response with the message limit | Compile time | `_Static_assert` in `apiservice.c` that `APISERVICE_ERROR_DETAIL_MAX_BYTES` is `APISERVICE_MAX_MESSAGE_BYTES` minus the four bytes before the detail |
 | The [error detail](#error-detail) is sent with the error of a get or set function, is ignored on success and outside a request, and is cleared per request | Host test | Get and set functions that set a detail and return an error code or `0` |
 | The error detail is cut to 60 bytes and to the response capacity, never inside a UTF-8 character | Host test | Long details, with multi-byte characters at the cut, and responses with a small capacity |
+| [String validation](#string-validation) accepts well-formed UTF-8 and rejects NUL, stray and truncated sequences, overlong encodings, surrogates and code points above U+10FFFF | Host test | A table of valid and invalid byte sequences, including the boundary code points |
+| An invalid string gives the specified result in each direction | Host test | `SET` value and `CMD` argument, `GET` and `CMD` result, `NOTIFY` and `ERROR.detail` |
 
 The build step is a shell script, `scripts/check-apiservice-paths.sh`. It runs as
 a pre-link command in the project's `CMakeLists.txt`, just before the firmware
@@ -1674,8 +1718,11 @@ String:
   array unchanged.
 - The capacity is at most 256, so the longest string, 255 bytes, fits in the
   one-byte length field.
-- SET does not check that the data is UTF-8, in line with the `0.0`
-  decoder, which only rejects NUL bytes in a string.
+- The decoder has already checked a SET value, see
+  [String validation](#string-validation), so the set function stores only
+  valid strings.
+- GET sends the bytes that the owner put in the array. If they are not valid
+  UTF-8, the encoder refuses them and GET gives `ERROR internal_error`.
 
 Bytes:
 
@@ -2166,8 +2213,12 @@ firmware. The two paths are examples and are not registered in version `0.0`.
   string and bytes, `data` must point to storage that is still valid after the
   function returns, such as a `static` array. The handler copies the bytes into
   the response after the call.
-- The set function receives a value that already has the entry's type. It only
-  has to check the range and meaning.
+- A string that a get function hands out must be UTF-8 without NUL bytes, and
+  `len` must not include a terminator. Otherwise the client gets
+  `ERROR internal_error`, see [String validation](#string-validation).
+- The set function receives a value that already has the entry's type, and a
+  string is already valid UTF-8 without NUL bytes. It only has to check the
+  range and meaning.
 - A function is synchronous: it returns when the operation is complete, and
   its return value is the result that is sent to the client. A set function
   that writes to a device, for example over I2C, returns `0` only when the
@@ -2275,8 +2326,10 @@ registers is decided separately.
   range and meaning. It is `NULL` for a command without an argument.
 - `out` already has `out->type` set to the result type, and the function only
   fills in the value, as a get function does. For string and bytes, `data`
-  must point to storage that is still valid after the function returns. `out`
-  is `NULL` for a command without a result.
+  must point to storage that is still valid after the function returns. A
+  string must be UTF-8 without NUL bytes, see
+  [String validation](#string-validation). `out` is `NULL` for a command
+  without a result.
 - A command function is synchronous: it returns when the command is complete,
   or when it has been started if the command takes long. Any later outcome is
   exposed through states and `NOTIFY`.

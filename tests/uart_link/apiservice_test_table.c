@@ -69,6 +69,12 @@ uint8_t apiservice_test_set_u64(void *ctx, const apiservice_value_t *in)
     return 0;
 }
 
+void apiservice_test_set_string(const uint8_t *data, uint8_t len)
+{
+    memcpy(s_string, data, len);
+    apiservice_test_string_len = len;
+}
+
 uint8_t apiservice_test_get_string(const void *ctx, apiservice_value_t *out)
 {
     (void)ctx;

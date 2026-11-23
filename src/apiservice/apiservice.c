@@ -193,6 +193,13 @@ static bool write_value(uint8_t request_id,
             value, &response[APISERVICE_MESSAGE_HEADER_SIZE],
             response_capacity - APISERVICE_MESSAGE_HEADER_SIZE,
             &value_len)) {
+        /* A length above the field is never read: it may be a fault in the
+         * function that gave the value. */
+        if (value->type == APISERVICE_VALUE_TYPE_STRING &&
+            value->len <= UINT8_MAX &&
+            !apiservice_string_is_valid(value->data, value->len)) {
+            apiservice_error_detail("string has NUL or invalid UTF-8");
+        }
         return write_error(request_id, APISERVICE_ERROR_INTERNAL_ERROR,
                            response, response_capacity, response_len);
     }

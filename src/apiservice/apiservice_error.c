@@ -1,5 +1,6 @@
 #include "apiservice_error.h"
 #include "apiservice.h"
+#include "apiservice_value.h"
 
 #include <stdarg.h>
 #include <stdbool.h>
@@ -70,4 +71,7 @@ void apiservice_error_detail(const char *fmt, ...)
     len = strlen(s_detail);
     s_detail_len = apiservice_utf8_prefix_len(
         (const uint8_t *)s_detail, len, APISERVICE_ERROR_DETAIL_MAX_BYTES);
+    if (!apiservice_string_is_valid((const uint8_t *)s_detail, s_detail_len)) {
+        s_detail_len = 0u;
+    }
 }

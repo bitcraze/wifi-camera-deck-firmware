@@ -27,6 +27,8 @@ extern uint8_t apiservice_test_u8_notify;
 extern uint64_t apiservice_test_u64;
 /* Length of the string that test.string_fn returns. */
 extern uint8_t apiservice_test_string_len;
+/* Set the string that test.string_fn and test.cmd_string return. */
+void apiservice_test_set_string(const uint8_t *data, uint8_t len);
 /* Error code that the functions of test.error_fn return. 0 is success. */
 extern uint8_t apiservice_test_error_code;
 /* Value of test.error_fn, and how often its functions were called. */
