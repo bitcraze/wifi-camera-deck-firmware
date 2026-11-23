@@ -724,7 +724,7 @@ The value type codes are plain constants in
 
 | Value type | On the wire |
 | --- | --- |
-| `NULL` | Decoded only |
+| `NULL` | Decoded and encoded |
 | `BOOL` | Decoded and encoded |
 | `U8` | Decoded and encoded |
 | `I8` | Decoded and encoded |
@@ -737,10 +737,11 @@ The value type codes are plain constants in
 | `STRING` | Decoded and encoded |
 | `BYTES` | Decoded and encoded |
 
-`NULL` is not the value type of any state, nor the argument type or result
-type of any command. It is still decoded, so a SET with a `NULL` value, or a CMD with
-a `NULL` argument, is answered with `ERROR unsupported_value_type` and not
-with `ERROR malformed_message`.
+A state or command may declare `NULL`. It is then handled like any other type,
+and is encoded as the two bytes `00 00` in `VALUE` and `NOTIFY`. A get or
+command function has no value to write to `out` for `NULL`. A `NULL` result is
+answered with `VALUE`, unlike a result type of `APISERVICE_CMD_NONE`, which is
+answered with `OK`.
 
 ### GET handler
 

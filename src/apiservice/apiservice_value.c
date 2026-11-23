@@ -141,6 +141,9 @@ bool apiservice_encode_value(const apiservice_value_t *value,
     size_t data_len;
 
     switch (value->type) {
+    case APISERVICE_VALUE_TYPE_NULL:
+        data_len = 0u;
+        break;
     case APISERVICE_VALUE_TYPE_BOOL:
         scalar = value->b ? APISERVICE_VALUE_BOOL_TRUE
                           : APISERVICE_VALUE_BOOL_FALSE;

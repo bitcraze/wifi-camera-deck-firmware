@@ -959,6 +959,109 @@ static void test_cmd_result_that_does_not_fit(void) {
     TEST_ASSERT_EQ_INT(2u, apiservice_test_cmd_calls);
 }
 
+/* A state and a command of type null. They have their own table, since no
+ * other test needs them. */
+
+static unsigned int s_null_set_calls;
+static unsigned int s_null_cmd_calls;
+static bool s_null_cmd_arg_is_null_type;
+static uint8_t s_null_cmd_out_type;
+
+static uint8_t null_get(const void *ctx, apiservice_value_t *out) {
+    (void)ctx;
+    (void)out;
+    return 0u;
+}
+
+static uint8_t null_set(void *ctx, const apiservice_value_t *in) {
+    (void)ctx;
+    TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_NULL, in->type);
+    s_null_set_calls++;
+    return 0u;
+}
+
+static uint8_t null_cmd(void *ctx, const apiservice_value_t *arg,
+                        apiservice_value_t *out) {
+    (void)ctx;
+    s_null_cmd_calls++;
+    s_null_cmd_arg_is_null_type =
+        arg != NULL && arg->type == APISERVICE_VALUE_TYPE_NULL;
+    s_null_cmd_out_type = out == NULL ? APISERVICE_CMD_NONE : out->type;
+    return 0u;
+}
+
+static const apiservice_state_entry_t s_null_state_table[] = {
+    { .path = "test.null", .path_len = 9u,
+      .type = APISERVICE_VALUE_TYPE_NULL,
+      .get_fn = null_get, .set_fn = null_set, .ctx = NULL },
+};
+
+static const apiservice_cmd_entry_t s_null_cmd_table[] = {
+    { .path = "test.cmd_null", .path_len = 13u,
+      .arg_type = APISERVICE_VALUE_TYPE_NULL,
+      .result_type = APISERVICE_VALUE_TYPE_NULL,
+      .cmd_fn = null_cmd, .ctx = NULL },
+};
+
+static void use_null_table(void) {
+    apiservice_test_reset();
+    apiservice_init_registry(s_null_state_table, 1u, s_null_cmd_table, 1u);
+    apiservice_notify_reset();
+    s_null_set_calls = 0u;
+    s_null_cmd_calls = 0u;
+    s_null_cmd_arg_is_null_type = false;
+    s_null_cmd_out_type = 0u;
+}
+
+static void test_encode_null_value(void) {
+    const apiservice_value_t value = { .type = APISERVICE_VALUE_TYPE_NULL };
+    uint8_t buf[3] = { 0xaa, 0xaa, 0xaa };
+    size_t len = 0u;
+
+    TEST_ASSERT_TRUE(apiservice_encode_value(&value, buf, 2u, &len));
+    TEST_ASSERT_EQ_INT(2u, len);
+    TEST_ASSERT_BYTES_EQ(((const uint8_t[]){ 0x00, 0x00, 0xaa }), buf, 3u);
+
+    /* The type and length bytes need room, also without data. */
+    TEST_ASSERT_TRUE(!apiservice_encode_value(&value, buf, 1u, &len));
+}
+
+static void test_null_state_get_and_set(void) {
+    use_null_table();
+    expect_get_value(0x70, "test.null", APISERVICE_VALUE_TYPE_NULL, NULL, 0u);
+    expect_set_ok(0x71, "test.null", APISERVICE_VALUE_TYPE_NULL, NULL, 0u);
+    TEST_ASSERT_EQ_INT(1u, s_null_set_calls);
+
+    expect_set_error_detail(0x72, "test.null", APISERVICE_VALUE_TYPE_U8,
+                            (const uint8_t[]){ 1 }, 1u,
+                            APISERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
+                            "expected null, got u8");
+    TEST_ASSERT_EQ_INT(1u, s_null_set_calls);
+}
+
+static void test_null_cmd_argument_and_result(void) {
+    uint8_t request[64];
+    const uint8_t expected[] = {
+        APISERVICE_OP_VALUE, 0x73, APISERVICE_VALUE_TYPE_NULL, 0x00,
+    };
+
+    use_null_table();
+    assert_apiservice_response(request,
+                               make_cmd_arg(request, 0x73, "test.cmd_null",
+                                            APISERVICE_VALUE_TYPE_NULL,
+                                            NULL, 0u),
+                               expected, sizeof(expected));
+    TEST_ASSERT_EQ_INT(1u, s_null_cmd_calls);
+    TEST_ASSERT_TRUE(s_null_cmd_arg_is_null_type);
+    TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_NULL, s_null_cmd_out_type);
+
+    /* A null argument is an argument, so leaving it out is a mismatch. */
+    expect_error_detail(request, make_cmd(request, 0x74, "test.cmd_null"),
+                        APISERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
+                        "expected null, got none");
+    TEST_ASSERT_EQ_INT(1u, s_null_cmd_calls);
+}
+
 /* The API Service task. Requests go through apiservice_submit_request() and
  * the task, and the response through the response handler of the task fake.
  * Each test runs the task until it blocks, so the API Service is idle for
@@ -1504,6 +1607,25 @@ static void test_notify_too_large_for_a_message_is_dropped(void) {
     TEST_ASSERT_EQ_INT(0u, g_apiservice_task_fake.notify_calls);
 }
 
+static void test_notify_null_value(void) {
+    const uint8_t expected[] = {
+        APISERVICE_OP_NOTIFY, 9u,
+        't', 'e', 's', 't', '.', 'n', 'u', 'l', 'l',
+        APISERVICE_VALUE_TYPE_NULL, 0x00,
+    };
+
+    use_null_table();
+    reset_notify_fake();
+
+    apiservice_notify("test.null");
+    apiservice_task_fake_run_until_blocked();
+    TEST_ASSERT_EQ_INT(0u, apiservice_notify_get_dropped());
+    TEST_ASSERT_EQ_INT(1u, g_apiservice_task_fake.notify_taken);
+    TEST_ASSERT_EQ_INT(sizeof(expected), g_apiservice_task_fake.notify_len);
+    TEST_ASSERT_BYTES_EQ(expected, g_apiservice_task_fake.notify,
+                         sizeof(expected));
+}
+
 static void test_notify_sends_every_pending_path(void) {
     apiservice_test_use_table();
     reset_notify_fake();
@@ -1580,6 +1702,10 @@ int main(void) {
     test_cmd_malformed();
     test_cmd_function_error_is_sent_unchanged();
     test_cmd_result_that_does_not_fit();
+    test_encode_null_value();
+    test_null_state_get_and_set();
+    test_null_cmd_argument_and_result();
+    apiservice_test_use_table();
     test_set_function_detail_is_sent_with_the_error();
     test_get_function_detail_is_sent_with_the_error();
     test_detail_is_ignored_on_success_and_cleared_per_request();
@@ -1607,6 +1733,7 @@ int main(void) {
     test_cmd_that_notifies_answers_before_the_notify();
     test_notify_with_a_failing_get_is_dropped();
     test_notify_too_large_for_a_message_is_dropped();
+    test_notify_null_value();
     test_notify_sends_every_pending_path();
     test_notify_takes_paths_in_turn();
 
