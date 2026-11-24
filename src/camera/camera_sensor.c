@@ -310,6 +310,7 @@ int32_t camera_sensor_set_exposure(uint16_t rows)
         return err;
     }
     if (auto_exposure) {
+        apiservice_error_detail("auto exposure is on, turn it off first");
         return -EBUSY;
     }
     err = sensor_read_pair(NT99141_REG_LINE_TOTAL_H, &line_total);
@@ -318,7 +319,8 @@ int32_t camera_sensor_set_exposure(uint16_t rows)
     }
     const uint32_t max_rows = nt99141_max_exposure(line_total);
     if (rows > max_rows) {
-        apiservice_error_detail("exposure max %lu rows (%u ms)", (unsigned long)max_rows, NT99141_FRAME_MAX_MS);
+        apiservice_error_detail("exposure %u > max %lu (%u ms) at this framing", rows, (unsigned long)max_rows,
+                                NT99141_FRAME_MAX_MS);
         return -EINVAL;
     }
     const struct image_sensor_command_s regs[] = {
@@ -371,6 +373,7 @@ static int32_t nt99141_set_wb_gain(uint16_t reg_h, uint16_t gain)
     int32_t err;
 
     if (gain > NT99141_WB_GAIN_MAX) {
+        apiservice_error_detail("gain max %u", NT99141_WB_GAIN_MAX);
         return -EINVAL;
     }
     /* Checked under its own lock: auto white balance switched on before the write still overwrites the value. */
@@ -379,6 +382,7 @@ static int32_t nt99141_set_wb_gain(uint16_t reg_h, uint16_t gain)
         return err;
     }
     if (auto_white_balance) {
+        apiservice_error_detail("auto white balance is on, turn it off first");
         return -EBUSY;
     }
     const struct image_sensor_command_s regs[] = {
@@ -495,7 +499,8 @@ int32_t camera_sensor_check_framing(const camera_framing_t *framing)
         const uint32_t max_rows =
             nt99141_max_exposure(nt99141_line_total(nt99141_line_in_width(framing) * framing->binning.x));
         if (exposure > max_rows) {
-            apiservice_error_detail("exposure %u rows too long here, max %lu", exposure, (unsigned long)max_rows);
+            apiservice_error_detail("exposure %u > max %lu at this framing, lower it first", exposure,
+                                    (unsigned long)max_rows);
             return -EINVAL;
         }
     }
