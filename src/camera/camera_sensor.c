@@ -273,14 +273,14 @@ int32_t camera_sensor_get_auto_exposure(bool *enable)
 
 /* Pixels per line before the scaler. The shortest line is rounded up so that it divides by the
  * scale factor into an even width. */
-static uint16_t nt99141_line_in_width(const camera_readout_t *readout)
+static uint16_t nt99141_line_in_width(const camera_framing_t *framing)
 {
-    const camera_factor_t *scale   = &readout->scale;
-    const uint16_t         cols_in = readout->skip.x * readout->binning.x;
-    const uint16_t         min_x   = readout->binning.x == 2 && scale->x == NT99141_SCALE_MAX
+    const camera_factor_t *scale   = &framing->scale;
+    const uint16_t         cols_in = framing->skip.x * framing->binning.x;
+    const uint16_t         min_x   = framing->binning.x == 2 && scale->x == NT99141_SCALE_MAX
                                          ? NT99141_LINE_BIN_SCALE_4
                                          : (NT99141_LINE_MIN_X + 2 * scale->x - 1) / (2 * scale->x) * (2 * scale->x);
-    return readout->crop.width / cols_in < min_x ? min_x : readout->crop.width / cols_in;
+    return framing->crop.width / cols_in < min_x ? min_x : framing->crop.width / cols_in;
 }
 
 /* Anti-flicker (0x32C7/C8) still assumes the default line total. */
@@ -310,6 +310,7 @@ int32_t camera_sensor_set_exposure(uint16_t rows)
         return err;
     }
     if (auto_exposure) {
+        apiservice_error_detail("auto exposure is on, turn it off first");
         return -EBUSY;
     }
     err = sensor_read_pair(NT99141_REG_LINE_TOTAL_H, &line_total);
@@ -318,7 +319,8 @@ int32_t camera_sensor_set_exposure(uint16_t rows)
     }
     const uint32_t max_rows = nt99141_max_exposure(line_total);
     if (rows > max_rows) {
-        apiservice_error_detail("exposure max %lu rows (%u ms)", (unsigned long)max_rows, NT99141_FRAME_MAX_MS);
+        apiservice_error_detail("exposure %u > max %lu (%u ms) at this framing", rows, (unsigned long)max_rows,
+                                NT99141_FRAME_MAX_MS);
         return -EINVAL;
     }
     const struct image_sensor_command_s regs[] = {
@@ -371,6 +373,7 @@ static int32_t nt99141_set_wb_gain(uint16_t reg_h, uint16_t gain)
     int32_t err;
 
     if (gain > NT99141_WB_GAIN_MAX) {
+        apiservice_error_detail("gain max %u", NT99141_WB_GAIN_MAX);
         return -EINVAL;
     }
     /* Checked under its own lock: auto white balance switched on before the write still overwrites the value. */
@@ -379,6 +382,7 @@ static int32_t nt99141_set_wb_gain(uint16_t reg_h, uint16_t gain)
         return err;
     }
     if (auto_white_balance) {
+        apiservice_error_detail("auto white balance is on, turn it off first");
         return -EBUSY;
     }
     const struct image_sensor_command_s regs[] = {
@@ -436,23 +440,23 @@ int32_t camera_sensor_get_blue_gain(uint16_t *gain)
     return nt99141_get_wb_gain(NT99141_REG_WB_GAIN_B_H, gain);
 }
 
-int32_t camera_sensor_check_readout(const camera_readout_t *readout)
+int32_t camera_sensor_check_framing(const camera_framing_t *framing)
 {
     bool     auto_exposure;
     uint16_t exposure;
     int32_t  err;
 
-    if (readout == NULL) {
+    if (framing == NULL) {
         return -EINVAL;
     }
     if (s_sensor != SENSOR_NT99141) {
         return -ENOTSUP;
     }
 
-    const camera_rect_t   *crop    = &readout->crop;
-    const camera_factor_t *skip    = &readout->skip;
-    const camera_factor_t *binning = &readout->binning;
-    const camera_factor_t *scale   = &readout->scale;
+    const camera_rect_t   *crop    = &framing->crop;
+    const camera_factor_t *skip    = &framing->skip;
+    const camera_factor_t *binning = &framing->binning;
+    const camera_factor_t *scale   = &framing->scale;
 
     if (skip->x < 1 || skip->x > NT99141_SKIP_MAX || skip->y < 1 || skip->y > NT99141_SKIP_MAX) {
         apiservice_error_detail("skip %ux%u: each must be 1 to %u", skip->x, skip->y, NT99141_SKIP_MAX);
@@ -463,11 +467,7 @@ int32_t camera_sensor_check_readout(const camera_readout_t *readout)
         return -EINVAL;
     }
     if (binning->x == 2 && skip->x != 1) {
-        /* The text names the setting that isn't being changed: binning is already on in the
-         * sensor when it is the skip that changes. */
-        uint8_t binning_on = 0;
-        sensor_read_masked(NT99141_REG_READ_MODE_1, NT99141_X_BINNING, &binning_on);
-        apiservice_error_detail(binning_on ? "set binning x to 1 first" : "set skip x to 1 first");
+        apiservice_error_detail("binning x 2 needs skip x 1");
         return -EINVAL;
     }
     if (scale->x < 1 || scale->x > NT99141_SCALE_MAX || scale->y < 1 || scale->y > NT99141_SCALE_MAX) {
@@ -497,19 +497,20 @@ int32_t camera_sensor_check_readout(const camera_readout_t *readout)
     }
     if (!auto_exposure) {
         const uint32_t max_rows =
-            nt99141_max_exposure(nt99141_line_total(nt99141_line_in_width(readout) * readout->binning.x));
+            nt99141_max_exposure(nt99141_line_total(nt99141_line_in_width(framing) * framing->binning.x));
         if (exposure > max_rows) {
-            apiservice_error_detail("exposure %u rows too long here, max %lu", exposure, (unsigned long)max_rows);
+            apiservice_error_detail("exposure %u > max %lu at this framing, lower it first", exposure,
+                                    (unsigned long)max_rows);
             return -EINVAL;
         }
     }
     return 0;
 }
 
-int32_t camera_sensor_set_readout(const camera_readout_t *readout, uint16_t *line_width, uint16_t *line_offset,
+int32_t camera_sensor_set_framing(const camera_framing_t *framing, uint16_t *line_width, uint16_t *line_offset,
                                   uint16_t *line_count, uint16_t *line_total)
 {
-    int32_t err = camera_sensor_check_readout(readout);
+    int32_t err = camera_sensor_check_framing(framing);
     if (err != 0) {
         return err;
     }
@@ -517,17 +518,17 @@ int32_t camera_sensor_set_readout(const camera_readout_t *readout, uint16_t *lin
         return -EINVAL;
     }
 
-    const camera_rect_t   *crop  = &readout->crop;
-    const camera_factor_t *skip  = &readout->skip;
-    const camera_factor_t *scale = &readout->scale;
-    const bool     binning  = readout->binning.x == 2;
+    const camera_rect_t   *crop  = &framing->crop;
+    const camera_factor_t *skip  = &framing->skip;
+    const camera_factor_t *scale = &framing->scale;
+    const bool     binning  = framing->binning.x == 2;
     const bool     scaling  = scale->x > 1 || scale->y > 1;
     /* Sensor columns per pixel before the scaler, and per pixel after it. */
-    const uint16_t cols_in  = skip->x * readout->binning.x;
+    const uint16_t cols_in  = skip->x * framing->binning.x;
     const uint16_t cols_out = cols_in * scale->x;
     const uint16_t in_y     = crop->height / skip->y;
     const uint16_t out_y    = in_y / scale->y;
-    const uint16_t in_x     = nt99141_line_in_width(readout);
+    const uint16_t in_x     = nt99141_line_in_width(framing);
     const uint16_t window_x = in_x * cols_in;
     /* A window that would pass the right edge moves left, in steps that keep the columns of
      * the crop and their colours where they were. */
@@ -553,7 +554,7 @@ int32_t camera_sensor_set_readout(const camera_readout_t *readout, uint16_t *lin
     const uint8_t read_mode_0 = (cols_in == 1 && skip->y == 1) ? NT99141_READ_MODE_0_1X : NT99141_READ_MODE_0_SKIP;
     /* With binning the sensor sends twice the pixels per line. With binning or the scaler the
      * picture is the last part of the line. */
-    const uint16_t sent_x     = in_x * readout->binning.x;
+    const uint16_t sent_x     = in_x * framing->binning.x;
     const uint16_t sent_y     = in_y + (binning ? 2 : 0);
     const uint16_t scaled_x   = in_x / scale->x;
     const uint16_t total      = nt99141_line_total(sent_x);
@@ -590,7 +591,7 @@ int32_t camera_sensor_set_readout(const camera_readout_t *readout, uint16_t *lin
     return err;
 }
 
-int32_t camera_sensor_get_readout(camera_readout_t *readout)
+int32_t camera_sensor_get_framing(camera_framing_t *framing)
 {
     uint16_t x_start;
     uint16_t y_start;
@@ -602,7 +603,7 @@ int32_t camera_sensor_get_readout(camera_readout_t *readout)
     uint8_t  factor_y;
     int32_t  err;
 
-    if (readout == NULL) {
+    if (framing == NULL) {
         return -EINVAL;
     }
     if (s_sensor != SENSOR_NT99141) {
@@ -637,16 +638,16 @@ int32_t camera_sensor_get_readout(camera_readout_t *readout)
     const bool    binning = read_mode_1 & NT99141_X_BINNING;
     const uint8_t x_inc   = (((read_mode_1 >> NT99141_X_ODD_INC_SHIFT) & NT99141_ODD_INC_MASK) + 1) / 2;
 
-    readout->crop.x      = x_start - NT99141_VIEW_X0 - (binning ? 1 : 0) + s_pad_left;
-    readout->crop.width  = x_end - x_start + 1 - (binning ? 1 : 0) - s_pad_left - s_pad_right;
-    readout->crop.height = y_end - y_start + 1 - s_pad_bottom;
-    readout->crop.y      = NT99141_VIEW_Y0 + NT99141_VIEW_HEIGHT - 1 - y_end;
-    readout->skip.x      = binning ? 1 : x_inc;
-    readout->skip.y      = (((read_mode_1 >> NT99141_Y_ODD_INC_SHIFT) & NT99141_ODD_INC_MASK) + 1) / 2;
-    readout->binning.x   = binning ? 2 : 1;
-    readout->binning.y   = 1;
-    readout->scale.x     = scaling ? factor_x + 1 : 1;
-    readout->scale.y     = scaling ? factor_y + 1 : 1;
+    framing->crop.x      = x_start - NT99141_VIEW_X0 - (binning ? 1 : 0) + s_pad_left;
+    framing->crop.width  = x_end - x_start + 1 - (binning ? 1 : 0) - s_pad_left - s_pad_right;
+    framing->crop.height = y_end - y_start + 1 - s_pad_bottom;
+    framing->crop.y      = NT99141_VIEW_Y0 + NT99141_VIEW_HEIGHT - 1 - y_end;
+    framing->skip.x      = binning ? 1 : x_inc;
+    framing->skip.y      = (((read_mode_1 >> NT99141_Y_ODD_INC_SHIFT) & NT99141_ODD_INC_MASK) + 1) / 2;
+    framing->binning.x   = binning ? 2 : 1;
+    framing->binning.y   = 1;
+    framing->scale.x     = scaling ? factor_x + 1 : 1;
+    framing->scale.y     = scaling ? factor_y + 1 : 1;
     return 0;
 }
 

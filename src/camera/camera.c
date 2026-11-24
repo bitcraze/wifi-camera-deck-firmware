@@ -275,8 +275,14 @@ static void camera_restart_pipeline(void)
     camera_start_pipeline();
 }
 
+static int32_t camera_not_started(void)
+{
+    apiservice_error_detail("camera not started yet, try again");
+    return -ENODEV;
+}
+
 /* Caller holds s_pipeline_lock. */
-static int32_t camera_set_readout(const camera_readout_t *readout)
+static int32_t camera_apply_framing(const camera_framing_t *framing)
 {
     uint16_t line_total;
     uint16_t line_width;
@@ -287,21 +293,21 @@ static int32_t camera_set_readout(const camera_readout_t *readout)
     int32_t  err;
 
     if (!s_pipeline_started) {
-        return -ENODEV;
+        return camera_not_started();
     }
-    err = camera_sensor_check_readout(readout);
+    err = camera_sensor_check_framing(framing);
     if (err != 0) {
         return err;
     }
 
-    const camera_rect_t *crop  = &readout->crop;
-    const uint16_t       div_x = readout->skip.x * readout->binning.x * readout->scale.x;
-    const uint16_t       div_y = readout->skip.y * readout->binning.y * readout->scale.y;
+    const camera_rect_t *crop  = &framing->crop;
+    const uint16_t       div_x = framing->skip.x * framing->binning.x * framing->scale.x;
+    const uint16_t       div_y = framing->skip.y * framing->binning.y * framing->scale.y;
 
     /* The encoder takes blocks of 16x8 pixels. */
     if (crop->width % (16 * div_x) != 0 || crop->height % (8 * div_y) != 0) {
-        apiservice_error_detail("crop %ux%u: need multiples of %ux%u at these factors", crop->width,
-                                crop->height, 16 * div_x, 8 * div_y);
+        apiservice_error_detail("crop size must be multiples of %ux%u (16x8*skip*bin*scale)", 16 * div_x,
+                                8 * div_y);
         return -EINVAL;
     }
 
@@ -315,7 +321,7 @@ static int32_t camera_set_readout(const camera_readout_t *readout)
     }
 
     camera_stop_pipeline();
-    err = camera_sensor_set_readout(readout, &line_width, &line_offset, &line_count, &line_total);
+    err = camera_sensor_set_framing(framing, &line_width, &line_offset, &line_count, &line_total);
     if (err == 0) {
         mjpeg_config.resolution_x = crop->width / div_x;
         mjpeg_config.resolution_y = crop->height / div_y;
@@ -332,13 +338,33 @@ static int32_t camera_set_readout(const camera_readout_t *readout)
     return err;
 }
 
+int32_t camera_set_framing(const camera_framing_t *framing)
+{
+    int32_t err;
+
+    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    err = camera_apply_framing(framing);
+    xSemaphoreGive(s_pipeline_lock);
+    return err;
+}
+
+int32_t camera_get_framing(camera_framing_t *framing)
+{
+    int32_t err;
+
+    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    err = camera_sensor_get_framing(framing);
+    xSemaphoreGive(s_pipeline_lock);
+    return err;
+}
+
 int32_t camera_set_color(bool enable)
 {
     int32_t err = 0;
 
     xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
     if (!s_pipeline_started) {
-        err = -ENODEV;
+        err = camera_not_started();
     } else if (enable != (mjpeg_config.format != MJPEG_FORMAT_GRAY)) {
         cam_config.output_format  = enable ? CAM_OUTPUT_FORMAT_AUTO : CAM_OUTPUT_FORMAT_GRAY;
         cam_config.output_bufsize = mjpeg_config.resolution_x * (enable ? 2 : 1) * ROW_NUM;
@@ -355,150 +381,10 @@ int32_t camera_get_color(bool *enable)
         return -EINVAL;
     }
     if (!s_pipeline_started) {
-        return -ENODEV;
+        return camera_not_started();
     }
     *enable = mjpeg_config.format != MJPEG_FORMAT_GRAY;
     return 0;
-}
-
-int32_t camera_set_crop(const camera_rect_t *crop)
-{
-    camera_readout_t readout;
-    int32_t          err;
-
-    if (crop == NULL) {
-        return -EINVAL;
-    }
-    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
-    err = camera_sensor_get_readout(&readout);
-    if (err == 0) {
-        readout.crop = *crop;
-        err = camera_set_readout(&readout);
-    }
-    xSemaphoreGive(s_pipeline_lock);
-    return err;
-}
-
-int32_t camera_get_crop(camera_rect_t *crop)
-{
-    camera_readout_t readout;
-    int32_t          err;
-
-    if (crop == NULL) {
-        return -EINVAL;
-    }
-    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
-    err = camera_sensor_get_readout(&readout);
-    xSemaphoreGive(s_pipeline_lock);
-    if (err == 0) {
-        *crop = readout.crop;
-    }
-    return err;
-}
-
-int32_t camera_set_skip(const camera_factor_t *skip)
-{
-    camera_readout_t readout;
-    int32_t          err;
-
-    if (skip == NULL) {
-        return -EINVAL;
-    }
-    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
-    err = camera_sensor_get_readout(&readout);
-    if (err == 0) {
-        readout.skip = *skip;
-        err = camera_set_readout(&readout);
-    }
-    xSemaphoreGive(s_pipeline_lock);
-    return err;
-}
-
-int32_t camera_get_skip(camera_factor_t *skip)
-{
-    camera_readout_t readout;
-    int32_t          err;
-
-    if (skip == NULL) {
-        return -EINVAL;
-    }
-    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
-    err = camera_sensor_get_readout(&readout);
-    xSemaphoreGive(s_pipeline_lock);
-    if (err == 0) {
-        *skip = readout.skip;
-    }
-    return err;
-}
-
-int32_t camera_set_binning(const camera_factor_t *binning)
-{
-    camera_readout_t readout;
-    int32_t          err;
-
-    if (binning == NULL) {
-        return -EINVAL;
-    }
-    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
-    err = camera_sensor_get_readout(&readout);
-    if (err == 0) {
-        readout.binning = *binning;
-        err = camera_set_readout(&readout);
-    }
-    xSemaphoreGive(s_pipeline_lock);
-    return err;
-}
-
-int32_t camera_get_binning(camera_factor_t *binning)
-{
-    camera_readout_t readout;
-    int32_t          err;
-
-    if (binning == NULL) {
-        return -EINVAL;
-    }
-    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
-    err = camera_sensor_get_readout(&readout);
-    xSemaphoreGive(s_pipeline_lock);
-    if (err == 0) {
-        *binning = readout.binning;
-    }
-    return err;
-}
-
-int32_t camera_set_scale(const camera_factor_t *scale)
-{
-    camera_readout_t readout;
-    int32_t          err;
-
-    if (scale == NULL) {
-        return -EINVAL;
-    }
-    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
-    err = camera_sensor_get_readout(&readout);
-    if (err == 0) {
-        readout.scale = *scale;
-        err = camera_set_readout(&readout);
-    }
-    xSemaphoreGive(s_pipeline_lock);
-    return err;
-}
-
-int32_t camera_get_scale(camera_factor_t *scale)
-{
-    camera_readout_t readout;
-    int32_t          err;
-
-    if (scale == NULL) {
-        return -EINVAL;
-    }
-    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
-    err = camera_sensor_get_readout(&readout);
-    xSemaphoreGive(s_pipeline_lock);
-    if (err == 0) {
-        *scale = readout.scale;
-    }
-    return err;
 }
 
 uint8_t camera_get_mjpeg_quality(void)
