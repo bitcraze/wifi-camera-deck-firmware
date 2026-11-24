@@ -7,7 +7,6 @@ Restarting the deck clears the buffer. Reconnecting the Crazyflie does not.
 
 `consoleservice` manages this circular buffer, called the **spool** in the code.
 `uartruntime` sends its contents through the `bitcraze.console` service.
-The optional UART2 output is a separate copy of stdout.
 
 ## Normal operation
 

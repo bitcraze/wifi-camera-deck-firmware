@@ -24,10 +24,6 @@ extern uint32_t __HeapLimit;
 extern uint32_t __psram_heap_base;
 extern uint32_t __psram_limit;
 
-#ifndef CONFIG_DISABLE_CONSOLE
-static struct qcc74x_device_s *console_uart;
-#endif
-
 #if (defined(CONFIG_LUA) || defined(CONFIG_QCC74xLOG) || defined(CONFIG_FATFS))
 static struct qcc74x_device_s *rtc;
 #endif
@@ -54,9 +50,6 @@ static void peripheral_clock_init(void)
     PERIPHERAL_CLOCK_ADC_DAC_ENABLE();
     PERIPHERAL_CLOCK_SEC_ENABLE();
     PERIPHERAL_CLOCK_DMA0_ENABLE();
-#ifndef CONFIG_DISABLE_CONSOLE
-    PERIPHERAL_CLOCK_UART0_ENABLE();
-#endif
     PERIPHERAL_CLOCK_UART1_ENABLE();
     PERIPHERAL_CLOCK_SPI0_ENABLE();
     PERIPHERAL_CLOCK_I2C0_ENABLE();
@@ -107,9 +100,6 @@ static void peripheral_clock_init_lp(void)
     tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1_EF_CTRL, 1); // ungate ef_ctrl
     tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1_SF_CTRL, 1); // ungate sf_ctrl
     tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1_DMA, 1); // ungate dma
-#ifndef CONFIG_DISABLE_CONSOLE
-    tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1A_UART0, 1); // ungate uart0
-#endif
     tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1A_UART1, 1); // ungate uart1
     tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1_SEC_ENG, 1); // ungate sev_eng
 
@@ -354,33 +344,6 @@ void qcc74x_show_flashinfo(void)
     printf("===========================\r\n");
 }
 
-#ifndef CONFIG_DISABLE_CONSOLE
-extern void qcc74x_uart_set_console(struct qcc74x_device_s *dev);
-
-static void console_init(void)
-{
-    struct qcc74x_device_s *gpio = qcc74x_device_get_by_name("gpio");
-    struct qcc74x_uart_config_s cfg = {0};
-
-    qcc74x_gpio_uart_init(gpio,
-                          CAMERA_DECK_CONNECTOR_UART2_TX_PIN,
-                          GPIO_UART_FUNC_UART0_TX);
-
-    cfg.baudrate = 2000000;
-    cfg.data_bits = UART_DATA_BITS_8;
-    cfg.stop_bits = UART_STOP_BITS_1;
-    cfg.parity = UART_PARITY_NONE;
-    cfg.flow_ctrl = 0;
-    cfg.tx_fifo_threshold = 7;
-    cfg.rx_fifo_threshold = 7;
-    cfg.bit_order = UART_LSB_FIRST;
-
-    console_uart = qcc74x_device_get_by_name(CAMERA_DECK_CONNECTOR_UART2_DEVICE_NAME);
-    qcc74x_uart_init(console_uart, &cfg);
-    qcc74x_uart_set_console(console_uart);
-}
-#endif
-
 #ifdef LP_APP
 void board_recovery(void)
 {
@@ -390,9 +353,6 @@ void board_recovery(void)
 
     system_clock_init();
     peripheral_clock_init_lp();
-#ifndef CONFIG_DISABLE_CONSOLE
-    console_init();
-#endif
 }
 #endif
 
@@ -456,10 +416,6 @@ void board_init(void)
     peripheral_clock_init_lp();
 #endif
     qcc74x_irq_initialize();
-
-#ifndef CONFIG_DISABLE_CONSOLE
-    console_init();
-#endif
 
 #if defined(CONFIG_ANTI_ROLLBACK) && !defined(CONFIG_BOOT2)
     qcc74x_check_anti_rollback();

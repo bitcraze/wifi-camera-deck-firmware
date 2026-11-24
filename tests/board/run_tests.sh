@@ -9,5 +9,4 @@ cc -Wall -Wextra -Werror -std=c11 \
 /tmp/camera_deck_board_pins_test
 
 tests/board/test_board_wiring.sh
-CAMERA_DECK_ENABLE_UART2_CONSOLE=0 cmake -P tests/board/test_console_config.cmake
-CAMERA_DECK_ENABLE_UART2_CONSOLE=1 cmake -P tests/board/test_console_config.cmake
+cmake -P tests/board/test_console_config.cmake

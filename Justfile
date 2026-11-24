@@ -74,11 +74,6 @@ build-toc:
     @test -f build/build_out/camera_deck_firmware_{{chip}}.elf || (echo "Missing build/build_out/camera_deck_firmware_{{chip}}.elf; run 'just build-firmware' first" >&2; exit 1)
     @python3 scripts/create-apiservice-toc.py "$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin/riscv64-unknown-elf-readelf" build/build_out/camera_deck_firmware_{{chip}}.elf build/build_out/apiservice-toc.yaml
 
-# Clean-build firmware with TX-only console output on connector UART2
-build-uart2-console:
-    @just clean
-    @CAMERA_DECK_ENABLE_UART2_CONSOLE=1 just build
-
 # Remove local build outputs
 clean:
     @rm -rf build

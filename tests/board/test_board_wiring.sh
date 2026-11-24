@@ -104,18 +104,6 @@ require(
     "active board_dvp_gpio_init",
 )
 
-console = function_body(board, "console_init")
-require(
-    "qcc74x_gpio_uart_init(gpio, CAMERA_DECK_CONNECTOR_UART2_TX_PIN, GPIO_UART_FUNC_UART0_TX);",
-    console,
-    "console_init",
-)
-require(
-    "qcc74x_device_get_by_name(CAMERA_DECK_CONNECTOR_UART2_DEVICE_NAME)",
-    console,
-    "console_init",
-)
-
 require("board_connector_uart1_gpio_init();", runtime, "uartruntime_init")
 require(
     ".device_name = CAMERA_DECK_CONTROL_UART_DEVICE",
@@ -132,25 +120,14 @@ for label, body in {
     "board connector UART1": uart1,
     "board I2C": board_i2c,
     "active DVP": dvp_active,
-    "console": console,
 }.items():
     for forbidden in ("GPIO_PIN_0,", "GPIO_PIN_1,", "GPIO_PIN_20,"):
         if forbidden in body:
             raise AssertionError(f"{label} configures forbidden raw pin {forbidden}")
 
-require(
-    "#ifndef CONFIG_DISABLE_CONSOLE PERIPHERAL_CLOCK_UART0_ENABLE(); #endif PERIPHERAL_CLOCK_UART1_ENABLE();",
-    board,
-    "peripheral_clock_init guard",
-)
+require("PERIPHERAL_CLOCK_UART1_ENABLE();", board, "peripheral_clock_init UART1")
 
 lp_clocks = function_body(board, "peripheral_clock_init_lp")
-require_condition_stack(
-    "GLB_CGEN_S1A_UART0",
-    lp_clocks,
-    [("ifndef", "CONFIG_DISABLE_CONSOLE")],
-    "peripheral_clock_init_lp UART0 gate",
-)
 require_condition_stack(
     "GLB_CGEN_S1A_UART1",
     lp_clocks,
@@ -158,13 +135,18 @@ require_condition_stack(
     "peripheral_clock_init_lp UART1 gate",
 )
 
-for function_name in ("board_recovery", "board_init"):
-    require_condition_stack(
-        "console_init();",
-        function_body(board, function_name),
-        [("ifndef", "CONFIG_DISABLE_CONSOLE")],
-        f"{function_name} console call",
-    )
+# The SDK UART console on connector UART2 (QCC uart0) is gone.
+active_board = "\n".join(
+    line for line in board.splitlines() if not line.strip().startswith("//")
+)
+for forbidden in (
+    "console_init",
+    "qcc74x_uart_set_console",
+    "PERIPHERAL_CLOCK_UART0_ENABLE",
+    "GLB_CGEN_S1A_UART0, 1)",
+):
+    if forbidden in active_board:
+        raise AssertionError(f"forbidden SDK console usage: {forbidden}")
 
 require(
     "sdk_add_compile_definitions(-DCONFIG_DISABLE_CONSOLE=1)",
