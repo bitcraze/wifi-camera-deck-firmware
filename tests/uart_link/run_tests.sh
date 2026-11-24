@@ -9,7 +9,7 @@ COMMON_FLAGS="-Wall -Wextra -Werror -std=c11 -Isrc/uartlink -Isrc/apiservice -Is
 # built with the FreeRTOS fake headers and linked with working FreeRTOS fakes
 # and a response handler that saves the response.
 APISERVICE_FLAGS="-Itests/uart_link/fakes -Isrc"
-APISERVICE_SOURCES="src/apiservice/apiservice.c src/apiservice/apiservice_error.c src/apiservice/apiservice_notify.c src/apiservice/apiservice_registry.c src/apiservice/apiservice_helpers.c src/apiservice/apiservice_meta.c src/apiservice/apiservice_value.c tests/uart_link/apiservice_test_table.c tests/uart_link/apiservice_task_fake.c"
+APISERVICE_SOURCES="src/apiservice/apiservice.c src/apiservice/apiservice_error.c src/apiservice/apiservice_notify.c src/apiservice/apiservice_registry.c src/apiservice/apiservice_meta.c src/apiservice/apiservice_value.c tests/uart_link/apiservice_test_table.c tests/uart_link/apiservice_task_fake.c"
 APISERVICE_LINK_FLAGS="-no-pie -Wl,-T,tests/uart_link/apiservice_table.ld"
 # The UART runtime tests use a mock of the API Service instead.
 APISERVICE_MOCK_SOURCES="tests/uart_link/apiservice_mock.c"
@@ -22,7 +22,7 @@ cc $COMMON_FLAGS tests/uart_link/test_uart_link_callback.c src/uartlink/uartlink
 cc $COMMON_FLAGS tests/uart_link/test_uartlink_initiator_fixture.c tests/uart_link/uartlink_initiator_fixture.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c -o /tmp/uartlink_initiator_fixture_test
 cc $COMMON_FLAGS tests/uart_link/test_uart_link_sim.c tests/uart_link/uartlink_initiator_fixture.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c src/uartlink/uartlink.c -o /tmp/camera_deck_uart_link_sim_test
 cc $COMMON_FLAGS $APISERVICE_FLAGS tests/uart_link/test_apiservice.c $APISERVICE_SOURCES $APISERVICE_LINK_FLAGS -o /tmp/apiservice_test
-cc $COMMON_FLAGS $APISERVICE_FLAGS tests/uart_link/test_apiservice_var.c src/apiservice/apiservice_helpers.c src/apiservice/apiservice_error.c src/apiservice/apiservice_value.c -o /tmp/apiservice_var_test
+cc $COMMON_FLAGS $APISERVICE_FLAGS tests/uart_link/test_apiservice_var.c $APISERVICE_SOURCES $APISERVICE_LINK_FLAGS -o /tmp/apiservice_var_test
 cc $COMMON_FLAGS tests/uart_link/test_uarttransport_rx_ring.c src/uarttransport/uarttransport_rx_ring.c -o /tmp/uarttransport_rx_ring_test
 cc $COMMON_FLAGS tests/uart_link/test_uartruntime_core.c tests/uart_link/runtime_sim.c tests/uart_link/uartlink_initiator_fixture.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c src/uartlink/uartlink.c src/uartruntime/uartruntime_core.c $APISERVICE_MOCK_SOURCES src/consoleservice/consoleservice.c -o /tmp/uartruntime_core_test
 # The only test that uses the entry table of the linker.

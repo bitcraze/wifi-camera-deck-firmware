@@ -146,17 +146,16 @@ The units of [src/apiservice/](../../src/apiservice/):
 
 | Unit | Content |
 | --- | --- |
-| `apiservice` | The header is the public interface: the constants `APISERVICE_CONTRACT_ID`, `APISERVICE_CONTRACT_ID_LEN`, `APISERVICE_VERSION_MAJOR`, `APISERVICE_VERSION_MINOR`, `APISERVICE_RX_CREDIT` and `APISERVICE_MAX_MESSAGE_BYTES`, the seven registration macros, `apiservice_init()`, `apiservice_start()`, `apiservice_response_handler_t`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_handle_request_message()`, `apiservice_error_detail()`, `apiservice_notify()`, `apiservice_notify_handler_t`, `apiservice_set_notify_handler()` and `apiservice_notify_handler_ready()`. The source file has [message parsing](#api-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), the [CMD handler](#cmd-handler), `apiservice_init()`, which gives the state entry table and the command entry table of the linker script to the registry and clears the notification flags, and [the API Service task](#the-api-service-task): `apiservice_start()`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_set_notify_handler()`, `apiservice_notify_handler_ready()`, `apiservice_wake_task()`, the request buffer, the `NOTIFY` message buffer and the task that calls `apiservice_handle_request_message()`, hands the response to the response handler and then hands pending `NOTIFY` messages to the notify handler. It, `apiservice_notify` and `apiservice_helpers` are the units of the component that use FreeRTOS: this unit for the task, `apiservice_notify` for critical sections around the flags, `apiservice_helpers` for critical sections around variables that cannot be copied in one access. |
+| `apiservice` | The header is the public interface: the constants `APISERVICE_CONTRACT_ID`, `APISERVICE_CONTRACT_ID_LEN`, `APISERVICE_VERSION_MAJOR`, `APISERVICE_VERSION_MINOR`, `APISERVICE_RX_CREDIT` and `APISERVICE_MAX_MESSAGE_BYTES`, the seven registration macros, `apiservice_init()`, `apiservice_start()`, `apiservice_response_handler_t`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_handle_request_message()`, `apiservice_error_detail()`, `apiservice_notify()`, `apiservice_notify_handler_t`, `apiservice_set_notify_handler()` and `apiservice_notify_handler_ready()`. At its end, the header has what the registration macros expand to: the entry macros `APISERVICE_STATE_ENTRY` and `APISERVICE_CMD_ENTRY`, the `_Generic` tables, `apiservice_range_t`, `apiservice_buffer_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables and the string and bytes macros refer to. The source file has [message parsing](#api-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), the [CMD handler](#cmd-handler), `apiservice_init()`, which gives the state entry table and the command entry table of the linker script to the registry and clears the notification flags, and [the API Service task](#the-api-service-task): `apiservice_start()`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_set_notify_handler()`, `apiservice_notify_handler_ready()`, `apiservice_wake_task()`, the request buffer, the `NOTIFY` message buffer and the task that calls `apiservice_handle_request_message()`, hands the response to the response handler and then hands pending `NOTIFY` messages to the notify handler. It also has `apiservice_error_detail()`, which passes the text on to `apiservice_error_detail_vset()` in `apiservice_error`, and the get and set functions for variables. It and `apiservice_notify` are the units of the component that use FreeRTOS: this unit for the task and for critical sections around variables that cannot be copied in one access (the 64-bit, string and bytes functions, see [Locking](#locking)), `apiservice_notify` for critical sections around the flags. |
 | `apiservice_protocol` | Header only. The operation codes and error codes of the [API Service protocol](common/apiservice.md), which is their source of truth. |
 | `apiservice_value` | The value type codes, `apiservice_value_t` and [value encoding and decoding](#value-encoding-and-decoding). |
 | `apiservice_entry` | Header only. The signatures of the get, set and command functions (`apiservice_get_fn_t`, `apiservice_set_fn_t` and `apiservice_cmd_fn_t`), `APISERVICE_CMD_NONE`, `apiservice_state_entry_t` and `apiservice_cmd_entry_t`, see [State entries](#state-entries) and [Command entries](#command-entries). The registration macros, the registry and the handlers all use the entries, so they have a header of their own. |
 | `apiservice_registry` | The registry: `apiservice_init_registry()`, `apiservice_find_state_entry()` and `apiservice_find_cmd_entry()`, and for the notification flags `apiservice_state_entry_count()`, `apiservice_state_entry_at()` and `apiservice_state_entry_index()`, which map between a state entry and its index in the state entry table. The header is shared by the files of the component and the host tests. |
-| `apiservice_helpers` | The header has what the registration macros expand to: the entry macros `APISERVICE_STATE_ENTRY` and `APISERVICE_CMD_ENTRY`, the `_Generic` tables, `apiservice_range_t`, `apiservice_buffer_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables and the string and bytes macros refer to. The source file uses FreeRTOS critical sections for the 64-bit, string and bytes functions, see [Locking](#locking). |
 | `apiservice_meta` | The `meta.schema_modules` entry and its get function. The header is shared with the host tests. |
 | `apiservice_notify` | The [notification](#notification-design) flags: `apiservice_notify()`, declared in `apiservice.h`, and the functions the API Service task uses to take a flag and build the `NOTIFY` message: `apiservice_notify_reset()`, `apiservice_notify_take()`, `apiservice_notify_restore()` and `apiservice_notify_build()`, and the counters `apiservice_notify_get_ignored()` and `apiservice_notify_get_dropped()`. The header also declares `apiservice_wake_task()`, which `apiservice.c` implements. The header is shared by `apiservice.c` and the host tests. |
-| `apiservice_error` | The [error detail](#error-detail) of the current request: `apiservice_error_detail()`, declared in `apiservice.h`, and the functions the handlers use to clear, read and cut it. |
+| `apiservice_error` | The [error detail](#error-detail) of the current request: `apiservice_error_detail_vset()`, which `apiservice_error_detail()` in `apiservice.c` calls, and the functions the handlers use to clear, read and cut it. It does not include `apiservice.h`. |
 
-Commands are not built from variables, so `apiservice_helpers.c` has no
+Commands are not built from variables, so `apiservice.c` has no
 command functions. A command function is always written in the file that
 registers the command.
 
@@ -170,19 +169,21 @@ private to A.
 
 Every header compiles on its own and includes only the headers below it, so
 the include order does not matter. `apiservice.h` includes
-`apiservice_entry.h` directly, although it also gets it through
-`apiservice_helpers.h`, because the get and set functions of
+`apiservice_entry.h`, because the get and set functions of
 `APISERVICE_STATE_FN` and the command functions of `APISERVICE_CMD` must
-match the signatures in it. `apiservice.h` includes
+match the signatures in it, and the entry macros fill in its structs. `apiservice.h` includes
 `apiservice_protocol.h`, because the get, set and command functions return
-its error codes. `apiservice_helpers.h` must be reachable
-from `apiservice.h`, because the registration macros expand in the file
-that uses them. `apiservice_registry.h` is not reachable from
+its error codes. What the registration macros expand to is in
+`apiservice.h` itself, because the macros expand in the file that uses
+them. `apiservice_registry.h` is not reachable from
 `apiservice.h`, so the registry is not part of the public interface.
-`apiservice_error.h` is not reachable from `apiservice.h` either: a get
-or set function sets the [error detail](#error-detail) with
-`apiservice_error_detail()`, which is declared in `apiservice.h`, and
-only `apiservice.c` uses the functions that clear, read and cut it.
+`apiservice_error.h` is not reachable from `apiservice.h` either: a get,
+set or command function sets the [error detail](#error-detail) with
+`apiservice_error_detail()`, which is declared in `apiservice.h` and
+implemented in `apiservice.c` as a wrapper around
+`apiservice_error_detail_vset()`, and only `apiservice.c` and the host
+tests use `apiservice_error.h`. `apiservice_error.c` does not include
+`apiservice.h`, so the two units do not depend on each other.
 `apiservice_notify.h` is not reachable from `apiservice.h` either:
 application code calls `apiservice_notify()`, which is declared in
 `apiservice.h`, and only `apiservice.c` and the host tests use the
@@ -195,29 +196,22 @@ flowchart TB
     ERR["apiservice_error"]
     NOTIFY["apiservice_notify"]
     REG["apiservice_registry"]
-    HELP["apiservice_helpers"]
     ENTRY["apiservice_entry"]
     VAL["apiservice_value"]
     PROTO["apiservice_protocol"]
 
     META -.-> CS
     META --> VAL
-    CS --> HELP
-    HELP --> ENTRY
     CS --> ENTRY
     CS --> VAL
     CS --> PROTO
     CS -.-> REG
     CS -.-> ERR
-    ERR -.-> CS
     ERR -.-> VAL
     CS -.-> NOTIFY
     NOTIFY -.-> CS
     NOTIFY -.-> REG
     REG --> ENTRY
-    HELP -.-> CS
-    HELP -.-> PROTO
-    HELP --> VAL
     ENTRY --> VAL
 ```
 
@@ -241,7 +235,6 @@ flowchart LR
         CS["apiservice.c"]
         VAL["apiservice_value.c"]
         REG["apiservice_registry.c"]
-        VAR["apiservice_helpers.c"]
         META["apiservice_meta.c"]
         ERR["apiservice_error.c"]
         NOTIFY["apiservice_notify.c"]
@@ -263,9 +256,8 @@ flowchart LR
     ERR -->|"apiservice_string_is_valid()"| VAL
     CS -->|"apiservice_find_state_entry()<br/>apiservice_find_cmd_entry()"| REG
     CS -->|"apiservice_init_registry()"| REG
-    CS -->|"apiservice_error_detail_begin()<br/>apiservice_error_detail_end()<br/>apiservice_error_detail_get()<br/>apiservice_utf8_prefix_len()<br/>apiservice_error_detail()"| ERR
-    VAR -->|"apiservice_error_detail()"| ERR
-    OWN -->|"apiservice_error_detail()"| ERR
+    CS -->|"apiservice_error_detail_begin()<br/>apiservice_error_detail_end()<br/>apiservice_error_detail_get()<br/>apiservice_utf8_prefix_len()<br/>apiservice_error_detail_vset()"| ERR
+    OWN -->|"apiservice_error_detail()"| CS
     OWN -->|"apiservice_notify()"| NOTIFY
     NOTIFY -->|"apiservice_wake_task()"| CS
     CS -->|"apiservice_notify_reset()<br/>apiservice_notify_take()<br/>apiservice_notify_restore()<br/>apiservice_notify_build()"| NOTIFY
@@ -277,11 +269,10 @@ flowchart LR
     OWN -.->|"APISERVICE_VAR, APISERVICE_RANGE,<br/>APISERVICE_STATE_FN, APISERVICE_DEBUG,<br/>APISERVICE_CMD"| TABLE
     META -.->|"APISERVICE_STATE_FN"| TABLE
 
-    CS -.->|"get_fn, set_fn<br/>(APISERVICE_VAR, APISERVICE_RANGE)"| VAR
     CS -.->|"get_fn, set_fn<br/>(APISERVICE_STATE_FN)<br/>cmd_fn (APISERVICE_CMD)"| OWN
     CS -.->|"get_fn<br/>(meta.schema_modules)"| META
     NOTIFY -.->|"get_fn<br/>(for the NOTIFY value)"| OWN
-    VAR -.->|"reads and writes the variable<br/>through ctx"| OWN
+    CS -.->|"get_fn, set_fn (APISERVICE_VAR, APISERVICE_RANGE):<br/>reads and writes the variable through ctx"| OWN
 ```
 
 ### Sequence diagram
@@ -299,7 +290,6 @@ sequenceDiagram
         participant CS as apiservice.c
         participant VAL as apiservice_value.c
         participant REG as apiservice_registry.c
-        participant VAR as apiservice_helpers.c
     end
     box Component that owns the value
         participant OWN as File that registers the entry
@@ -316,9 +306,8 @@ sequenceDiagram
     alt GET
         CS->>REG: apiservice_find_state_entry()
         REG-->>CS: state entry
-        CS->>VAR: get_fn of the entry
-        VAR->>OWN: reads the variable through ctx
-        VAR-->>CS: apiservice_value_t
+        Note over CS: calls get_fn of the entry, a get function for variables in apiservice.c
+        CS->>OWN: reads the variable through ctx
         CS->>VAL: apiservice_encode_value()
         VAL-->>CS: wire TLV
         Note over CS: writes the VALUE response
@@ -327,10 +316,8 @@ sequenceDiagram
         VAL-->>CS: apiservice_value_t
         CS->>REG: apiservice_find_state_entry()
         REG-->>CS: state entry
-        CS->>VAR: set_fn of the entry
-        Note over VAR: checks the range, for APISERVICE_RANGE
-        VAR->>OWN: writes the variable through ctx
-        VAR-->>CS: no error
+        Note over CS: calls set_fn of the entry, a set function for variables in apiservice.c,<br/>which checks the range, for APISERVICE_RANGE
+        CS->>OWN: writes the variable through ctx
         Note over CS: writes the OK response
     end
     CS->>RT: response handler: uartruntime_submit_apiservice_response()
@@ -346,7 +333,8 @@ task, without the runtime lock.
 
 A step that fails ends the request with an ERROR response instead. For an
 entry registered with `APISERVICE_STATE_FN`, the get and set functions are in the file
-that registers the entry, and `apiservice_helpers.c` is not involved.
+that registers the entry, and the get and set functions for variables in
+`apiservice.c` are not involved.
 
 A `CMD` that succeeds goes through the files as follows:
 
@@ -660,10 +648,9 @@ therefore:
 `tests/uart_link/test_app_config_priorities.c` checks this order at compile
 time.
 
-The stack size is `APISERVICE_TASK_STACK_WORDS` in `apiservice.c`, 1024
-words (4 KB). The stack must have room for the deepest get, set or command
-function. Get functions also run when a `NOTIFY` is built, from
-`apiservice_notify_build()`.
+The stack size is  1024 words (4 KB). The stack must have room for the deepest
+get, set or command function. Get functions also run when a `NOTIFY` is built,
+from `apiservice_notify_build()`.
 
 If the task cannot be created, `apiservice_start()` stops in an endless loop,
 without a message on the console.
@@ -1712,7 +1699,7 @@ critical section, see
 - The functions must not be called from an interrupt.
 - A get function for a string or bytes value cannot hand out a pointer to the
   variable, since the owner could change it after the critical section. It
-  copies the value into a buffer in `apiservice_helpers.c` and hands out a
+  copies the value into a buffer in `apiservice.c` and hands out a
   pointer to that. One buffer of 256 bytes serves all entries, because only
   the API Service task calls get functions, one at a time, and the handler
   copies the bytes into the message before the next call.
@@ -1788,7 +1775,7 @@ critical section, so they always match.
 `APISERVICE_VAR` and `APISERVICE_RANGE` do not take a value type. The type
 code and the get and set functions are selected from the C type of the
 variable at compile time, with `_Generic`. There are five lookup tables in
-`apiservice_helpers.h`, each with one line per supported C type:
+`apiservice.h`, each with one line per supported C type:
 
 - the value type code
 - the get and the set function for a plain variable
@@ -1911,11 +1898,11 @@ A new scalar value type for variables needs:
 
 1. its type code in `apiservice_value.h` and its field in `apiservice_value_t`
 2. four functions: get and set, plain and with a range, defined in
-   `apiservice_helpers.c` and declared in `apiservice_helpers.h`. A type that
+   `apiservice.c` and declared in `apiservice.h`. A type that
    is wider than 32 bits copies inside a critical section, see
    [Locking](#locking), and has no range functions if `int64_t` cannot hold
    all its values.
-3. one line in each of the five `_Generic` tables in `apiservice_helpers.h`,
+3. one line in each of the five `_Generic` tables in `apiservice.h`,
    or only in the three plain tables when it has no range functions
 
 A type that is missing from a table fails to compile at the first
@@ -1937,7 +1924,7 @@ A value type whose size is not fixed by its C type, like `STRING` and
 - A range limit for an `I64` variable is an `int64_t` constant, so the full
   `int64_t` range can be used.
 - A string or bytes get function holds the value in one shared 256-byte
-  buffer in `apiservice_helpers.c`, see [Locking](#locking).
+  buffer in `apiservice.c`, see [Locking](#locking).
 - A limit that does not fit the type of the variable, such as 300 for a
   `uint8_t`, is accepted. The range is then wider than the type can reach.
 - A range struct is 24 bytes of flash on the 32-bit target.

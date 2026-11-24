@@ -1,9 +1,12 @@
 #pragma once
 
 /* The detail text of the ERROR response to the request that the API Service task
- * is handling. A get or set function sets it with apiservice_error_detail()
- * in apiservice.h. The functions below are for the request handler only. */
+ * is handling. A get, set or command function sets it with
+ * apiservice_error_detail() in apiservice.h, which calls
+ * apiservice_error_detail_vset(). The functions below are for apiservice.c
+ * and the host tests only. */
 
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -21,6 +24,16 @@ void apiservice_error_detail_begin(void);
  * request begins.
  */
 void apiservice_error_detail_end(void);
+
+/**
+ * @brief Set the detail of the current request, as described for
+ * apiservice_error_detail() in apiservice.h. Does nothing outside a request.
+ *
+ * @param fmt  printf() format of the text.
+ * @param args The arguments of the format.
+ */
+void apiservice_error_detail_vset(const char *fmt, va_list args)
+    __attribute__((format(printf, 1, 0)));
 
 /**
  * @brief Get the detail of the current request.
