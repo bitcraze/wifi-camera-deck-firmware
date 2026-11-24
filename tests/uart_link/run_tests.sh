@@ -46,5 +46,5 @@ sh tests/uart_link/test_uartruntime_config.sh
 
 cc $COMMON_FLAGS tests/uart_link/test_console_service.c src/consoleservice/consoleservice.c -o /tmp/consoleservice_test
 /tmp/consoleservice_test
-cc $COMMON_FLAGS -Itests/uart_link/fakes -Isrc -DCONFIG_DISABLE_CONSOLE tests/uart_link/test_uartruntime_wakeup.c tests/uart_link/uartlink_initiator_fixture.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c src/uartlink/uartlink.c src/uartruntime/uartruntime.c src/uartruntime/uartruntime_core.c $APISERVICE_MOCK_SOURCES src/consoleservice/consoleservice.c -o /tmp/uartruntime_wakeup_test
+cc $COMMON_FLAGS -Itests/uart_link/fakes -Isrc -Ibsp/camera_deck -DCONFIG_DISABLE_CONSOLE tests/uart_link/test_uartruntime_wakeup.c tests/uart_link/uartlink_initiator_fixture.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c src/uartlink/uartlink.c src/uartruntime/uartruntime.c src/uartruntime/uartruntime_core.c $APISERVICE_MOCK_SOURCES src/consoleservice/consoleservice.c -o /tmp/uartruntime_wakeup_test
 /tmp/uartruntime_wakeup_test

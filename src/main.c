@@ -55,7 +55,7 @@ int main(void)
     apiservice_set_notify_handler(uartruntime_submit_apiservice_notify);
     uartruntime_start();
 #else
-    printf("[UART] Camera Deck Control Link runtime disabled on connector UART1\r\n");
+    printf("[UART] Camera Deck Control Link runtime disabled\r\n");
 #endif
 
     /* Start FreeRTOS scheduler - this enables interrupts properly */

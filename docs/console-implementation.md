@@ -1,7 +1,8 @@
 # Camera Deck console implementation
 
 The Camera Deck stores stdout output until it can send it to the Crazyflie over
-UART1. This includes startup messages produced before the connection is ready.
+the control link UART (connector UART2 by default). This includes startup
+messages produced before the connection is ready.
 Storage is limited: when it fills, new output replaces the oldest buffered bytes.
 Restarting the deck clears the buffer. Reconnecting the Crazyflie does not.
 
