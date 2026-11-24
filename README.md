@@ -77,29 +77,6 @@ You should see a progress bar of the flashing.
 
 `just bootload` intentionally does **not** rebuild. If you changed source code, run `just build` first. When changing WiFi credentials, see [Changing WiFi credentials](#changing-wifi-credentials).
 
-## Rev G UART connections
-
-Rev G uses connector UART1 for Camera Deck control and console output. In the
-QCC firmware this maps to internal device `uart1`, with TX on GPIO21 and RX on GPIO22.
-
-Connector UART2 is reserved for optional output-only console logging. It maps to
-QCC internal device `uart0`, with TX on GPIO1; GPIO0 RX is intentionally left
-unconfigured. This UART2 copy is disabled in normal builds. To enable it
-temporarily:
-
-```bash
-just build-uart2-console
-```
-
-Run `just clean build` afterward to disable the UART2 copy again.
-
-Stdout capture is always enabled. The deck buffers startup and runtime messages
-for the `bitcraze.console` service on UART1, even while the Crazyflie is
-disconnected. New output replaces the oldest bytes if the buffer fills.
-Reconnecting sends the remaining buffered output; restarting the deck clears it.
-See [Console implementation](docs/console-implementation.md) for buffer sizes
-and the send sequence.
-
 ## UDP smoke test
 
 After flashing, reset/run the board normally and wait for it to connect to WiFi. The firmware listens for a UDP registration packet on port `5005`; after a client sends a packet to the board, the board streams JPEG frame fragments back to that client address and port.
