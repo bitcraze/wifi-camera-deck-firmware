@@ -130,7 +130,7 @@ These are the components that are involved in the API Service:
 
 | Component | Part of the design |
 | --- | --- |
-| `uartlink`, `uartruntime` | [Link dispatch](#link-dispatch) and the sending of `NOTIFY` messages, see [Notification design](#notification-design). `uartruntime_core.c` calls `apiservice_submit_request()` and `apiservice_notify_handler_ready()`. `uartruntime.c` provides `uartruntime_submit_apiservice_response()`, which `main.c` sets as the response handler, and `uartruntime_submit_apiservice_notify()`, which `main.c` sets as the notify handler. The dependency goes one way: the runtime depends on the API Service, not the other way around. |
+| `uartlink`, `uartruntime` | [Link dispatch](#link-dispatch) and the sending of `NOTIFY` messages, see [Notification design](#notification-design). `uartruntime_core.c` calls `apiservice_submit_request()` and `apiservice_notify_handler_ready()`, builds the service descriptor of the API Service from `APISERVICE_CONTRACT_ID`, `APISERVICE_VERSION_MAJOR` and `APISERVICE_VERSION_MINOR`, opens `APISERVICE_RX_CREDIT` credit, and checks with a `_Static_assert` that `UARTRUNTIME_MAX_PAYLOAD_BYTES` is not larger than `APISERVICE_MAX_MESSAGE_BYTES`. `uartruntime.c` provides `uartruntime_submit_apiservice_response()`, which `main.c` sets as the response handler, and `uartruntime_submit_apiservice_notify()`, which `main.c` sets as the notify handler. The dependency goes one way: the runtime depends on the API Service, not the other way around. |
 | `apiservice` | The request design, the notification design and the registration design: the API Service task, message parsing, value encoding and decoding, the registry, the handlers, the notification flags, the get and set functions for variables and the registration macros. |
 | A component that owns a state or a command, e.g. `mjpegstreamer` | The registration line for the state or the command, next to the code that owns it, the command function, and the calls of `apiservice_notify()` where the value changes. |
 | `main.c` | Calls `apiservice_init()` and `apiservice_start()`, see [Linking](#linking) and [The API Service task](#the-api-service-task). Wires the runtime to the API Service: sets `uartruntime_submit_apiservice_response()` as the response handler with `apiservice_set_response_handler()` and `uartruntime_submit_apiservice_notify()` as the notify handler with `apiservice_set_notify_handler()`, before `uartruntime_start()`, see [Link dispatch](#link-dispatch). |
@@ -146,7 +146,7 @@ The units of [src/apiservice/](../../src/apiservice/):
 
 | Unit | Content |
 | --- | --- |
-| `apiservice` | The header is the public interface: the seven registration macros, `apiservice_init()`, `apiservice_start()`, `apiservice_response_handler_t`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_handle_request_message()`, `apiservice_error_detail()`, `apiservice_notify()`, `apiservice_notify_handler_t`, `apiservice_set_notify_handler()` and `apiservice_notify_handler_ready()`. The source file has [message parsing](#api-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), the [CMD handler](#cmd-handler), `apiservice_init()`, which gives the state entry table and the command entry table of the linker script to the registry and clears the notification flags, and [the API Service task](#the-api-service-task): `apiservice_start()`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_set_notify_handler()`, `apiservice_notify_handler_ready()`, `apiservice_wake_task()`, the request buffer, the `NOTIFY` message buffer and the task that calls `apiservice_handle_request_message()`, hands the response to the response handler and then hands pending `NOTIFY` messages to the notify handler. It, `apiservice_notify` and `apiservice_helpers` are the units of the component that use FreeRTOS: this unit for the task, `apiservice_notify` for critical sections around the flags, `apiservice_helpers` for critical sections around variables that cannot be copied in one access. |
+| `apiservice` | The header is the public interface: the constants `APISERVICE_CONTRACT_ID`, `APISERVICE_CONTRACT_ID_LEN`, `APISERVICE_VERSION_MAJOR`, `APISERVICE_VERSION_MINOR`, `APISERVICE_RX_CREDIT` and `APISERVICE_MAX_MESSAGE_BYTES`, the seven registration macros, `apiservice_init()`, `apiservice_start()`, `apiservice_response_handler_t`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_handle_request_message()`, `apiservice_error_detail()`, `apiservice_notify()`, `apiservice_notify_handler_t`, `apiservice_set_notify_handler()` and `apiservice_notify_handler_ready()`. The source file has [message parsing](#api-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), the [CMD handler](#cmd-handler), `apiservice_init()`, which gives the state entry table and the command entry table of the linker script to the registry and clears the notification flags, and [the API Service task](#the-api-service-task): `apiservice_start()`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_set_notify_handler()`, `apiservice_notify_handler_ready()`, `apiservice_wake_task()`, the request buffer, the `NOTIFY` message buffer and the task that calls `apiservice_handle_request_message()`, hands the response to the response handler and then hands pending `NOTIFY` messages to the notify handler. It, `apiservice_notify` and `apiservice_helpers` are the units of the component that use FreeRTOS: this unit for the task, `apiservice_notify` for critical sections around the flags, `apiservice_helpers` for critical sections around variables that cannot be copied in one access. |
 | `apiservice_protocol` | Header only. The operation codes and error codes of the [API Service protocol](common/apiservice.md), which is their source of truth. |
 | `apiservice_value` | The value type codes, `apiservice_value_t` and [value encoding and decoding](#value-encoding-and-decoding). |
 | `apiservice_entry` | Header only. The signatures of the get, set and command functions (`apiservice_get_fn_t`, `apiservice_set_fn_t` and `apiservice_cmd_fn_t`), `APISERVICE_CMD_NONE`, `apiservice_state_entry_t` and `apiservice_cmd_entry_t`, see [State entries](#state-entries) and [Command entries](#command-entries). The registration macros, the registry and the handlers all use the entries, so they have a header of their own. |
@@ -542,7 +542,10 @@ runtime one pending response. For notifications, the API Service has one
 
 `apiservice_submit_request()` refuses a request while the previous one is
 still being handled. That cannot happen while the client respects its credit,
-so a refusal is a fault of the runtime, not of the client.
+so a refusal is a fault of the runtime, not of the client. It also refuses a
+request before the API Service task is created, before a response handler is
+set, when the request is `NULL`, and when the request is longer than
+`APISERVICE_MAX_MESSAGE_BYTES`.
 
 The runtime passes the payload size that was negotiated for the Link as the
 capacity of the response buffer, from `uartlink_get_negotiated_payload()`,
@@ -552,6 +555,14 @@ Link unit, so the send is never refused because of its size.
 
 The Crazyflie negotiates a payload of 64 bytes. A request or a response is
 then at most 64 bytes.
+
+The request buffer and the response buffer of the API Service are
+`APISERVICE_MAX_MESSAGE_BYTES` (64) bytes. `apiservice_submit_request()`
+limits the response capacity to that size. The runtime never negotiates a
+payload larger than `UARTRUNTIME_MAX_PAYLOAD_BYTES`, and a `_Static_assert` in
+`uartruntime_core.c` checks that this is not larger than
+`APISERVICE_MAX_MESSAGE_BYTES`, so every request that the Link delivers fits
+in the request buffer.
 
 The API Service only sees a request, a buffer and a capacity. It does not
 call `uartlink` and does not know about the negotiated payload.
@@ -621,6 +632,15 @@ loop, so a request never waits for more than one `NOTIFY` to be built.
 `apiservice_notify()` may be called before `apiservice_start()`; the
 flag then stays set until the task runs.
 
+The task clears the request-in-progress flag before it calls the response
+handler, not after. Once the runtime has the response, it can send it and give
+the client new credit, and the next request can then arrive before the
+API Service task runs again; with the flag still set,
+`apiservice_submit_request()` would refuse it. The request buffer and the
+response buffer are free at that point: the runtime copies the response
+before it sends it, so the next request cannot arrive while the buffers are
+in use.
+
 The task calls the response handler exactly once for every
 request that `apiservice_submit_request()` accepted. A request that is
 shorter than the message header has no `request_id`, so it cannot be
@@ -640,9 +660,13 @@ therefore:
 `tests/uart_link/test_app_config_priorities.c` checks this order at compile
 time.
 
-The stack size is decided in the implementation. The stack must have room for
-the deepest get or set function. Get functions also run when a `NOTIFY` is
-built, from `apiservice_notify_build()`.
+The stack size is `APISERVICE_TASK_STACK_WORDS` in `apiservice.c`, 1024
+words (4 KB). The stack must have room for the deepest get, set or command
+function. Get functions also run when a `NOTIFY` is built, from
+`apiservice_notify_build()`.
+
+If the task cannot be created, `apiservice_start()` stops in an endless loop,
+without a message on the console.
 
 `apiservice_handle_request_message()` itself does not change. It is still
 called with a request, a response buffer and a capacity, and the host tests
@@ -677,6 +701,17 @@ and routes by `operation`:
 - `CMD` → path parsing, then either nothing or value parsing of one argument
   → CMD handler
 - other → `ERROR unknown_operation`
+
+A path is malformed when its length byte is missing or 0, when it is longer
+than the rest of the message, or when it does not follow the path syntax
+`segment("." segment)*`, with a segment `[A-Za-z0-9][A-Za-z0-9_]*`. The same
+syntax is checked for the registered paths in the build step, see
+[Checks](#checks).
+
+A `GET` is malformed, and answered with `ERROR malformed_message`, when the
+path is malformed or when bytes follow the path. A `SET` is malformed when the
+path is malformed, when the value is not one valid value TLV, or when bytes
+follow that TLV.
 
 A `CMD` is malformed, and answered with `ERROR malformed_message`, when the
 path is malformed, when the bytes after the path are not exactly one valid
@@ -883,7 +918,9 @@ if (streaming) {
 - The SET handler sets `"expected <type>, got <type>"` on a value of the wrong
   type, and the CMD handler sets the same text on an argument that does not
   match, with `none` for a missing or unexpected argument, see
-  [CMD handler](#cmd-handler).
+  [CMD handler](#cmd-handler). A type is written with the name the client
+  libraries use, e.g. `u8` or `string`, and a type code that is not a value
+  type as `unknown`.
 - The range functions of `APISERVICE_RANGE` set `"<value> < min <min>"` or
   `"<value> > max <max>"`.
 - The set functions of `APISERVICE_STRING` and `APISERVICE_BYTES` set
@@ -895,6 +932,10 @@ if (streaming) {
   than the array.
 - The detail is diagnostic text for people, not a stable API: clients must not
   parse it.
+- Formatting the detail takes long compared with a critical section, so
+  `apiservice_error_detail()` is not called inside one. The string and bytes
+  functions of [Locking](#locking) copy the value inside the critical section
+  and set the detail after it.
 
 The buffer is in `apiservice_error.c` and needs no lock, because only the
 API Service task handles requests.
@@ -938,8 +979,8 @@ static uint8_t set_resolution(void *ctx, const apiservice_value_t *in)
   function that runs for a `NOTIFY` runs outside a request, so an
   [error detail](#error-detail) that it sets is discarded; only the error code
   is printed.
-- An unknown path, a path without a get function and a path past
-  `APISERVICE_NOTIFY_MAX_ENTRIES` are counted in
+- A `NULL` path, an unknown path, a path without a get function and a path
+  past `APISERVICE_NOTIFY_MAX_ENTRIES` are counted in
   `apiservice_notify_get_ignored()`. They are not printed.
 - A `SET` does not notify its own path: its `OK` confirms the value. A set
   function that changes other paths, or stores another value than the one it
@@ -974,7 +1015,9 @@ A `NOTIFY` is 4 bytes plus the path and the value, so it is longer than the
 [Limits](#limits).
 
 None of the three counters is available on the target, as a log variable or
-a path. They are read by the host tests.
+a path. They are read by the host tests. The ignored counter is incremented
+by `apiservice_notify()` without a lock, from any task, so on the target it
+can miss a count when two tasks increment it at the same time.
 
 Notifications have lower priority than requests. The API Service task only sends
 them while no request is in progress, and the runtime only while no response
@@ -1276,9 +1319,10 @@ Definition:
   is named with `__COUNTER__`. The extra macro levels make `__COUNTER__`
   expand before `##` pastes it. The object is `static`, so the name only has to
   be unique within one translation unit.
-- The parameters are named `path_` and `var_`, not `path` and `var`, because
-  the preprocessor would otherwise also replace the field names in the
-  designated initializers `.path = ...` and `.var = ...`.
+- The parameters are named `path_`, `type_` and `ctx_`, not `path`, `type`
+  and `ctx`, because the preprocessor would otherwise also replace the field
+  names in the designated initializers `.path = ...`, `.type = ...` and
+  `.ctx = ...`.
 - The `aligned(4)` attribute must stay. Without an explicit alignment, GCC on
   a 64-bit host pads large `static` structs to a wider boundary, which leaves
   gaps between the entries and breaks the table in the host test.
@@ -1409,6 +1453,7 @@ and host tests:
 | Lookup and handler logic | Host test | The registry is given a pointer and a count, so it can be tested with hand-written tables |
 | Get and set functions for variables return only `0` or `invalid_value` | Host test | Each function is called with values inside and outside its range |
 | Macros produce one sorted table per kind with no gaps | Host test | One test registers paths with the macros and is linked with a linker script fragment |
+| Every request that the Link delivers fits in the request buffer | Compile time | `_Static_assert` in `uartruntime_core.c` that `UARTRUNTIME_MAX_PAYLOAD_BYTES` is not larger than `APISERVICE_MAX_MESSAGE_BYTES` |
 | The longest error detail fills an `ERROR` response with the message limit | Compile time | `_Static_assert` in `apiservice.c` that `APISERVICE_ERROR_DETAIL_MAX_BYTES` is `APISERVICE_MAX_MESSAGE_BYTES` minus the four bytes before the detail |
 | The [error detail](#error-detail) is sent with the error of a get or set function, is ignored on success and outside a request, and is cleared per request | Host test | Get and set functions that set a detail and return an error code or `0` |
 | The error detail is cut to 60 bytes and to the response capacity, never inside a UTF-8 character | Host test | Long details, with multi-byte characters at the cut, and responses with a small capacity |
@@ -2248,6 +2293,8 @@ firmware. The two paths are examples and are not registered in version `0.0`.
   these, and the owner of such a variable does too, see [Locking](#locking).
   A function written for `APISERVICE_STATE_FN` may use any lock that the owner
   also uses.
+- Do not call `apiservice_error_detail()` inside a critical section. Leave the
+  critical section first, see [Error detail](#error-detail).
 
 ### APISERVICE_CMD - A command
 

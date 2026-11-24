@@ -63,7 +63,7 @@ bool apiservice_decode_value(const uint8_t *msg, size_t msg_len,
 /**
  * @brief Encode value as a type-length-value at the start of buf.
  *
- * @param value    The value to encode. Null is not encoded.
+ * @param value    The value to encode.
  * @param buf      Buffer to write to.
  * @param capacity Size of buf in bytes.
  * @param len      Out: number of bytes written on success.
