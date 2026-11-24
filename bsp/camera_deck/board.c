@@ -24,10 +24,6 @@ extern uint32_t __HeapLimit;
 extern uint32_t __psram_heap_base;
 extern uint32_t __psram_limit;
 
-#ifndef CONFIG_DISABLE_CONSOLE
-static struct qcc74x_device_s *console_uart;
-#endif
-
 #if (defined(CONFIG_LUA) || defined(CONFIG_QCC74xLOG) || defined(CONFIG_FATFS))
 static struct qcc74x_device_s *rtc;
 #endif
@@ -54,10 +50,8 @@ static void peripheral_clock_init(void)
     PERIPHERAL_CLOCK_ADC_DAC_ENABLE();
     PERIPHERAL_CLOCK_SEC_ENABLE();
     PERIPHERAL_CLOCK_DMA0_ENABLE();
-#ifndef CONFIG_DISABLE_CONSOLE
-    PERIPHERAL_CLOCK_UART0_ENABLE();
-#endif
-    PERIPHERAL_CLOCK_UART1_ENABLE();
+    /* The control link UART clock is enabled by board_control_uart_select()
+     * once UART_SEL has been sampled; the other UART stays gated. */
     PERIPHERAL_CLOCK_SPI0_ENABLE();
     PERIPHERAL_CLOCK_I2C0_ENABLE();
     PERIPHERAL_CLOCK_PWM0_ENABLE();
@@ -107,10 +101,7 @@ static void peripheral_clock_init_lp(void)
     tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1_EF_CTRL, 1); // ungate ef_ctrl
     tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1_SF_CTRL, 1); // ungate sf_ctrl
     tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1_DMA, 1); // ungate dma
-#ifndef CONFIG_DISABLE_CONSOLE
-    tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1A_UART0, 1); // ungate uart0
-#endif
-    tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1A_UART1, 1); // ungate uart1
+    /* The control link UART is ungated by board_control_uart_clock_enable(). */
     tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1_SEC_ENG, 1); // ungate sev_eng
 
     // tmpVal = QCC74x_SET_REG_BITS_VAL(tmpVal, GLB_CGEN_S1A_UART2, 1); // ungate uart2
@@ -354,32 +345,56 @@ void qcc74x_show_flashinfo(void)
     printf("===========================\r\n");
 }
 
-#ifndef CONFIG_DISABLE_CONSOLE
-extern void qcc74x_uart_set_console(struct qcc74x_device_s *dev);
+/* UART_SEL level sampled in board_init(); false (UART2) until then. */
+static bool s_control_uart_sel_high;
 
-static void console_init(void)
+const board_control_uart_t *board_control_uart(void)
+{
+    return board_control_uart_for_sel(s_control_uart_sel_high);
+}
+
+/*
+ * Leave a connector UART electrically passive: both pins as floating inputs,
+ * in case anything before the application left them in a UART function.
+ * Connector UART1 (GPIO21/22) is the QCC ROM ISP UART and must stay passive
+ * unless UART_SEL selects it.
+ */
+static void board_connector_uart_park(const board_control_uart_t *uart)
 {
     struct qcc74x_device_s *gpio = qcc74x_device_get_by_name("gpio");
-    struct qcc74x_uart_config_s cfg = {0};
 
-    qcc74x_gpio_uart_init(gpio,
-                          CAMERA_DECK_CONNECTOR_UART2_TX_PIN,
-                          GPIO_UART_FUNC_UART0_TX);
-
-    cfg.baudrate = 2000000;
-    cfg.data_bits = UART_DATA_BITS_8;
-    cfg.stop_bits = UART_STOP_BITS_1;
-    cfg.parity = UART_PARITY_NONE;
-    cfg.flow_ctrl = 0;
-    cfg.tx_fifo_threshold = 7;
-    cfg.rx_fifo_threshold = 7;
-    cfg.bit_order = UART_LSB_FIRST;
-
-    console_uart = qcc74x_device_get_by_name(CAMERA_DECK_CONNECTOR_UART2_DEVICE_NAME);
-    qcc74x_uart_init(console_uart, &cfg);
-    qcc74x_uart_set_console(console_uart);
+    qcc74x_gpio_init(gpio, uart->tx_pin, GPIO_INPUT | GPIO_FLOAT | GPIO_SMT_EN | GPIO_DRV_0);
+    qcc74x_gpio_init(gpio, uart->rx_pin, GPIO_INPUT | GPIO_FLOAT | GPIO_SMT_EN | GPIO_DRV_0);
 }
-#endif
+
+static void board_control_uart_clock_enable(void)
+{
+    if (s_control_uart_sel_high) {
+        PERIPHERAL_CLOCK_UART1_ENABLE();
+    } else {
+        PERIPHERAL_CLOCK_UART0_ENABLE();
+    }
+}
+
+/*
+ * Sample UART_SEL once and set up the selected connector UART. The deck
+ * controller holds UART_SEL steady while the QCC is out of reset, so it is not
+ * read again. Both connector UARTs are parked first; the selected one is
+ * routed later by board_control_uart_gpio_init().
+ */
+static void board_control_uart_select(void)
+{
+    struct qcc74x_device_s *gpio = qcc74x_device_get_by_name("gpio");
+
+    board_connector_uart_park(board_control_uart_for_sel(false));
+    board_connector_uart_park(board_control_uart_for_sel(true));
+
+    qcc74x_gpio_init(gpio, CAMERA_DECK_UART_SEL_PIN, GPIO_INPUT | GPIO_PULLDOWN | GPIO_SMT_EN | GPIO_DRV_0);
+    qcc74x_mtimer_delay_us(10);
+    s_control_uart_sel_high = qcc74x_gpio_read(gpio, CAMERA_DECK_UART_SEL_PIN);
+
+    board_control_uart_clock_enable();
+}
 
 #ifdef LP_APP
 void board_recovery(void)
@@ -390,9 +405,7 @@ void board_recovery(void)
 
     system_clock_init();
     peripheral_clock_init_lp();
-#ifndef CONFIG_DISABLE_CONSOLE
-    console_init();
-#endif
+    board_control_uart_clock_enable();
 }
 #endif
 
@@ -457,9 +470,7 @@ void board_init(void)
 #endif
     qcc74x_irq_initialize();
 
-#ifndef CONFIG_DISABLE_CONSOLE
-    console_init();
-#endif
+    board_control_uart_select();
 
 #if defined(CONFIG_ANTI_ROLLBACK) && !defined(CONFIG_BOOT2)
     qcc74x_check_anti_rollback();
@@ -525,16 +536,27 @@ void board_init(void)
     qcc74x_irq_restore(flag);
 }
 
-void board_connector_uart1_gpio_init(void)
+void board_control_uart_gpio_init(void)
 {
     struct qcc74x_device_s *gpio = qcc74x_device_get_by_name("gpio");
 
-    qcc74x_gpio_uart_init(gpio,
-                          CAMERA_DECK_CONNECTOR_UART1_TX_PIN,
-                          GPIO_UART_FUNC_UART1_TX);
-    qcc74x_gpio_uart_init(gpio,
-                          CAMERA_DECK_CONNECTOR_UART1_RX_PIN,
-                          GPIO_UART_FUNC_UART1_RX);
+    if (s_control_uart_sel_high) {
+        /* Connector UART1 is QCC uart1. */
+        qcc74x_gpio_uart_init(gpio,
+                              CAMERA_DECK_CONNECTOR_UART1_TX_PIN,
+                              GPIO_UART_FUNC_UART1_TX);
+        qcc74x_gpio_uart_init(gpio,
+                              CAMERA_DECK_CONNECTOR_UART1_RX_PIN,
+                              GPIO_UART_FUNC_UART1_RX);
+    } else {
+        /* Connector UART2 is QCC uart0. */
+        qcc74x_gpio_uart_init(gpio,
+                              CAMERA_DECK_CONNECTOR_UART2_TX_PIN,
+                              GPIO_UART_FUNC_UART0_TX);
+        qcc74x_gpio_uart_init(gpio,
+                              CAMERA_DECK_CONNECTOR_UART2_RX_PIN,
+                              GPIO_UART_FUNC_UART0_RX);
+    }
 }
 
 void board_i2c0_gpio_init(void)

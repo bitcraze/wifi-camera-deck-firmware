@@ -217,7 +217,7 @@ static void runtime_console_task(void *context)
 
 int32_t uartruntime_init(void)
 {
-    board_connector_uart1_gpio_init();
+    board_control_uart_gpio_init();
 
     const uartruntime_io_t io = {
         .write_packet_try = runtime_write_packet_try,
@@ -230,7 +230,7 @@ int32_t uartruntime_init(void)
     }
 
     const uarttransport_config_t transport_config = {
-        .device_name = CAMERA_DECK_CONTROL_UART_DEVICE,
+        .device_name = board_control_uart()->device_name,
         .baudrate = UART_BAUDRATE,
         .receive = runtime_receive,
         .receive_fault = runtime_receive_fault,
@@ -251,12 +251,6 @@ int32_t uartruntime_init(void)
 
 void uartruntime_start(void)
 {
-    printf("[UART] Camera Deck target started on connector UART1 (%s) "
-           "TX=GPIO%u RX=GPIO%u at %u baud\r\n",
-           CAMERA_DECK_CONTROL_UART_DEVICE,
-           (unsigned int)CAMERA_DECK_CONNECTOR_UART1_TX_PIN,
-           (unsigned int)CAMERA_DECK_CONNECTOR_UART1_RX_PIN,
-           (unsigned int)UART_BAUDRATE);
     s_runtime_mutex = xSemaphoreCreateMutexStatic(&s_runtime_mutex_storage);
     if (s_runtime_mutex == NULL) {
         runtime_halt("Failed to create runtime mutex!");

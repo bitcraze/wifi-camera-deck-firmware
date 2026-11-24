@@ -87,6 +87,32 @@ cfloader flash build/build_out/camera_deck_firmware_qcc743.bin deck-bcCam:qcc-fw
 
 Replace the URI with the address of your Crazyflie. This flashes via radio, which is slower than flashing via USB.
 
+## Rev G UART connections
+
+The deck controller selects which connector UART carries Camera Deck control
+and console output, through UART_SEL (deck-ctrl PA0, QCC GPIO20). The firmware
+samples it once at boot, with the QCC pull-down enabled:
+
+| UART_SEL         | Connector UART   | QCC device | Deck TX | Deck RX |
+|------------------|------------------|------------|---------|---------|
+| LOW or undriven  | UART2 (default)  | `uart0`    | GPIO1   | GPIO0   |
+| HIGH             | UART1            | `uart1`    | GPIO21  | GPIO22  |
+
+The unselected connector UART stays passive: its pins are floating inputs and its
+QCC UART is not clocked. Connector UART1 is also the QCC ROM bootloader UART, which
+the Crazyflie uses to flash the deck while the QCC is held in bootloader mode. With
+the default selection, the firmware never touches it.
+
+There is no direct UART console output; all console output goes through the
+`bitcraze.console` service.
+
+Stdout capture is always enabled. The deck buffers startup and runtime messages
+for the `bitcraze.console` service, even while the Crazyflie is
+disconnected. New output replaces the oldest bytes if the buffer fills.
+Reconnecting sends the remaining buffered output; restarting the deck clears it.
+See [Console implementation](docs/console-implementation.md) for buffer sizes
+and the send sequence.
+
 ## UDP smoke test
 
 After flashing, reset/run the board normally and wait for it to connect to WiFi. The firmware listens for a UDP registration packet on port `5005`; after a client sends a packet to the board, the board streams JPEG frame fragments back to that client address and port.

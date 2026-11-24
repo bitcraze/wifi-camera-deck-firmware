@@ -1,6 +1,7 @@
 #include "test_support.h"
 #include "consoleservice.h"
 #include "apiservice_mock.h"
+#include "board.h"
 #include "uartruntime.h"
 #include "uarttransport.h"
 #include "uartlink_initiator_fixture.h"
@@ -27,8 +28,18 @@ BaseType_t xPortIsInsideInterrupt(void)
     return s_inside_isr;
 }
 
-void board_connector_uart1_gpio_init(void)
+void board_control_uart_gpio_init(void)
 {
+}
+
+const board_control_uart_t *board_control_uart(void)
+{
+    static const board_control_uart_t uart = {
+        .device_name = "fake-uart",
+        .tx_pin = 1u,
+        .rx_pin = 0u,
+    };
+    return &uart;
 }
 
 SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *storage)

@@ -68,17 +68,30 @@ def require_condition_stack(
         )
 
 
-uart1 = function_body(board, "board_connector_uart1_gpio_init")
+# Each connector UART gets its own QCC UART function. The UART1 entries are
+# only allowed here, behind the UART_SEL selection (checked further down).
+control_gpio = function_body(board, "board_control_uart_gpio_init")
+for pin, func in (
+    ("CAMERA_DECK_CONNECTOR_UART2_TX_PIN", "GPIO_UART_FUNC_UART0_TX"),
+    ("CAMERA_DECK_CONNECTOR_UART2_RX_PIN", "GPIO_UART_FUNC_UART0_RX"),
+    ("CAMERA_DECK_CONNECTOR_UART1_TX_PIN", "GPIO_UART_FUNC_UART1_TX"),
+    ("CAMERA_DECK_CONNECTOR_UART1_RX_PIN", "GPIO_UART_FUNC_UART1_RX"),
+):
+    require(
+        f"qcc74x_gpio_uart_init(gpio, {pin}, {func});",
+        control_gpio,
+        "board_control_uart_gpio_init",
+    )
+clock_enable = function_body(board, "board_control_uart_clock_enable")
+
+# UART_SEL is read at boot with a pull-down, so an undriven line selects UART2.
+select = function_body(board, "board_control_uart_select")
 require(
-    "qcc74x_gpio_uart_init(gpio, CAMERA_DECK_CONNECTOR_UART1_TX_PIN, GPIO_UART_FUNC_UART1_TX);",
-    uart1,
-    "board_connector_uart1_gpio_init",
+    "qcc74x_gpio_init(gpio, CAMERA_DECK_UART_SEL_PIN, GPIO_INPUT | GPIO_PULLDOWN",
+    select,
+    "board_control_uart_select",
 )
-require(
-    "qcc74x_gpio_uart_init(gpio, CAMERA_DECK_CONNECTOR_UART1_RX_PIN, GPIO_UART_FUNC_UART1_RX);",
-    uart1,
-    "board_connector_uart1_gpio_init",
-)
+require("board_control_uart_select();", function_body(board, "board_init"), "board_init")
 
 board_i2c = function_body(board, "board_i2c0_gpio_init")
 require(
@@ -104,21 +117,9 @@ require(
     "active board_dvp_gpio_init",
 )
 
-console = function_body(board, "console_init")
+require("board_control_uart_gpio_init();", runtime, "uartruntime_init")
 require(
-    "qcc74x_gpio_uart_init(gpio, CAMERA_DECK_CONNECTOR_UART2_TX_PIN, GPIO_UART_FUNC_UART0_TX);",
-    console,
-    "console_init",
-)
-require(
-    "qcc74x_device_get_by_name(CAMERA_DECK_CONNECTOR_UART2_DEVICE_NAME)",
-    console,
-    "console_init",
-)
-
-require("board_connector_uart1_gpio_init();", runtime, "uartruntime_init")
-require(
-    ".device_name = CAMERA_DECK_CONTROL_UART_DEVICE",
+    ".device_name = board_control_uart()->device_name",
     runtime,
     "UART transport configuration",
 )
@@ -129,42 +130,49 @@ require(
 )
 
 for label, body in {
-    "board connector UART1": uart1,
+    "board control UART GPIO": control_gpio,
+    "board control UART select": select,
     "board I2C": board_i2c,
     "active DVP": dvp_active,
-    "console": console,
 }.items():
-    for forbidden in ("GPIO_PIN_0,", "GPIO_PIN_1,", "GPIO_PIN_20,"):
+    for forbidden in ("GPIO_PIN_0,", "GPIO_PIN_1,", "GPIO_PIN_20,", "GPIO_PIN_21,", "GPIO_PIN_22,"):
         if forbidden in body:
             raise AssertionError(f"{label} configures forbidden raw pin {forbidden}")
 
-require(
-    "#ifndef CONFIG_DISABLE_CONSOLE PERIPHERAL_CLOCK_UART0_ENABLE(); #endif PERIPHERAL_CLOCK_UART1_ENABLE();",
-    board,
-    "peripheral_clock_init guard",
-)
-
-lp_clocks = function_body(board, "peripheral_clock_init_lp")
-require_condition_stack(
-    "GLB_CGEN_S1A_UART0",
-    lp_clocks,
-    [("ifndef", "CONFIG_DISABLE_CONSOLE")],
-    "peripheral_clock_init_lp UART0 gate",
-)
-require_condition_stack(
-    "GLB_CGEN_S1A_UART1",
-    lp_clocks,
-    [],
-    "peripheral_clock_init_lp UART1 gate",
-)
-
-for function_name in ("board_recovery", "board_init"):
-    require_condition_stack(
-        "console_init();",
-        function_body(board, function_name),
-        [("ifndef", "CONFIG_DISABLE_CONSOLE")],
-        f"{function_name} console call",
+# No UART clock is enabled before UART_SEL has been sampled.
+for name in ("peripheral_clock_init", "peripheral_clock_init_lp"):
+    clocks = function_body(board, name)
+    active_clocks = "\n".join(
+        line for line in clocks.splitlines() if not line.strip().startswith("//")
     )
+    for forbidden in (
+        "PERIPHERAL_CLOCK_UART0_ENABLE",
+        "PERIPHERAL_CLOCK_UART1_ENABLE",
+        "GLB_CGEN_S1A_UART0, 1)",
+        "GLB_CGEN_S1A_UART1, 1)",
+    ):
+        if forbidden in active_clocks:
+            raise AssertionError(f"{name} enables a UART clock: {forbidden}")
+
+# Connector UART1 (GPIO21/22) is the QCC ROM ISP UART. Outside the two
+# selection-gated board functions, nothing may configure or clock it.
+gated_board = board
+for gated in (control_gpio, clock_enable):
+    gated_board = gated_board.replace(gated, "")
+active_board = "\n".join(
+    line for line in gated_board.splitlines() if not line.strip().startswith("//")
+)
+for forbidden in (
+    "GPIO_UART_FUNC_UART1_TX",
+    "GPIO_UART_FUNC_UART1_RX",
+    "PERIPHERAL_CLOCK_UART1_ENABLE();",
+    "GLB_CGEN_S1A_UART1, 1)",
+    "CAMERA_DECK_CONNECTOR_UART1_DEVICE_NAME",
+    "console_init",
+):
+    if (forbidden in active_board or forbidden in runtime or
+            forbidden in transport or forbidden in board_h):
+        raise AssertionError(f"forbidden connector UART1 usage: {forbidden}")
 
 require(
     "sdk_add_compile_definitions(-DCONFIG_DISABLE_CONSOLE=1)",
@@ -174,8 +182,6 @@ require(
 
 for forbidden in (
     "board_uartx_gpio_init",
-    "CAMERA_DECK_UART_SEL_PIN",
-    "CAMERA_DECK_CONNECTOR_UART2_RX_PIN",
     'qcc74x_device_get_by_name("uart2")',
 ):
     if (forbidden in board or forbidden in runtime or forbidden in transport or

@@ -25,9 +25,7 @@ int main(void)
     /* Initialize modules */
     printf("\r\nInitializing all modules...\r\n");
     led_init();
-    printf("\r\n[CONSOLE] Stdout capture active; optional UART2 copy TX on GPIO%u via QCC %s at 2000000 baud\r\n",
-           (unsigned int)CAMERA_DECK_CONNECTOR_UART2_TX_PIN,
-           CAMERA_DECK_CONNECTOR_UART2_DEVICE_NAME);
+    printf("\r\n[CONSOLE] Stdout capture active\r\n");
     printf("\r\nStarting MJPEG Camera Stream with FreeRTOS and WiFi...\r\n");
 
     camera_init();
@@ -57,7 +55,7 @@ int main(void)
     apiservice_set_notify_handler(uartruntime_submit_apiservice_notify);
     uartruntime_start();
 #else
-    printf("[UART] Camera Deck Control Link runtime disabled on connector UART1\r\n");
+    printf("[UART] Camera Deck Control Link runtime disabled\r\n");
 #endif
 
     /* Start FreeRTOS scheduler - this enables interrupts properly */
