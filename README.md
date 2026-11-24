@@ -77,6 +77,16 @@ You should see a progress bar of the flashing.
 
 `just bootload` intentionally does **not** rebuild. If you changed source code, run `just build` first. When changing WiFi credentials, see [Changing WiFi credentials](#changing-wifi-credentials).
 
+### Flashing with cfloader
+
+If `cfcli` is not available, the deck can be flashed with `cfloader` from the [Crazyflie PC client](https://github.com/bitcraze/crazyflie-clients-python) instead:
+
+```bash
+cfloader flash build/build_out/camera_deck_firmware_qcc743.bin deck-bcCam:qcc-fw -w radio://0/80/2M/E7E7E7E7E7
+```
+
+Replace the URI with the address of your Crazyflie. This flashes via radio, which is slower than flashing via USB.
+
 ## UDP smoke test
 
 After flashing, reset/run the board normally and wait for it to connect to WiFi. The firmware listens for a UDP registration packet on port `5005`; after a client sends a packet to the board, the board streams JPEG frame fragments back to that client address and port.
