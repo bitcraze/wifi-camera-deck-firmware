@@ -1007,7 +1007,8 @@ static void apiservice_task(void *context)
     }
 }
 
-void apiservice_wake_task(void)
+/* Does nothing before the task is started. */
+static void wake_task(void)
 {
     if (s_apiservice_task != NULL) {
         xTaskNotifyGive(s_apiservice_task);
@@ -1021,7 +1022,14 @@ void apiservice_set_notify_handler(apiservice_notify_handler_t handler)
 
 void apiservice_notify_handler_ready(void)
 {
-    apiservice_wake_task();
+    wake_task();
+}
+
+void apiservice_notify(const char *path)
+{
+    if (apiservice_notify_set(path)) {
+        wake_task();
+    }
 }
 
 /* Symbols of the linker script, at the start and the end of the entry tables.

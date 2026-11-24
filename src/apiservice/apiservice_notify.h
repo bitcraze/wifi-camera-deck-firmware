@@ -1,9 +1,10 @@
 #pragma once
 
 /* The pending notifications of the API Service: one flag per state entry, set
- * by apiservice_notify() in apiservice.h. The API Service task takes the
- * flags one at a time and builds a NOTIFY message with the current value. The
- * functions below are for the API Service task and the host tests only. */
+ * by apiservice_notify() in apiservice.h through apiservice_notify_set(). The
+ * API Service task takes the flags one at a time and builds a NOTIFY message
+ * with the current value. The functions below are for apiservice.c and the
+ * host tests only. */
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -11,6 +12,16 @@
 
 /* Entries past this index cannot be notified. */
 #define APISERVICE_NOTIFY_MAX_ENTRIES 256u
+
+/**
+ * @brief Set the flag of the state entry of path, as described for
+ * apiservice_notify() in apiservice.h. Any task, not from an interrupt.
+ *
+ * @return true if the flag was set. false if path is NULL, not a state, not
+ *         readable or past APISERVICE_NOTIFY_MAX_ENTRIES: the path is counted
+ *         as ignored.
+ */
+bool apiservice_notify_set(const char *path);
 
 /**
  * @brief Clear every pending flag and the counters. For a new state entry table.
@@ -51,7 +62,3 @@ bool apiservice_notify_build(size_t index, uint8_t *message,
 /* Counters, for the host tests and diagnostics. */
 uint32_t apiservice_notify_get_ignored(void);
 uint32_t apiservice_notify_get_dropped(void);
-
-/* Wakes the API Service task. Implemented in apiservice.c; does nothing
- * before the task is started. */
-void apiservice_wake_task(void);

@@ -146,13 +146,13 @@ The units of [src/apiservice/](../../src/apiservice/):
 
 | Unit | Content |
 | --- | --- |
-| `apiservice` | The header is the public interface: the constants `APISERVICE_CONTRACT_ID`, `APISERVICE_CONTRACT_ID_LEN`, `APISERVICE_VERSION_MAJOR`, `APISERVICE_VERSION_MINOR`, `APISERVICE_RX_CREDIT` and `APISERVICE_MAX_MESSAGE_BYTES`, the seven registration macros, `apiservice_init()`, `apiservice_start()`, `apiservice_response_handler_t`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_handle_request_message()`, `apiservice_error_detail()`, `apiservice_notify()`, `apiservice_notify_handler_t`, `apiservice_set_notify_handler()` and `apiservice_notify_handler_ready()`. At its end, the header has what the registration macros expand to: the entry macros `APISERVICE_STATE_ENTRY` and `APISERVICE_CMD_ENTRY`, the `_Generic` tables, `apiservice_range_t`, `apiservice_buffer_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables and the string and bytes macros refer to. The source file has [message parsing](#api-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), the [CMD handler](#cmd-handler), `apiservice_init()`, which gives the state entry table and the command entry table of the linker script to the registry and clears the notification flags, and [the API Service task](#the-api-service-task): `apiservice_start()`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_set_notify_handler()`, `apiservice_notify_handler_ready()`, `apiservice_wake_task()`, the request buffer, the `NOTIFY` message buffer and the task that calls `apiservice_handle_request_message()`, hands the response to the response handler and then hands pending `NOTIFY` messages to the notify handler. It also has `apiservice_error_detail()`, which passes the text on to `apiservice_error_detail_vset()` in `apiservice_error`, and the get and set functions for variables. It and `apiservice_notify` are the units of the component that use FreeRTOS: this unit for the task and for critical sections around variables that cannot be copied in one access (the 64-bit, string and bytes functions, see [Locking](#locking)), `apiservice_notify` for critical sections around the flags. |
+| `apiservice` | The header is the public interface: the constants `APISERVICE_CONTRACT_ID`, `APISERVICE_CONTRACT_ID_LEN`, `APISERVICE_VERSION_MAJOR`, `APISERVICE_VERSION_MINOR`, `APISERVICE_RX_CREDIT` and `APISERVICE_MAX_MESSAGE_BYTES`, the seven registration macros, `apiservice_init()`, `apiservice_start()`, `apiservice_response_handler_t`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_handle_request_message()`, `apiservice_error_detail()`, `apiservice_notify()`, `apiservice_notify_handler_t`, `apiservice_set_notify_handler()` and `apiservice_notify_handler_ready()`. At its end, the header has what the registration macros expand to: the entry macros `APISERVICE_STATE_ENTRY` and `APISERVICE_CMD_ENTRY`, the `_Generic` tables, `apiservice_range_t`, `apiservice_buffer_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables and the string and bytes macros refer to. The source file has [message parsing](#api-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), the [CMD handler](#cmd-handler), `apiservice_init()`, which gives the state entry table and the command entry table of the linker script to the registry and clears the notification flags, and [the API Service task](#the-api-service-task): `apiservice_start()`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_set_notify_handler()`, `apiservice_notify_handler_ready()`, the request buffer, the `NOTIFY` message buffer and the task that calls `apiservice_handle_request_message()`, hands the response to the response handler and then hands pending `NOTIFY` messages to the notify handler. It also has `apiservice_error_detail()`, which passes the text on to `apiservice_error_detail_vset()` in `apiservice_error`, `apiservice_notify()`, which sets the flag with `apiservice_notify_set()` in `apiservice_notify` and wakes the task, and the get and set functions for variables. It and `apiservice_notify` are the units of the component that use FreeRTOS: this unit for the task and for critical sections around variables that cannot be copied in one access (the 64-bit, string and bytes functions, see [Locking](#locking)), `apiservice_notify` for critical sections around the flags. |
 | `apiservice_protocol` | Header only. The operation codes and error codes of the [API Service protocol](common/apiservice.md), which is their source of truth. |
 | `apiservice_value` | The value type codes, `apiservice_value_t` and [value encoding and decoding](#value-encoding-and-decoding). |
 | `apiservice_entry` | Header only. The signatures of the get, set and command functions (`apiservice_get_fn_t`, `apiservice_set_fn_t` and `apiservice_cmd_fn_t`), `APISERVICE_CMD_NONE`, `apiservice_state_entry_t` and `apiservice_cmd_entry_t`, see [State entries](#state-entries) and [Command entries](#command-entries). The registration macros, the registry and the handlers all use the entries, so they have a header of their own. |
 | `apiservice_registry` | The registry: `apiservice_init_registry()`, `apiservice_find_state_entry()` and `apiservice_find_cmd_entry()`, and for the notification flags `apiservice_state_entry_count()`, `apiservice_state_entry_at()` and `apiservice_state_entry_index()`, which map between a state entry and its index in the state entry table. The header is shared by the files of the component and the host tests. |
 | `apiservice_meta` | The `meta.schema_modules` entry and its get function. The header is shared with the host tests. |
-| `apiservice_notify` | The [notification](#notification-design) flags: `apiservice_notify()`, declared in `apiservice.h`, and the functions the API Service task uses to take a flag and build the `NOTIFY` message: `apiservice_notify_reset()`, `apiservice_notify_take()`, `apiservice_notify_restore()` and `apiservice_notify_build()`, and the counters `apiservice_notify_get_ignored()` and `apiservice_notify_get_dropped()`. The header also declares `apiservice_wake_task()`, which `apiservice.c` implements. The header is shared by `apiservice.c` and the host tests. |
+| `apiservice_notify` | The [notification](#notification-design) flags: `apiservice_notify_set()`, which `apiservice_notify()` in `apiservice.c` calls, and the functions the API Service task uses to take a flag and build the `NOTIFY` message: `apiservice_notify_reset()`, `apiservice_notify_take()`, `apiservice_notify_restore()` and `apiservice_notify_build()`, and the counters `apiservice_notify_get_ignored()` and `apiservice_notify_get_dropped()`. The header is shared by `apiservice.c` and the host tests. The unit does not include `apiservice.h` and calls nothing in `apiservice`. |
 | `apiservice_error` | The [error detail](#error-detail) of the current request: `apiservice_error_detail_vset()`, which `apiservice_error_detail()` in `apiservice.c` calls, and the functions the handlers use to clear, read and cut it. It does not include `apiservice.h`. |
 
 Commands are not built from variables, so `apiservice.c` has no
@@ -184,10 +184,13 @@ implemented in `apiservice.c` as a wrapper around
 `apiservice_error_detail_vset()`, and only `apiservice.c` and the host
 tests use `apiservice_error.h`. `apiservice_error.c` does not include
 `apiservice.h`, so the two units do not depend on each other.
-`apiservice_notify.h` is not reachable from `apiservice.h` either:
-application code calls `apiservice_notify()`, which is declared in
-`apiservice.h`, and only `apiservice.c` and the host tests use the
-functions that take, restore and build a notification.
+`apiservice_notify.h` is not reachable from `apiservice.h` either, in the
+same way: application code calls `apiservice_notify()`, which is declared in
+`apiservice.h` and implemented in `apiservice.c` as a wrapper that calls
+`apiservice_notify_set()` and wakes the API Service task, and only
+`apiservice.c` and the host tests use `apiservice_notify.h`.
+`apiservice_notify.c` does not include `apiservice.h`, so the two units do
+not depend on each other.
 
 ```mermaid
 flowchart TB
@@ -205,12 +208,13 @@ flowchart TB
     CS --> ENTRY
     CS --> VAL
     CS --> PROTO
+    NOTIFY -.-> REG
     CS -.-> REG
     CS -.-> ERR
     ERR -.-> VAL
     CS -.-> NOTIFY
-    NOTIFY -.-> CS
-    NOTIFY -.-> REG
+    NOTIFY -.-> PROTO
+    NOTIFY -.-> VAL
     REG --> ENTRY
     ENTRY --> VAL
 ```
@@ -258,9 +262,8 @@ flowchart LR
     CS -->|"apiservice_init_registry()"| REG
     CS -->|"apiservice_error_detail_begin()<br/>apiservice_error_detail_end()<br/>apiservice_error_detail_get()<br/>apiservice_utf8_prefix_len()<br/>apiservice_error_detail_vset()"| ERR
     OWN -->|"apiservice_error_detail()"| CS
-    OWN -->|"apiservice_notify()"| NOTIFY
-    NOTIFY -->|"apiservice_wake_task()"| CS
-    CS -->|"apiservice_notify_reset()<br/>apiservice_notify_take()<br/>apiservice_notify_restore()<br/>apiservice_notify_build()"| NOTIFY
+    OWN -->|"apiservice_notify()"| CS
+    CS -->|"apiservice_notify_set()<br/>apiservice_notify_reset()<br/>apiservice_notify_take()<br/>apiservice_notify_restore()<br/>apiservice_notify_build()"| NOTIFY
     NOTIFY -->|"apiservice_find_state_entry()<br/>apiservice_state_entry_count()<br/>apiservice_state_entry_at()<br/>apiservice_state_entry_index()"| REG
     NOTIFY -->|"apiservice_encode_value()"| VAL
     CS ==>|"g_apiservice_state_start, g_apiservice_state_end<br/>g_apiservice_cmd_start, g_apiservice_cmd_end"| TABLE
@@ -400,11 +403,13 @@ sequenceDiagram
 
     Note over CS: API Service task handles a SET
     CS->>OWN: set_fn of the entry
-    OWN->>NOT: apiservice_notify("other.path")
+    OWN->>CS: apiservice_notify("other.path")
+    CS->>NOT: apiservice_notify_set()
     NOT->>REG: apiservice_find_state_entry()
     REG-->>NOT: state entry
     Note over NOT: sets the pending flag of the entry
-    NOT->>CS: apiservice_wake_task()
+    NOT-->>CS: true (flag set)
+    Note over CS: wakes the API Service task
     OWN-->>CS: no error
     CS->>RTT: response handler: uartruntime_submit_apiservice_response()
     Note over CS: no request in progress:<br/>send pending notifications
@@ -616,7 +621,7 @@ sends the pending notifications, see
 [Notification design](#notification-design), until none is pending, the
 notify handler is busy, or a new request arrives. A new request stops the
 loop, so a request never waits for more than one `NOTIFY` to be built.
-`apiservice_wake_task()` does nothing before the task is created, so
+Waking the task does nothing before the task is created, so
 `apiservice_notify()` may be called before `apiservice_start()`; the
 flag then stays set until the task runs.
 
@@ -1003,7 +1008,8 @@ A `NOTIFY` is 4 bytes plus the path and the value, so it is longer than the
 
 None of the three counters is available on the target, as a log variable or
 a path. They are read by the host tests. The ignored counter is incremented
-by `apiservice_notify()` without a lock, from any task, so on the target it
+by `apiservice_notify_set()`, which `apiservice_notify()` calls, without a
+lock, from any task, so on the target it
 can miss a count when two tasks increment it at the same time.
 
 Notifications have lower priority than requests. The API Service task only sends
