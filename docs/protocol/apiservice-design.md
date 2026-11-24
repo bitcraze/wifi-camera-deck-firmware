@@ -821,7 +821,7 @@ is established again.
    - both are value types and they differ → (optional) `expected <type>, got <type>`.
      No implicit widening or narrowing, as for SET.
 3. If `result_type` is a value type, set `out.type` to it. Call
-   `cmd_fn(cmd->ctx, arg, out)`, where `arg` is `NULL` when `arg_type` is
+   `cmd_fn(arg, out)`, where `arg` is `NULL` when `arg_type` is
    `APISERVICE_CMD_NONE`, and `out` is `NULL` when `result_type` is
    `APISERVICE_CMD_NONE`. A non-zero return is sent as `ERROR` with that code.
 4. If `result_type` is `APISERVICE_CMD_NONE`, send `OK`.
@@ -1083,13 +1083,11 @@ command entry defines:
 - **result_type**: the value type code of the result, or
   `APISERVICE_CMD_NONE` for a command that answers `OK`
 - **cmd_fn**: the command function
-- **ctx**: a context pointer that is passed to `cmd_fn`, or `NULL`
 
 ```c
 #define APISERVICE_CMD_NONE 0xffu
 
-typedef uint8_t (*apiservice_cmd_fn_t)(void *ctx,
-                                       const apiservice_value_t *arg,
+typedef uint8_t (*apiservice_cmd_fn_t)(const apiservice_value_t *arg,
                                        apiservice_value_t *out);
 
 typedef struct {
@@ -1098,7 +1096,6 @@ typedef struct {
     uint8_t arg_type;               // APISERVICE_CMD_NONE if no argument
     uint8_t result_type;            // APISERVICE_CMD_NONE if the answer is OK
     apiservice_cmd_fn_t cmd_fn;
-    void *ctx;                      // passed to cmd_fn
 } apiservice_cmd_entry_t;
 ```
 
@@ -1110,9 +1107,12 @@ those of the state entry, see [Compile dependencies](#compile-dependencies).
 - `out` is `NULL` when `result_type` is `APISERVICE_CMD_NONE`. Otherwise
   `out->type` is already set to `result_type`, as for a get function, and the
   function fills in the value.
-- `ctx` is `void *`, not `const void *`, because a command acts.
+- There is no `ctx`, unlike for a state entry. A state entry needs it because
+  the variable macros share their get and set functions between entries.
+  Commands are only registered with `APISERVICE_CMD`, so each command function
+  is written for one command and knows its own data.
 - `arg_type` and `result_type` share one pointer-sized slot. The struct is
-  five pointer-sized slots: 20 bytes on the target and 40 bytes on a 64-bit
+  four pointer-sized slots: 16 bytes on the target and 32 bytes on a 64-bit
   host.
 
 A command entry is a struct of its own and not a state entry with a command
@@ -1397,7 +1397,7 @@ and host tests:
 | Range passed to `APISERVICE_RANGE` has `min` not greater than `max` | Compile time | `_Static_assert` in the macro |
 | State entry size is a multiple of the section alignment, so there are no gaps | Compile time | `_Static_assert(sizeof(apiservice_state_entry_t) % 4 == 0)` in the registry |
 | State entry is six pointer-sized fields, with `type`, `get_fn` and `set_fn` in the slots that the linker script and the TOC script assume | Compile time | `_Static_assert` on `sizeof` and `offsetof` in the registry |
-| Command entry is five pointer-sized fields, with `arg_type`, `result_type` and `cmd_fn` in the places that the linker script and the TOC script assume | Compile time | `_Static_assert` on `sizeof` and `offsetof` in the registry |
+| Command entry is four pointer-sized fields, with `arg_type`, `result_type` and `cmd_fn` in the places that the linker script and the TOC script assume | Compile time | `_Static_assert` on `sizeof` and `offsetof` in the registry |
 | Command function matches the signature | Compile time | Assignment to the `apiservice_cmd_fn_t` field |
 | Argument type and result type are a value type code or `APISERVICE_CMD_NONE` | Compile time | As for the value type of a state entry: a misspelled constant is an undefined identifier. Any other integer expression is accepted. |
 | State entry table size is a multiple of the state entry size, and the command entry table size a multiple of the command entry size | Link time | `ASSERT` in the linker script, one per table |
@@ -1441,8 +1441,8 @@ script compares the paths of all files it is given.
 
 The script takes the `readelf` to use, the state entry size, the command
 entry size and the files to read as arguments, so the host tests run it on
-host-compiled object files. The firmware build passes 24 and 20, and the host
-test passes 48 and 40 on a 64-bit host. The two tables are checked
+host-compiled object files. The firmware build passes 24 and 16, and the host
+test passes 48 and 32 on a 64-bit host. The two tables are checked
 separately: a path must be unique within its
 table, and may be in both tables.
 
@@ -1505,7 +1505,7 @@ with names of its own:
 | --- | --- | --- |
 | Registration macro | `APISERVICE_STATE_FN`, `APISERVICE_VAR`, ... | `APISERVICE_CMD` |
 | Entry macro | `APISERVICE_STATE_ENTRY` | `APISERVICE_CMD_ENTRY` |
-| Struct | `apiservice_state_entry_t`, six slots, 24 bytes on the target | `apiservice_cmd_entry_t`, five slots, 20 bytes on the target |
+| Struct | `apiservice_state_entry_t`, six slots, 24 bytes on the target | `apiservice_cmd_entry_t`, four slots, 16 bytes on the target |
 | Section of one object | `.apiservice_state.<path>` | `.apiservice_cmd.<path>` |
 | Linker symbols | `g_apiservice_state_start`, `g_apiservice_state_end` | `g_apiservice_cmd_start`, `g_apiservice_cmd_end` |
 | Lookup | `apiservice_find_state_entry()` | `apiservice_find_cmd_entry()` |
@@ -1524,7 +1524,7 @@ g_apiservice_cmd_end = .;
 with an `ASSERT` of its own:
 
 ```ld
-ASSERT((g_apiservice_cmd_end - g_apiservice_cmd_start) % 20 == 0,
+ASSERT((g_apiservice_cmd_end - g_apiservice_cmd_start) % 16 == 0,
        "apiservice command entry table is not a multiple of the entry size")
 ```
 
@@ -1533,7 +1533,7 @@ entry macro, with the same
 `__COUNTER__` levels, `_Static_assert`s on the path and attributes:
 
 ```c
-#define APISERVICE_CMD_ENTRY__(path_, arg_type_, result_type_, fn_, ctx_, id)    \
+#define APISERVICE_CMD_ENTRY__(path_, arg_type_, result_type_, fn_, id)          \
     _Static_assert(sizeof(path_) > 1, "API Service path is empty");              \
     _Static_assert(sizeof(path_) - 1 <= UINT8_MAX, "API Service path too long"); \
     static const apiservice_cmd_entry_t s_apiservice_cmd_entry_##id              \
@@ -1544,7 +1544,6 @@ entry macro, with the same
         .arg_type    = arg_type_,                                                \
         .result_type = result_type_,                                             \
         .cmd_fn      = fn_,                                                      \
-        .ctx         = ctx_,                                                     \
     }
 ```
 
@@ -1552,7 +1551,7 @@ The layout of `apiservice_cmd_entry_t` is tied to the linker `ASSERT`, the comma
 size that `CMakeLists.txt` passes to the build step and the TOC script by
 `_Static_assert`s in the registry, as for the state entry:
 
-- `sizeof(apiservice_cmd_entry_t) == 5 * sizeof(void *)`
+- `sizeof(apiservice_cmd_entry_t) == 4 * sizeof(void *)`
 - `arg_type` and `result_type` are the first two bytes of slot 2, and
   `cmd_fn` is in slot 3
 
@@ -1607,7 +1606,6 @@ function:
 
 - The argument type and the result type are arguments, written as the full
   constant, e.g. `APISERVICE_VALUE_TYPE_U16`, or `APISERVICE_CMD_NONE`.
-- `ctx` is `NULL`, as for `APISERVICE_STATE_FN`. The function knows its own data.
 - `fn` must name a function of type `apiservice_cmd_fn_t`. A command without a
   function has nothing to do, so `NULL` is not allowed. `NULL`, a function
   pointer variable or a function with another signature fails to compile, with
@@ -1988,7 +1986,7 @@ It then reads the command entries between `g_apiservice_cmd_start` and
 `arg_type` and `result_type`.
 
 The script treats each state entry as six pointer-sized fields and reads `path`,
-`type`, `get_fn` and `set_fn` from fixed slots. It treats each command entry as five
+`type`, `get_fn` and `set_fn` from fixed slots. It treats each command entry as four
 pointer-sized fields and reads `path` from slot 0 and `arg_type` and
 `result_type` from the first two bytes of slot 2. The pointer size and byte
 order are taken from the ELF header. The layouts are checked at compile time,
@@ -2258,19 +2256,27 @@ to read or write a value. If the command has state that the client should
 see, expose that state as a separate state, not through the command.
 
 1. Write a command function, following the guidelines below. It can be
-   `static`, and can ignore `ctx`.
+   `static`.
 2. Register the path with `APISERVICE_CMD`, with the argument type and the
    result type. Pass `APISERVICE_CMD_NONE` for a command without an argument,
    or for a command that answers `OK`.
+
+The command function has the signature `apiservice_cmd_fn_t`, see
+[Command entries](#command-entries):
+
+```c
+typedef uint8_t (*apiservice_cmd_fn_t)(const apiservice_value_t *arg,
+                                       apiservice_value_t *out);
+```
 
 Example: A command without an argument that answers `OK`, and refuses while
 the stream is running:
 
 ```c
-static uint8_t cmd_capture(void *ctx, const apiservice_value_t *arg,
+static uint8_t cmd_capture(const apiservice_value_t *arg,
                            apiservice_value_t *out)
 {
-    (void)ctx; (void)arg; (void)out;   /* arg and out are NULL */
+    (void)arg; (void)out;              /* arg and out are NULL */
     if (streaming) {
         apiservice_error_detail("stop the stream first");
         return APISERVICE_ERROR_COMMAND_REJECTED;
@@ -2286,10 +2292,9 @@ APISERVICE_CMD("camera.capture", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE,
 Example: A command with a `u16` argument that answers `VALUE` with a `u32`:
 
 ```c
-static uint8_t cmd_snapshot(void *ctx, const apiservice_value_t *arg,
+static uint8_t cmd_snapshot(const apiservice_value_t *arg,
                             apiservice_value_t *out)
 {
-    (void)ctx;
     if (arg->u16 == 0u) {
         return APISERVICE_ERROR_INVALID_VALUE;
     }

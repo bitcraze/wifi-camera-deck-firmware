@@ -981,9 +981,8 @@ static uint8_t null_set(void *ctx, const apiservice_value_t *in) {
     return 0u;
 }
 
-static uint8_t null_cmd(void *ctx, const apiservice_value_t *arg,
+static uint8_t null_cmd(const apiservice_value_t *arg,
                         apiservice_value_t *out) {
-    (void)ctx;
     s_null_cmd_calls++;
     s_null_cmd_arg_is_null_type =
         arg != NULL && arg->type == APISERVICE_VALUE_TYPE_NULL;
@@ -1001,7 +1000,7 @@ static const apiservice_cmd_entry_t s_null_cmd_table[] = {
     { .path = "test.cmd_null", .path_len = 13u,
       .arg_type = APISERVICE_VALUE_TYPE_NULL,
       .result_type = APISERVICE_VALUE_TYPE_NULL,
-      .cmd_fn = null_cmd, .ctx = NULL },
+      .cmd_fn = null_cmd },
 };
 
 static void use_null_table(void) {

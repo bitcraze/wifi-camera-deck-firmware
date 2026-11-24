@@ -31,8 +31,7 @@ typedef struct {
  * when the argument type is APISERVICE_CMD_NONE, otherwise it has the
  * argument type. out is NULL when the result type is APISERVICE_CMD_NONE,
  * otherwise out->type is already set to the result type. */
-typedef uint8_t (*apiservice_cmd_fn_t)(void *ctx,
-                                       const apiservice_value_t *arg,
+typedef uint8_t (*apiservice_cmd_fn_t)(const apiservice_value_t *arg,
                                        apiservice_value_t *out);
 
 typedef struct {
@@ -41,5 +40,4 @@ typedef struct {
     uint8_t arg_type;               // APISERVICE_CMD_NONE if no argument
     uint8_t result_type;            // APISERVICE_CMD_NONE if the answer is OK
     apiservice_cmd_fn_t cmd_fn;
-    void *ctx;                      // passed to cmd_fn
 } apiservice_cmd_entry_t;

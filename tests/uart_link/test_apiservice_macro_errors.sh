@@ -50,9 +50,8 @@ APISERVICE_DEBUG(s_i64);
 APISERVICE_STRING("a.str", s_str, RW);
 APISERVICE_STRING("a.str_small", s_str_small, R);
 APISERVICE_BYTES("a.bytes", s_bytes, s_bytes_len, W);
-static uint8_t cmd(void *ctx, const apiservice_value_t *arg,
-                   apiservice_value_t *out)
-{ (void)ctx; (void)arg; (void)out; return 0; }
+static uint8_t cmd(const apiservice_value_t *arg, apiservice_value_t *out)
+{ (void)arg; (void)out; return 0; }
 APISERVICE_CMD("a.cmd", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE, cmd);
 APISERVICE_CMD("a.cmd_value", APISERVICE_VALUE_TYPE_U16,
                APISERVICE_VALUE_TYPE_BYTES, cmd);
@@ -112,28 +111,25 @@ APISERVICE_BYTES("a.bytes", s_buf, s_len, R);'
 
 # A command function must be a function that matches apiservice_cmd_fn_t.
 expect_error cmd_signature "not a function of type apiservice_cmd_fn_t" '
-static uint8_t cmd(void *ctx, const apiservice_value_t *arg)
-{ (void)ctx; (void)arg; return 0; }
+static uint8_t cmd(const apiservice_value_t *arg)
+{ (void)arg; return 0; }
 APISERVICE_CMD("a.cmd", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE, cmd);'
 
 expect_error cmd_type_misspelled "APISERVICE_VALUE_TYPE_U17" '
-static uint8_t cmd(void *ctx, const apiservice_value_t *arg,
-                   apiservice_value_t *out)
-{ (void)ctx; (void)arg; (void)out; return 0; }
+static uint8_t cmd(const apiservice_value_t *arg, apiservice_value_t *out)
+{ (void)arg; (void)out; return 0; }
 APISERVICE_CMD("a.cmd", APISERVICE_VALUE_TYPE_U17, APISERVICE_CMD_NONE, cmd);'
 
 expect_error cmd_empty_path "API Service path is empty" '
-static uint8_t cmd(void *ctx, const apiservice_value_t *arg,
-                   apiservice_value_t *out)
-{ (void)ctx; (void)arg; (void)out; return 0; }
+static uint8_t cmd(const apiservice_value_t *arg, apiservice_value_t *out)
+{ (void)arg; (void)out; return 0; }
 APISERVICE_CMD("", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE, cmd);'
 
 expect_error cmd_null "not a function of type apiservice_cmd_fn_t" '
 APISERVICE_CMD("a.cmd", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE, NULL);'
 
 expect_error cmd_function_pointer "not a function of type apiservice_cmd_fn_t" '
-static uint8_t cmd(void *ctx, const apiservice_value_t *arg,
-                   apiservice_value_t *out)
-{ (void)ctx; (void)arg; (void)out; return 0; }
+static uint8_t cmd(const apiservice_value_t *arg, apiservice_value_t *out)
+{ (void)arg; (void)out; return 0; }
 static apiservice_cmd_fn_t const s_fn = cmd;
 APISERVICE_CMD("a.cmd", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE, s_fn);'

@@ -63,7 +63,7 @@
  * a function of type apiservice_cmd_fn_t, named directly; NULL or a function
  * pointer variable does not compile. */
 #define APISERVICE_CMD(path_, arg_type_, result_type_, fn_)                        \
-    APISERVICE_CMD_ENTRY(path_, arg_type_, result_type_, fn_, NULL)
+    APISERVICE_CMD_ENTRY(path_, arg_type_, result_type_, fn_)
 
 /**
  * @brief Give a reason for the error that a get, set or command function

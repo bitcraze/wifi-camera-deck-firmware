@@ -13,7 +13,7 @@
 #
 # <state_entry_size> is sizeof(apiservice_state_entry_t) and
 # <cmd_entry_size> is sizeof(apiservice_cmd_entry_t) in bytes for the target
-# the files were compiled for: 24 and 20 on the firmware target, 48 and 40 on
+# the files were compiled for: 24 and 16 on the firmware target, 48 and 32 on
 # a 64-bit host.
 #
 # Usage: check-apiservice-paths.sh <readelf> <state_entry_size> <cmd_entry_size> <file>...

@@ -23,11 +23,11 @@ _Static_assert(offsetof(apiservice_state_entry_t, get_fn) == 3 * sizeof(void *),
 _Static_assert(offsetof(apiservice_state_entry_t, set_fn) == 4 * sizeof(void *),
                "apiservice state entry field set_fn moved");
 
-/* The linker script and CMakeLists.txt (20 bytes on the target) and
- * scripts/create-apiservice-toc.py assume five pointer-sized fields, with
+/* The linker script and CMakeLists.txt (16 bytes on the target) and
+ * scripts/create-apiservice-toc.py assume four pointer-sized fields, with
  * arg_type and result_type in the first two bytes of slot 2.
  * Update them together with apiservice_cmd_entry_t. */
-_Static_assert(sizeof(apiservice_cmd_entry_t) == 5 * sizeof(void *),
+_Static_assert(sizeof(apiservice_cmd_entry_t) == 4 * sizeof(void *),
                "apiservice command entry layout changed, update the linker "
                "script, CMakeLists.txt and create-apiservice-toc.py");
 _Static_assert(offsetof(apiservice_cmd_entry_t, arg_type) == 2 * sizeof(void *),

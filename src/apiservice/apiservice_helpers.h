@@ -99,13 +99,13 @@ uint8_t apiservice_set_bytes(void *ctx, const apiservice_value_t *in);
     }
 
 /* Command entry macro. Only APISERVICE_CMD uses it. */
-#define APISERVICE_CMD_ENTRY(path_, arg_type_, result_type_, fn_, ctx_)          \
-    APISERVICE_CMD_ENTRY_(path_, arg_type_, result_type_, fn_, ctx_, __COUNTER__)
+#define APISERVICE_CMD_ENTRY(path_, arg_type_, result_type_, fn_)                \
+    APISERVICE_CMD_ENTRY_(path_, arg_type_, result_type_, fn_, __COUNTER__)
 
-#define APISERVICE_CMD_ENTRY_(path_, arg_type_, result_type_, fn_, ctx_, id)     \
-    APISERVICE_CMD_ENTRY__(path_, arg_type_, result_type_, fn_, ctx_, id)
+#define APISERVICE_CMD_ENTRY_(path_, arg_type_, result_type_, fn_, id)           \
+    APISERVICE_CMD_ENTRY__(path_, arg_type_, result_type_, fn_, id)
 
-#define APISERVICE_CMD_ENTRY__(path_, arg_type_, result_type_, fn_, ctx_, id)    \
+#define APISERVICE_CMD_ENTRY__(path_, arg_type_, result_type_, fn_, id)          \
     _Static_assert(sizeof(path_) > 1, "API Service path is empty");              \
     _Static_assert(sizeof(path_) - 1 <= UINT8_MAX, "API Service path too long"); \
     /* fn_ must name a function, so NULL or a function pointer fails. */         \
@@ -121,7 +121,6 @@ uint8_t apiservice_set_bytes(void *ctx, const apiservice_value_t *in);
         .arg_type    = arg_type_,                                                \
         .result_type = result_type_,                                             \
         .cmd_fn      = fn_,                                                      \
-        .ctx         = ctx_,                                                     \
     }
 
 #define APISERVICE_TYPE_OF(var_) _Generic(&(var_),                         \

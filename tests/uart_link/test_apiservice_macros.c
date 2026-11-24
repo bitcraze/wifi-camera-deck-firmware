@@ -162,7 +162,6 @@ static void test_cmd_table_has_one_entry_per_registration_with_no_gaps(void)
         TEST_ASSERT_TRUE(entry->path != NULL);
         TEST_ASSERT_EQ_INT(strlen(entry->path), entry->path_len);
         TEST_ASSERT_TRUE(entry->cmd_fn != NULL);
-        TEST_ASSERT_TRUE(entry->ctx == NULL);
     }
 }
 

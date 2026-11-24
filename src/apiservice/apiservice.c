@@ -371,7 +371,7 @@ static bool handle_cmd(uint8_t request_id,
     if (has_result) {
         out.type = cmd->result_type;
     }
-    error_code = cmd->cmd_fn(cmd->ctx, arg, has_result ? &out : NULL);
+    error_code = cmd->cmd_fn(arg, has_result ? &out : NULL);
     if (error_code != 0u) {
         return write_error(request_id, error_code,
                            response, response_capacity, response_len);

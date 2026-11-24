@@ -7,9 +7,9 @@ set -eu
 
 script=scripts/check-apiservice-paths.sh
 # sizeof(apiservice_state_entry_t) on the host: six pointer-sized fields, and
-# sizeof(apiservice_cmd_entry_t): five pointer-sized fields.
+# sizeof(apiservice_cmd_entry_t): four pointer-sized fields.
 entry_size=$(( $(getconf LONG_BIT) / 8 * 6 ))
-cmd_entry_size=$(( $(getconf LONG_BIT) / 8 * 5 ))
+cmd_entry_size=$(( $(getconf LONG_BIT) / 8 * 4 ))
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -18,7 +18,7 @@ compile() {
     {
         echo '#include "apiservice.h"'
         echo 'static uint8_t s_a __attribute__((unused)), s_b __attribute__((unused));'
-        echo 'static __attribute__((unused)) uint8_t cmd(void *c, const apiservice_value_t *a, apiservice_value_t *o) { (void)c; (void)a; (void)o; return 0; }'
+        echo 'static __attribute__((unused)) uint8_t cmd(const apiservice_value_t *a, apiservice_value_t *o) { (void)a; (void)o; return 0; }'
         echo "$2"
     } > "$work/$1.c"
     cc -Wall -Wextra -Werror -std=c11 -Isrc/apiservice -c "$work/$1.c" -o "$work/$1.o"

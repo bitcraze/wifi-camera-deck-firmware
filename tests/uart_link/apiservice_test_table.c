@@ -142,55 +142,50 @@ static uint8_t record_cmd(const apiservice_value_t *arg,
     return apiservice_test_error_code;
 }
 
-uint8_t apiservice_test_cmd_none(void *ctx, const apiservice_value_t *arg,
+uint8_t apiservice_test_cmd_none(const apiservice_value_t *arg,
                                  apiservice_value_t *out)
 {
-    (void)ctx;
     return record_cmd(arg, out);
 }
 
-uint8_t apiservice_test_cmd_u16(void *ctx, const apiservice_value_t *arg,
+uint8_t apiservice_test_cmd_u16(const apiservice_value_t *arg,
                                 apiservice_value_t *out)
 {
     const uint8_t error_code = record_cmd(arg, out);
 
-    (void)ctx;
     if (error_code == 0u) {
         apiservice_test_cmd_value = arg->u16;
     }
     return error_code;
 }
 
-uint8_t apiservice_test_cmd_u32(void *ctx, const apiservice_value_t *arg,
+uint8_t apiservice_test_cmd_u32(const apiservice_value_t *arg,
                                 apiservice_value_t *out)
 {
     const uint8_t error_code = record_cmd(arg, out);
 
-    (void)ctx;
     if (error_code == 0u) {
         out->u32 = apiservice_test_cmd_value;
     }
     return error_code;
 }
 
-uint8_t apiservice_test_cmd_u16_u32(void *ctx, const apiservice_value_t *arg,
+uint8_t apiservice_test_cmd_u16_u32(const apiservice_value_t *arg,
                                     apiservice_value_t *out)
 {
     const uint8_t error_code = record_cmd(arg, out);
 
-    (void)ctx;
     if (error_code == 0u) {
         out->u32 = 2u * (uint32_t)arg->u16;
     }
     return error_code;
 }
 
-uint8_t apiservice_test_cmd_echo(void *ctx, const apiservice_value_t *arg,
+uint8_t apiservice_test_cmd_echo(const apiservice_value_t *arg,
                                  apiservice_value_t *out)
 {
     const uint8_t error_code = record_cmd(arg, out);
 
-    (void)ctx;
     if (error_code == 0u) {
         out->len = arg->len;
         out->data = arg->data;
@@ -198,12 +193,11 @@ uint8_t apiservice_test_cmd_echo(void *ctx, const apiservice_value_t *arg,
     return error_code;
 }
 
-uint8_t apiservice_test_cmd_string(void *ctx, const apiservice_value_t *arg,
+uint8_t apiservice_test_cmd_string(const apiservice_value_t *arg,
                                    apiservice_value_t *out)
 {
     const uint8_t error_code = record_cmd(arg, out);
 
-    (void)ctx;
     if (error_code == 0u) {
         out->len = apiservice_test_string_len;
         out->data = s_string;
@@ -211,12 +205,11 @@ uint8_t apiservice_test_cmd_string(void *ctx, const apiservice_value_t *arg,
     return error_code;
 }
 
-uint8_t apiservice_test_cmd_u8_r(void *ctx, const apiservice_value_t *arg,
+uint8_t apiservice_test_cmd_u8_r(const apiservice_value_t *arg,
                                  apiservice_value_t *out)
 {
     const uint8_t error_code = record_cmd(arg, out);
 
-    (void)ctx;
     if (error_code == 0u) {
         apiservice_test_u8_r++;
         apiservice_notify("test.u8_r");
@@ -281,7 +274,7 @@ const size_t apiservice_test_table_count =
 
 #define CMD_ENTRY(path_, arg_type_, result_type_, fn_) \
     { .path = path_, .path_len = sizeof(path_) - 1, .arg_type = arg_type_, \
-      .result_type = result_type_, .cmd_fn = fn_, .ctx = NULL }
+      .result_type = result_type_, .cmd_fn = fn_ }
 
 /* Sorted by path, like the table that the linker builds. test.u8_r is also
  * in the state entry table. */

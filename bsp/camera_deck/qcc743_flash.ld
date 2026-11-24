@@ -291,12 +291,12 @@ SECTIONS
 
     __etext_final = (__psram_load_addr + SIZEOF (.psram_data_region));
     ASSERT(__etext_final <= ORIGIN(xip_memory) + LENGTH(xip_memory), "code memory overflow")
-    /* 24 is sizeof(apiservice_state_entry_t) and 20 is
+    /* 24 is sizeof(apiservice_state_entry_t) and 16 is
      * sizeof(apiservice_cmd_entry_t), checked by _Static_asserts in
      * src/apiservice/apiservice_registry.c */
     ASSERT((g_apiservice_state_end - g_apiservice_state_start) % 24 == 0,
            "apiservice state entry table is not a multiple of the entry size")
-    ASSERT((g_apiservice_cmd_end - g_apiservice_cmd_start) % 20 == 0,
+    ASSERT((g_apiservice_cmd_end - g_apiservice_cmd_start) % 16 == 0,
            "apiservice command entry table is not a multiple of the entry size")
 
     .stack (NOLOAD):

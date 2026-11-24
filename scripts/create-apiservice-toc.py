@@ -34,11 +34,11 @@ FIELD_TYPE = 2
 FIELD_GET_FN = 3
 FIELD_SET_FN = 4
 
-# apiservice_cmd_entry_t: path, path_len, arg_type and result_type, cmd_fn,
-# ctx. arg_type and result_type are the first two bytes of slot 2, every other
+# apiservice_cmd_entry_t: path, path_len, arg_type and result_type, cmd_fn.
+# arg_type and result_type are the first two bytes of slot 2, every other
 # field takes one pointer-sized slot. Checked by _Static_asserts in
 # src/apiservice/apiservice_registry.c.
-CMD_ENTRY_FIELDS = 5
+CMD_ENTRY_FIELDS = 4
 FIELD_ARG_RESULT_TYPE = 2
 
 # APISERVICE_CMD_NONE: a command without an argument or without a result.

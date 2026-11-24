@@ -71,19 +71,19 @@ extern bool apiservice_test_cmd_out_null;
 extern uint8_t apiservice_test_cmd_out_type;
 extern uint32_t apiservice_test_cmd_value;
 
-uint8_t apiservice_test_cmd_none(void *ctx, const apiservice_value_t *arg,
+uint8_t apiservice_test_cmd_none(const apiservice_value_t *arg,
                                  apiservice_value_t *out);
-uint8_t apiservice_test_cmd_u16(void *ctx, const apiservice_value_t *arg,
+uint8_t apiservice_test_cmd_u16(const apiservice_value_t *arg,
                                 apiservice_value_t *out);
-uint8_t apiservice_test_cmd_u32(void *ctx, const apiservice_value_t *arg,
+uint8_t apiservice_test_cmd_u32(const apiservice_value_t *arg,
                                 apiservice_value_t *out);
-uint8_t apiservice_test_cmd_u16_u32(void *ctx, const apiservice_value_t *arg,
+uint8_t apiservice_test_cmd_u16_u32(const apiservice_value_t *arg,
                                     apiservice_value_t *out);
-uint8_t apiservice_test_cmd_echo(void *ctx, const apiservice_value_t *arg,
+uint8_t apiservice_test_cmd_echo(const apiservice_value_t *arg,
                                  apiservice_value_t *out);
-uint8_t apiservice_test_cmd_string(void *ctx, const apiservice_value_t *arg,
+uint8_t apiservice_test_cmd_string(const apiservice_value_t *arg,
                                    apiservice_value_t *out);
-uint8_t apiservice_test_cmd_u8_r(void *ctx, const apiservice_value_t *arg,
+uint8_t apiservice_test_cmd_u8_r(const apiservice_value_t *arg,
                                  apiservice_value_t *out);
 
 extern const apiservice_state_entry_t apiservice_test_table[];
