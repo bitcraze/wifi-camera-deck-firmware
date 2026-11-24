@@ -141,10 +141,12 @@ static bool write_error(uint8_t request_id,
     return true;
 }
 
-/* Name of a value type, as the client libraries call it. */
+/* Name of a value type, as the client libraries call it. The argument type
+ * and the result type of a command without one are called none. */
 static const char *type_name(uint8_t type)
 {
     switch (type) {
+    case APISERVICE_CMD_NONE: return "none";
     case APISERVICE_VALUE_TYPE_NULL: return "null";
     case APISERVICE_VALUE_TYPE_BOOL: return "bool";
     case APISERVICE_VALUE_TYPE_U8: return "u8";
@@ -176,6 +178,38 @@ static bool write_ok(uint8_t request_id,
     return true;
 }
 
+/* A VALUE response with value, or ERROR internal_error if the value does
+ * not fit in response. */
+static bool write_value(uint8_t request_id,
+                        const apiservice_value_t *value,
+                        uint8_t *response,
+                        size_t response_capacity,
+                        size_t *response_len)
+{
+    size_t value_len = 0u;
+
+    if (response_capacity < APISERVICE_MESSAGE_HEADER_SIZE ||
+        !apiservice_encode_value(
+            value, &response[APISERVICE_MESSAGE_HEADER_SIZE],
+            response_capacity - APISERVICE_MESSAGE_HEADER_SIZE,
+            &value_len)) {
+        /* A length above the field is never read: it may be a fault in the
+         * function that gave the value. */
+        if (value->type == APISERVICE_VALUE_TYPE_STRING &&
+            value->len <= UINT8_MAX &&
+            !apiservice_string_is_valid(value->data, value->len)) {
+            apiservice_error_detail("string has NUL or invalid UTF-8");
+        }
+        return write_error(request_id, APISERVICE_ERROR_INTERNAL_ERROR,
+                           response, response_capacity, response_len);
+    }
+
+    response[0] = APISERVICE_OP_VALUE;
+    response[1] = request_id;
+    *response_len = APISERVICE_MESSAGE_HEADER_SIZE + value_len;
+    return true;
+}
+
 /**
  * @brief Handle a GET request for path and write the response.
  *
@@ -201,10 +235,9 @@ static bool handle_get(uint8_t request_id,
                        size_t response_capacity,
                        size_t *response_len)
 {
-    const apiservice_entry_t *entry =
-        apiservice_find_entry(path, path_len);
+    const apiservice_state_entry_t *entry =
+        apiservice_find_state_entry(path, path_len);
     apiservice_value_t out = {0};
-    size_t value_len = 0u;
     uint8_t error_code;
 
     if (entry == NULL) {
@@ -224,19 +257,8 @@ static bool handle_get(uint8_t request_id,
                            response, response_capacity, response_len);
     }
 
-    if (response_capacity < APISERVICE_MESSAGE_HEADER_SIZE ||
-        !apiservice_encode_value(
-            &out, &response[APISERVICE_MESSAGE_HEADER_SIZE],
-            response_capacity - APISERVICE_MESSAGE_HEADER_SIZE,
-            &value_len)) {
-        return write_error(request_id, APISERVICE_ERROR_INTERNAL_ERROR,
-                           response, response_capacity, response_len);
-    }
-
-    response[0] = APISERVICE_OP_VALUE;
-    response[1] = request_id;
-    *response_len = APISERVICE_MESSAGE_HEADER_SIZE + value_len;
-    return true;
+    return write_value(request_id, &out,
+                       response, response_capacity, response_len);
 }
 
 /**
@@ -266,8 +288,8 @@ static bool handle_set(uint8_t request_id,
                        size_t response_capacity,
                        size_t *response_len)
 {
-    const apiservice_entry_t *entry =
-        apiservice_find_entry(path, path_len);
+    const apiservice_state_entry_t *entry =
+        apiservice_find_state_entry(path, path_len);
     uint8_t error_code;
 
     if (entry == NULL) {
@@ -294,6 +316,72 @@ static bool handle_set(uint8_t request_id,
     }
 
     return write_ok(request_id, response, response_capacity, response_len);
+}
+
+/**
+ * @brief Handle a CMD request for path and write the response.
+ *
+ * The response is OK on success for a command without a result type, and
+ * VALUE with the result otherwise. It is ERROR if the path is not a command,
+ * the argument does not match the argument type of the command, the command
+ * function returns an error code, or the result cannot be encoded into
+ * response.
+ *
+ * @param request_id        Request id, copied to the response.
+ * @param path              Path bytes (not NUL-terminated).
+ * @param path_len          Length of path in bytes.
+ * @param arg               Decoded argument, or NULL if the request has none.
+ * @param response          Out: buffer that receives the encoded response.
+ * @param response_capacity Size of response in bytes.
+ * @param response_len      Out: length of the response in bytes. Not
+ *                          written on failure.
+ *
+ * @return true if a response was written, including an ERROR response.
+ *         false if response is too small to hold the response.
+ */
+static bool handle_cmd(uint8_t request_id,
+                       const uint8_t *path,
+                       size_t path_len,
+                       const apiservice_value_t *arg,
+                       uint8_t *response,
+                       size_t response_capacity,
+                       size_t *response_len)
+{
+    const apiservice_cmd_entry_t *cmd =
+        apiservice_find_cmd_entry(path, path_len);
+    /* A decoded value never has the type APISERVICE_CMD_NONE. */
+    const uint8_t arg_type = arg == NULL ? APISERVICE_CMD_NONE : arg->type;
+    const bool has_result = cmd != NULL &&
+                            cmd->result_type != APISERVICE_CMD_NONE;
+    apiservice_value_t out = {0};
+    uint8_t error_code;
+
+    if (cmd == NULL) {
+        return write_error(request_id, APISERVICE_ERROR_UNKNOWN_PATH,
+                           response, response_capacity, response_len);
+    }
+    if (arg_type != cmd->arg_type) {
+        apiservice_error_detail("expected %s, got %s",
+                                type_name(cmd->arg_type), type_name(arg_type));
+        return write_error(request_id,
+                           APISERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
+                           response, response_capacity, response_len);
+    }
+
+    if (has_result) {
+        out.type = cmd->result_type;
+    }
+    error_code = cmd->cmd_fn(cmd->ctx, arg, has_result ? &out : NULL);
+    if (error_code != 0u) {
+        return write_error(request_id, error_code,
+                           response, response_capacity, response_len);
+    }
+
+    if (!has_result) {
+        return write_ok(request_id, response, response_capacity, response_len);
+    }
+    return write_value(request_id, &out,
+                       response, response_capacity, response_len);
 }
 
 static bool handle_request(const uint8_t *request,
@@ -351,8 +439,32 @@ static bool handle_request(const uint8_t *request,
         return handle_set(request_id, path, path_len, &value,
                           response, response_capacity, response_len);
 
+    case APISERVICE_OP_CMD:
+        if (!parse_path(request, request_len, &cursor, &path, &path_len)) {
+            return write_error(request_id,
+                               APISERVICE_ERROR_MALFORMED_MESSAGE,
+                               response,
+                               response_capacity,
+                               response_len);
+        }
+        /* No bytes after the path: the command has no argument. */
+        if (!has_trailing_bytes(request_len, cursor)) {
+            return handle_cmd(request_id, path, path_len, NULL,
+                              response, response_capacity, response_len);
+        }
+        if (!apiservice_decode_value(request, request_len, &cursor, &value) ||
+            has_trailing_bytes(request_len, cursor)) {
+            return write_error(request_id,
+                               APISERVICE_ERROR_MALFORMED_MESSAGE,
+                               response,
+                               response_capacity,
+                               response_len);
+        }
+
+        return handle_cmd(request_id, path, path_len, &value,
+                          response, response_capacity, response_len);
+
     default:
-        /* CMD is not part of version 0.0 and is not parsed. */
         return write_error(request_id,
                            APISERVICE_ERROR_UNKNOWN_OPERATION,
                            response,
@@ -467,18 +579,22 @@ void apiservice_notify_handler_ready(void)
     apiservice_wake_task();
 }
 
-/* Symbols of the linker script, at the start and the end of the entry table.
+/* Symbols of the linker script, at the start and the end of the entry tables.
  * They are an accepted exception to the coding rule that global variables
  * may not be defined: the linker script defines them, and this file only
  * declares them. The host tests get them from a linker script fragment. */
-extern const apiservice_entry_t g_apiservice_start[];
-extern const apiservice_entry_t g_apiservice_end[];
+extern const apiservice_state_entry_t g_apiservice_state_start[];
+extern const apiservice_state_entry_t g_apiservice_state_end[];
+extern const apiservice_cmd_entry_t g_apiservice_cmd_start[];
+extern const apiservice_cmd_entry_t g_apiservice_cmd_end[];
 
 void apiservice_init(void)
 {
     apiservice_init_registry(
-        g_apiservice_start,
-        (size_t)(g_apiservice_end - g_apiservice_start));
+        g_apiservice_state_start,
+        (size_t)(g_apiservice_state_end - g_apiservice_state_start),
+        g_apiservice_cmd_start,
+        (size_t)(g_apiservice_cmd_end - g_apiservice_cmd_start));
     apiservice_notify_reset();
 }
 

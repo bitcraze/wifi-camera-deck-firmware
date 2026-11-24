@@ -30,8 +30,9 @@ pre-contract implementation marker used during bring-up. A peer must not treat
 The current Camera Deck firmware advertises `bitcraze.api` as version `0.0`
 while it implements only a bring-up subset of this document. In particular, a
 `0.0` implementation is not required to provide all stable v1 behavior such as
-full UTF-8 string validation, the complete stable error taxonomy, command
-paths, notifications, or full path/value validation.
+the complete stable error taxonomy, notifications, or full path/value
+validation. Strings are an exception: `0.0` validates them in full, as UTF-8
+without NUL bytes.
 
 Scope of `bitcraze.api` version `0.0`:
 
@@ -40,6 +41,7 @@ IT request operations:
 ```text
 GET      read a path
 SET      update a writable path
+CMD      invoke a command path
 ```
 
 TI response kinds:
@@ -53,7 +55,7 @@ ERROR     operation failed
 Paths:
 
 - Only full paths are supported. A request must name the complete path to a
-  single variable.
+  single variable or command.
 - No Schema Modules are implemented or agreed on. `meta.schema_modules` is
   provided and returns an empty table (`count = 0`), so an Initiator can use it
   to probe the API Service.
@@ -62,8 +64,11 @@ Paths:
 - There are no opaque handles to paths; paths are always identified by their
   ASCII path string.
 
-`CMD` and `NOTIFY` are not part of `0.0`. A `0.0` Target answers a `CMD`
-request with `ERROR unknown_operation`.
+`NOTIFY` is not part of `0.0`.
+
+`CMD` was added to `0.0` without a version change. A `0.0` Target from before
+that change answers a `CMD` request with `ERROR unknown_operation`, so an
+Initiator cannot tell from the version whether a `0.0` Target supports `CMD`.
 
 This document preserves the intended stable `bitcraze.api` 1.0 direction;
 features not implemented by a `0.0` peer are future/stable-contract behavior,
@@ -106,6 +111,11 @@ CMD invokes command paths
 
 If a command has observable state, that state is exposed through separate status
 paths, not by reading the command path itself.
+
+State paths and command paths are separate namespaces. A `CMD` request only
+addresses command paths, and a `GET` or `SET` request only addresses state
+paths. A path that is not a path of the requested kind is unknown to that
+request, also when a path of the other kind has the same name.
 
 Path fields are encoded as:
 
@@ -403,9 +413,11 @@ V1 error codes:
 ```
 
 `unknown_operation` means the operation byte is not a known IT request
-operation. `operation_not_supported` means the path exists but does not support
-the requested operation, for example `SET` on a read-only path, `GET` on a
-write-only path, or `CMD` on a state path.
+operation. `unknown_path` means the path does not exist in the namespace of
+the requested operation, including `CMD` on a state path and `GET` or `SET` on
+a command path. `operation_not_supported` means the state path exists but does
+not support the requested operation, for example `SET` on a read-only path or
+`GET` on a write-only path.
 
 ### NOTIFY
 

@@ -31,6 +31,70 @@ static void write_le(uint8_t *data, size_t len, uint64_t value)
     }
 }
 
+bool apiservice_string_is_valid(const uint8_t *data, size_t len)
+{
+    size_t i = 0u;
+
+    if (len == 0u) {
+        return true;
+    }
+    if (data == NULL) {
+        return false;
+    }
+
+    while (i < len) {
+        const uint8_t lead = data[i];
+        /* Allowed range of the first continuation byte. The limits differ
+         * from 0x80-0xbf for the leads that could otherwise encode an overlong
+         * form, a surrogate or a code point above U+10FFFF. */
+        uint8_t first_min = 0x80u;
+        uint8_t first_max = 0xbfu;
+        size_t continuation_len;
+
+        if (lead == 0u) {
+            return false;
+        }
+        if (lead < 0x80u) {
+            i++;
+            continue;
+        }
+
+        if (lead >= 0xc2u && lead <= 0xdfu) {
+            continuation_len = 1u;
+        } else if (lead >= 0xe0u && lead <= 0xefu) {
+            continuation_len = 2u;
+            if (lead == 0xe0u) {
+                first_min = 0xa0u;
+            } else if (lead == 0xedu) {
+                first_max = 0x9fu;
+            }
+        } else if (lead >= 0xf0u && lead <= 0xf4u) {
+            continuation_len = 3u;
+            if (lead == 0xf0u) {
+                first_min = 0x90u;
+            } else if (lead == 0xf4u) {
+                first_max = 0x8fu;
+            }
+        } else {
+            return false;
+        }
+
+        if (continuation_len > len - i - 1u) {
+            return false;
+        }
+        if (data[i + 1u] < first_min || data[i + 1u] > first_max) {
+            return false;
+        }
+        for (size_t j = 2u; j <= continuation_len; j++) {
+            if (data[i + j] < 0x80u || data[i + j] > 0xbfu) {
+                return false;
+            }
+        }
+        i += continuation_len + 1u;
+    }
+    return true;
+}
+
 bool apiservice_decode_value(const uint8_t *msg, size_t msg_len,
                                  size_t *offset, apiservice_value_t *out)
 {
@@ -116,7 +180,7 @@ bool apiservice_decode_value(const uint8_t *msg, size_t msg_len,
         out->i64 = (int64_t)read_le(data, len);
         break;
     case APISERVICE_VALUE_TYPE_STRING:
-        if (memchr(data, 0, len) != NULL) {
+        if (!apiservice_string_is_valid(data, len)) {
             return false;
         }
         out->len = len;
@@ -141,6 +205,9 @@ bool apiservice_encode_value(const apiservice_value_t *value,
     size_t data_len;
 
     switch (value->type) {
+    case APISERVICE_VALUE_TYPE_NULL:
+        data_len = 0u;
+        break;
     case APISERVICE_VALUE_TYPE_BOOL:
         scalar = value->b ? APISERVICE_VALUE_BOOL_TRUE
                           : APISERVICE_VALUE_BOOL_FALSE;
@@ -193,6 +260,10 @@ bool apiservice_encode_value(const apiservice_value_t *value,
     }
 
     if (capacity < APISERVICE_VALUE_HEADER_SIZE + data_len) {
+        return false;
+    }
+    if (value->type == APISERVICE_VALUE_TYPE_STRING &&
+        !apiservice_string_is_valid(value->data, data_len)) {
         return false;
     }
 

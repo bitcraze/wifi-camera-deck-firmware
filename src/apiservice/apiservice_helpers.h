@@ -3,8 +3,9 @@
 /* Implementation details of the registration macros of apiservice.h:
  * what the macros expand to and the helper functions they refer to.
  * Do not include this file and do not use its contents directly: include
- * apiservice.h and use APISERVICE_FN, APISERVICE_VAR, APISERVICE_RANGE,
- * APISERVICE_STRING, APISERVICE_BYTES or APISERVICE_DEBUG. The macros are in a header only because the registration
+ * apiservice.h and use APISERVICE_STATE_FN, APISERVICE_VAR,
+ * APISERVICE_RANGE, APISERVICE_STRING, APISERVICE_BYTES, APISERVICE_DEBUG or
+ * APISERVICE_CMD. The macros are in a header only because the registration
  * macros expand in the file that uses them. */
 
 #include <stdbool.h>
@@ -77,24 +78,50 @@ uint8_t apiservice_set_string(void *ctx, const apiservice_value_t *in);
 uint8_t apiservice_get_bytes(const void *ctx, apiservice_value_t *out);
 uint8_t apiservice_set_bytes(void *ctx, const apiservice_value_t *in);
 
-/* Entry macro. Only the registration macros use it. */
-#define APISERVICE(path_, type_, get, set, ctx)                                   \
-    APISERVICE_(path_, type_, get, set, ctx, __COUNTER__)
+/* State entry macro. Only the registration macros of states use it. */
+#define APISERVICE_STATE_ENTRY(path_, type_, get, set, ctx)                        \
+    APISERVICE_STATE_ENTRY_(path_, type_, get, set, ctx, __COUNTER__)
 
-#define APISERVICE_(path_, type_, get, set, ctx, id)                              \
-    APISERVICE__(path_, type_, get, set, ctx, id)
+#define APISERVICE_STATE_ENTRY_(path_, type_, get, set, ctx, id)                   \
+    APISERVICE_STATE_ENTRY__(path_, type_, get, set, ctx, id)
 
-#define APISERVICE__(path_, type_, get, set, ctx_, id)                            \
+#define APISERVICE_STATE_ENTRY__(path_, type_, get, set, ctx_, id)                 \
     _Static_assert(sizeof(path_) > 1, "API Service path is empty");                \
     _Static_assert(sizeof(path_) - 1 <= UINT8_MAX, "API Service path too long");   \
-    static const apiservice_entry_t s_apiservice_entry_##id            \
-        __attribute__((used, aligned(4), section(".apiservice." path_))) = { \
-        .path     = path_,                                                     \
-        .path_len = sizeof(path_) - 1,                                         \
-        .type     = type_,                                                     \
-        .get_fn   = get,                                                       \
-        .set_fn   = set,                                                       \
-        .ctx      = ctx_,                                                      \
+    static const apiservice_state_entry_t s_apiservice_state_entry_##id            \
+        __attribute__((used, aligned(4), section(".apiservice_state." path_))) = { \
+        .path     = path_,                                                         \
+        .path_len = sizeof(path_) - 1,                                             \
+        .type     = type_,                                                         \
+        .get_fn   = get,                                                           \
+        .set_fn   = set,                                                           \
+        .ctx      = ctx_,                                                          \
+    }
+
+/* Command entry macro. Only APISERVICE_CMD uses it. */
+#define APISERVICE_CMD_ENTRY(path_, arg_type_, result_type_, fn_, ctx_)          \
+    APISERVICE_CMD_ENTRY_(path_, arg_type_, result_type_, fn_, ctx_, __COUNTER__)
+
+#define APISERVICE_CMD_ENTRY_(path_, arg_type_, result_type_, fn_, ctx_, id)     \
+    APISERVICE_CMD_ENTRY__(path_, arg_type_, result_type_, fn_, ctx_, id)
+
+#define APISERVICE_CMD_ENTRY__(path_, arg_type_, result_type_, fn_, ctx_, id)    \
+    _Static_assert(sizeof(path_) > 1, "API Service path is empty");              \
+    _Static_assert(sizeof(path_) - 1 <= UINT8_MAX, "API Service path too long"); \
+    /* fn_ must name a function, so NULL or a function pointer fails. */         \
+    _Static_assert(__builtin_types_compatible_p(                                 \
+                       __typeof__(fn_), __typeof__(*(apiservice_cmd_fn_t)0)),    \
+                   "API Service command function is not a function of type "    \
+                   "apiservice_cmd_fn_t");                                       \
+    static const apiservice_cmd_entry_t s_apiservice_cmd_entry_##id              \
+        __attribute__((used, aligned(4),                                         \
+                       section(".apiservice_cmd." path_))) = {                   \
+        .path        = path_,                                                    \
+        .path_len    = sizeof(path_) - 1,                                        \
+        .arg_type    = arg_type_,                                                \
+        .result_type = result_type_,                                             \
+        .cmd_fn      = fn_,                                                      \
+        .ctx         = ctx_,                                                     \
     }
 
 #define APISERVICE_TYPE_OF(var_) _Generic(&(var_),                         \
@@ -171,10 +198,10 @@ uint8_t apiservice_set_bytes(void *ctx, const apiservice_value_t *in);
     static const apiservice_range_t s_apiservice_range_##id = {        \
         .var = &(var_), .min = (min_), .max = (max_),                          \
     };                                                                         \
-    APISERVICE(path_, APISERVICE_TYPE_OF(var_),                               \
-               APISERVICE_RANGE_GET_FN_OF(var_),                           \
-               APISERVICE_RANGE_SET_FN_OF(var_),                           \
-               (void *)&s_apiservice_range_##id)
+    APISERVICE_STATE_ENTRY(path_, APISERVICE_TYPE_OF(var_),                    \
+                           APISERVICE_RANGE_GET_FN_OF(var_),                   \
+                           APISERVICE_RANGE_SET_FN_OF(var_),                   \
+                           (void *)&s_apiservice_range_##id)
 
 /* The checks select on &buf: for an array of N elements of the right type
  * it is a pointer to that array type, for a pointer or another element type
@@ -190,10 +217,10 @@ uint8_t apiservice_set_bytes(void *ctx, const apiservice_value_t *in);
     static const apiservice_buffer_t s_apiservice_buffer_##id = {              \
         .buf = (buf_), .capacity = sizeof(buf_), .len = NULL,                  \
     };                                                                         \
-    APISERVICE(path_, APISERVICE_VALUE_TYPE_STRING,                            \
-               APISERVICE_GET_IF_##access_(apiservice_get_string),             \
-               APISERVICE_SET_IF_##access_(apiservice_set_string),             \
-               (void *)&s_apiservice_buffer_##id)
+    APISERVICE_STATE_ENTRY(path_, APISERVICE_VALUE_TYPE_STRING,                \
+                           APISERVICE_GET_IF_##access_(apiservice_get_string), \
+                           APISERVICE_SET_IF_##access_(apiservice_set_string), \
+                           (void *)&s_apiservice_buffer_##id)
 
 #define APISERVICE_BYTES_(path_, buf_, len_, access_, id)                         \
     APISERVICE_BYTES__(path_, buf_, len_, access_, id)
@@ -208,7 +235,7 @@ uint8_t apiservice_set_bytes(void *ctx, const apiservice_value_t *in);
     static const apiservice_buffer_t s_apiservice_buffer_##id = {              \
         .buf = (buf_), .capacity = sizeof(buf_), .len = &(len_),               \
     };                                                                         \
-    APISERVICE(path_, APISERVICE_VALUE_TYPE_BYTES,                             \
-               APISERVICE_GET_IF_##access_(apiservice_get_bytes),              \
-               APISERVICE_SET_IF_##access_(apiservice_set_bytes),              \
-               (void *)&s_apiservice_buffer_##id)
+    APISERVICE_STATE_ENTRY(path_, APISERVICE_VALUE_TYPE_BYTES,                 \
+                           APISERVICE_GET_IF_##access_(apiservice_get_bytes),  \
+                           APISERVICE_SET_IF_##access_(apiservice_set_bytes),  \
+                           (void *)&s_apiservice_buffer_##id)

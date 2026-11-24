@@ -1,6 +1,6 @@
 #pragma once
 
-/* The pending notifications of the API Service: one flag per entry, set
+/* The pending notifications of the API Service: one flag per state entry, set
  * by apiservice_notify() in apiservice.h. The API Service task takes the
  * flags one at a time and builds a NOTIFY message with the current value. The
  * functions below are for the API Service task and the host tests only. */
@@ -13,7 +13,7 @@
 #define APISERVICE_NOTIFY_MAX_ENTRIES 256u
 
 /**
- * @brief Clear every pending flag and the counters. For a new entry table.
+ * @brief Clear every pending flag and the counters. For a new state entry table.
  */
 void apiservice_notify_reset(void);
 
@@ -23,7 +23,7 @@ void apiservice_notify_reset(void);
  * Entries are taken in turn, starting after the entry taken last, so that
  * an entry that changes often cannot keep the others waiting.
  *
- * @param index Out: index of the entry in the table.
+ * @param index Out: index of the entry in the state entry table.
  *
  * @return true if an entry was pending.
  */

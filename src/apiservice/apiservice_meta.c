@@ -13,5 +13,5 @@ uint8_t apiservice_get_meta_schema_modules(const void *ctx,
     return 0;
 }
 
-APISERVICE_FN("meta.schema_modules", APISERVICE_VALUE_TYPE_BYTES,
-           apiservice_get_meta_schema_modules, NULL);
+APISERVICE_STATE_FN("meta.schema_modules", APISERVICE_VALUE_TYPE_BYTES,
+                    apiservice_get_meta_schema_modules, NULL);

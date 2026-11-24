@@ -1,8 +1,9 @@
 #pragma once
 
-/* An entry of the entry table: a path and what can be done with it. The
- * registration macros create the entries, the registry finds them and the
- * GET and SET handlers call their functions. */
+/* The entries of the entry tables. A state entry is a path with what can be
+ * done with it: GET, SET and NOTIFY. A command entry is a path that is
+ * invoked with CMD. The registration macros create the entries, the registry
+ * finds them and the handlers call their functions. */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -20,4 +21,25 @@ typedef struct {
     apiservice_get_fn_t get_fn;  // NULL if not readable
     apiservice_set_fn_t set_fn;  // NULL if not writable
     void *ctx;                       // passed to get_fn and set_fn
-} apiservice_entry_t;
+} apiservice_state_entry_t;
+
+/* Argument type of a command without an argument, and result type of a
+ * command that answers OK. It is not a value type code. */
+#define APISERVICE_CMD_NONE 0xffu
+
+/* Return 0 on success, otherwise a APISERVICE_ERROR_* code. arg is NULL
+ * when the argument type is APISERVICE_CMD_NONE, otherwise it has the
+ * argument type. out is NULL when the result type is APISERVICE_CMD_NONE,
+ * otherwise out->type is already set to the result type. */
+typedef uint8_t (*apiservice_cmd_fn_t)(void *ctx,
+                                       const apiservice_value_t *arg,
+                                       apiservice_value_t *out);
+
+typedef struct {
+    const char *path;
+    size_t path_len;
+    uint8_t arg_type;               // APISERVICE_CMD_NONE if no argument
+    uint8_t result_type;            // APISERVICE_CMD_NONE if the answer is OK
+    apiservice_cmd_fn_t cmd_fn;
+    void *ctx;                      // passed to cmd_fn
+} apiservice_cmd_entry_t;

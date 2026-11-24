@@ -41,8 +41,9 @@ typedef struct {
  * The encoding is one type byte, one length byte, then that many data bytes.
  * The length must match the type: 0 for null, 1 for bool (false or true
  * only), u8 and i8, 2 for u16 and i16, 4 for u32 and i32, and 8 for u64 and
- * i64. Integers are little-endian. String data may be any length but must not
- * contain NUL bytes. Bytes data may be any length and content.
+ * i64. Integers are little-endian. String data may be any length but must be
+ * valid according to apiservice_string_is_valid(). Bytes data may be any
+ * length and content.
  *
  * @param msg     Buffer holding the encoded message.
  * @param msg_len Total length of msg in bytes.
@@ -68,8 +69,23 @@ bool apiservice_decode_value(const uint8_t *msg, size_t msg_len,
  * @param len      Out: number of bytes written on success.
  *
  * @return true if the value was written, false if it does not fit in buf,
- *         its type cannot be encoded, or its string or bytes data is longer
- *         than the one-byte length field allows.
+ *         its type cannot be encoded, its string or bytes data is longer
+ *         than the one-byte length field allows, or its string data is not
+ *         valid according to apiservice_string_is_valid().
  */
 bool apiservice_encode_value(const apiservice_value_t *value,
                                  uint8_t *buf, size_t capacity, size_t *len);
+
+/**
+ * @brief Check that data is well-formed UTF-8 without NUL bytes.
+ *
+ * Stray continuation bytes, truncated sequences, overlong encodings, the
+ * surrogates U+D800 to U+DFFF and code points above U+10FFFF are not
+ * well-formed.
+ *
+ * @param data The bytes to check. May be NULL if len is 0.
+ * @param len  Number of bytes.
+ *
+ * @return true if the string is valid. An empty string is valid.
+ */
+bool apiservice_string_is_valid(const uint8_t *data, size_t len);
