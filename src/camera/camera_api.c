@@ -156,11 +156,11 @@ static uint8_t set_blue_gain(void *ctx, const apiservice_value_t *in)
     return set_result(camera_sensor_set_blue_gain(in->u16));
 }
 
-APISERVICE_FN("camera.color", APISERVICE_VALUE_TYPE_BOOL, get_color, set_color);
-APISERVICE_FN("camera.framing", APISERVICE_VALUE_TYPE_BYTES, get_framing, set_framing);
-APISERVICE_FN("camera.auto_exposure", APISERVICE_VALUE_TYPE_BOOL, get_auto_exposure, set_auto_exposure);
-APISERVICE_FN("camera.exposure", APISERVICE_VALUE_TYPE_U16, get_exposure, set_exposure);
-APISERVICE_FN("camera.auto_white_balance", APISERVICE_VALUE_TYPE_BOOL, get_auto_white_balance,
-              set_auto_white_balance);
-APISERVICE_FN("camera.red_gain", APISERVICE_VALUE_TYPE_U16, get_red_gain, set_red_gain);
-APISERVICE_FN("camera.blue_gain", APISERVICE_VALUE_TYPE_U16, get_blue_gain, set_blue_gain);
+APISERVICE_STATE_FN("camera.color", APISERVICE_VALUE_TYPE_BOOL, get_color, set_color);
+APISERVICE_STATE_FN("camera.framing", APISERVICE_VALUE_TYPE_BYTES, get_framing, set_framing);
+APISERVICE_STATE_FN("camera.auto_exposure", APISERVICE_VALUE_TYPE_BOOL, get_auto_exposure, set_auto_exposure);
+APISERVICE_STATE_FN("camera.exposure", APISERVICE_VALUE_TYPE_U16, get_exposure, set_exposure);
+APISERVICE_STATE_FN("camera.auto_white_balance", APISERVICE_VALUE_TYPE_BOOL, get_auto_white_balance,
+                    set_auto_white_balance);
+APISERVICE_STATE_FN("camera.red_gain", APISERVICE_VALUE_TYPE_U16, get_red_gain, set_red_gain);
+APISERVICE_STATE_FN("camera.blue_gain", APISERVICE_VALUE_TYPE_U16, get_blue_gain, set_blue_gain);
