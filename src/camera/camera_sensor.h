@@ -16,6 +16,14 @@ int32_t                       camera_sensor_get_auto_exposure(bool *enable);
  * while auto exposure is on, and -EINVAL above 800 ms. */
 int32_t                       camera_sensor_set_exposure(uint32_t us);
 int32_t                       camera_sensor_get_exposure(uint32_t *us);
+int32_t                       camera_sensor_set_anti_flicker(bool enable);
+int32_t                       camera_sensor_get_anti_flicker(bool *enable);
+/* 50 or 60 Hz, -EINVAL otherwise. Only anti-flicker uses it; it can be set while that is off. */
+int32_t                       camera_sensor_set_mains_frequency(uint8_t hz);
+int32_t                       camera_sensor_get_mains_frequency(uint8_t *hz);
+/* By the datasheet, one flicker period then is the shortest exposure that auto exposure picks. */
+int32_t                       camera_sensor_set_anti_flicker_force_min(bool enable);
+int32_t                       camera_sensor_get_anti_flicker_force_min(bool *enable);
 int32_t                       camera_sensor_set_auto_white_balance(bool enable);
 int32_t                       camera_sensor_get_auto_white_balance(bool *enable);
 /* Raw 10-bit gains, relative to green (reset value 0x100). Setting one returns -EBUSY

@@ -27,13 +27,14 @@
 #define NT99141_REG_ACTIVATE       0x3060
 #define NT99141_ACTIVATE_LOAD      0x01
 
+#define NT99141_REG_AE_CONTROL_0   0x32BB
+#define NT99141_ANTI_FLICKER_EN    0x04
+#define NT99141_ANTI_FLICKER_MIN   0x08
 /* The anti-flicker base has 10 bits: the top two bits of the first register, then the second. */
 #define NT99141_REG_AE_CONTROL_1   0x32C7
 #define NT99141_FLICKER_BASE_H     0xC0
 #define NT99141_REG_FLICKER_BASE_L 0x32C8
 #define NT99141_FLICKER_BASE_MAX   0x3FF
-/* Lights on 50 Hz mains flicker 100 times a second. */
-#define NT99141_FLICKER_HZ         100
 
 #define NT99141_REG_X_START_H      0x3002
 #define NT99141_REG_Y_START_H      0x3004
@@ -99,6 +100,9 @@ static uint16_t s_pad_bottom;
 
 /* The manual exposure as it was last set. */
 static uint32_t s_exposure_us;
+
+/* The init table's anti-flicker base is for 50 Hz. */
+static uint8_t s_mains_hz = 50;
 
 /* Guards i2c0 and the sensor's registers. */
 static SemaphoreHandle_t s_sensor_lock;
@@ -334,13 +338,13 @@ static uint16_t nt99141_exposure_at_line_total(uint16_t reg, uint16_t line_total
     return nt99141_exposure_to_reg(s_exposure_us, new_line_total);
 }
 
-/* With anti-flicker on, auto exposure picks whole flicker periods. The sensor takes the period
- * as a number of rows, so it is counted again when the line total changes. */
-static int32_t nt99141_set_flicker_base(uint16_t line_total)
+/* The sensor takes the flicker period as a number of rows, so it depends on the line total. */
+static int32_t nt99141_set_flicker_base(uint16_t line_total, uint8_t mains_hz)
 {
-    const uint32_t period = (uint32_t)NT99141_FLICKER_HZ * line_total;
-    const uint32_t rows   = (nt99141_pixel_rate() + period / 2) / period;
-    const uint16_t base   = rows > NT99141_FLICKER_BASE_MAX ? NT99141_FLICKER_BASE_MAX : rows;
+    /* Lights flicker at twice the mains frequency. */
+    const uint32_t divisor = 2U * mains_hz * line_total;
+    const uint32_t rows    = (nt99141_pixel_rate() + divisor / 2) / divisor;
+    const uint16_t base    = rows > NT99141_FLICKER_BASE_MAX ? NT99141_FLICKER_BASE_MAX : rows;
     uint8_t        control;
     int32_t        err;
 
@@ -413,6 +417,94 @@ int32_t camera_sensor_get_exposure(uint32_t *us)
     }
     if (err == 0) {
         *us = nt99141_exposure_from_reg(reg, line_total);
+    }
+    return err;
+}
+
+int32_t camera_sensor_set_anti_flicker(bool enable)
+{
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    return sensor_write_masked(NT99141_REG_AE_CONTROL_0, NT99141_ANTI_FLICKER_EN,
+                               enable ? NT99141_ANTI_FLICKER_EN : 0);
+}
+
+int32_t camera_sensor_get_anti_flicker(bool *enable)
+{
+    uint8_t anti_flicker_en;
+    int32_t err;
+
+    if (enable == NULL) {
+        return -EINVAL;
+    }
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    err = sensor_read_masked(NT99141_REG_AE_CONTROL_0, NT99141_ANTI_FLICKER_EN, &anti_flicker_en);
+    if (err == 0) {
+        *enable = anti_flicker_en != 0;
+    }
+    return err;
+}
+
+int32_t camera_sensor_set_mains_frequency(uint8_t hz)
+{
+    uint16_t line_total;
+    int32_t  err;
+
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    if (hz != 50 && hz != 60) {
+        apiservice_error_detail("mains frequency must be 50 or 60");
+        return -EINVAL;
+    }
+    err = sensor_read_pair(NT99141_REG_LINE_TOTAL_H, &line_total);
+    if (err == 0) {
+        err = nt99141_set_flicker_base(line_total, hz);
+    }
+    if (err == 0) {
+        s_mains_hz = hz;
+    }
+    return err;
+}
+
+int32_t camera_sensor_get_mains_frequency(uint8_t *hz)
+{
+    if (hz == NULL) {
+        return -EINVAL;
+    }
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    *hz = s_mains_hz;
+    return 0;
+}
+
+int32_t camera_sensor_set_anti_flicker_force_min(bool enable)
+{
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    return sensor_write_masked(NT99141_REG_AE_CONTROL_0, NT99141_ANTI_FLICKER_MIN,
+                               enable ? NT99141_ANTI_FLICKER_MIN : 0);
+}
+
+int32_t camera_sensor_get_anti_flicker_force_min(bool *enable)
+{
+    uint8_t force_min;
+    int32_t err;
+
+    if (enable == NULL) {
+        return -EINVAL;
+    }
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    err = sensor_read_masked(NT99141_REG_AE_CONTROL_0, NT99141_ANTI_FLICKER_MIN, &force_min);
+    if (err == 0) {
+        *enable = force_min != 0;
     }
     return err;
 }
@@ -649,7 +741,7 @@ int32_t camera_sensor_set_framing(const camera_framing_t *framing, uint16_t *lin
     /* The exposure is last so that it can be left out: with auto exposure on, the sensor sets it. */
     err = sensor_write_latched(regs, sizeof(regs) / sizeof(regs[0]) - (auto_exposure ? 2 : 0));
     if (err == 0) {
-        err = nt99141_set_flicker_base(total);
+        err = nt99141_set_flicker_base(total, s_mains_hz);
     }
     if (err == 0) {
         err = sensor_write_masked(NT99141_REG_MODE_CONTROL_1, NT99141_SCALE_EN, scaling ? NT99141_SCALE_EN : 0);
