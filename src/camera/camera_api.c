@@ -168,6 +168,12 @@ static uint8_t set_max_frame_rate(void *ctx, const apiservice_value_t *in)
     return set_result(camera_sensor_set_max_frame_rate(in->u16));
 }
 
+static uint8_t get_frame_rate(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_frame_rate(&out->u16));
+}
+
 static uint8_t get_auto_white_balance(const void *ctx, apiservice_value_t *out)
 {
     (void)ctx;
@@ -213,6 +219,7 @@ APISERVICE_STATE_FN("camera.mains_frequency", APISERVICE_VALUE_TYPE_U8, get_main
 APISERVICE_STATE_FN("camera.anti_flicker_force_min", APISERVICE_VALUE_TYPE_BOOL, get_anti_flicker_force_min,
                     set_anti_flicker_force_min);
 APISERVICE_STATE_FN("camera.max_frame_rate", APISERVICE_VALUE_TYPE_U16, get_max_frame_rate, set_max_frame_rate);
+APISERVICE_STATE_FN("camera.frame_rate", APISERVICE_VALUE_TYPE_U16, get_frame_rate, NULL);
 APISERVICE_STATE_FN("camera.auto_white_balance", APISERVICE_VALUE_TYPE_BOOL, get_auto_white_balance,
                     set_auto_white_balance);
 APISERVICE_STATE_FN("camera.red_gain", APISERVICE_VALUE_TYPE_U16, get_red_gain, set_red_gain);

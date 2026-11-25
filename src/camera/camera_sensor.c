@@ -672,6 +672,27 @@ int32_t camera_sensor_get_max_frame_rate(uint16_t *fps)
     return 0;
 }
 
+int32_t camera_sensor_get_frame_rate(uint16_t *fps)
+{
+    uint16_t lines;
+    uint16_t line_total;
+    int32_t  err;
+
+    if (fps == NULL) {
+        return -EINVAL;
+    }
+    err = camera_sensor_get_frame_lines(&lines);
+    if (err == 0) {
+        err = sensor_read_pair(NT99141_REG_LINE_TOTAL_H, &line_total);
+    }
+    if (err == 0) {
+        const uint32_t per_frame = (uint32_t)lines * line_total;
+
+        *fps = (nt99141_pixel_rate() + per_frame / 2) / per_frame;
+    }
+    return err;
+}
+
 int32_t camera_sensor_check_framing(const camera_framing_t *framing)
 {
     if (framing == NULL) {

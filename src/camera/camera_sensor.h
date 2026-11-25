@@ -29,6 +29,9 @@ int32_t                       camera_sensor_get_anti_flicker_force_min(bool *ena
  * ceiling. A get returns the ceiling that was set. */
 int32_t                       camera_sensor_set_max_frame_rate(uint16_t fps);
 int32_t                       camera_sensor_get_max_frame_rate(uint16_t *fps);
+/* The frame rate the sensor runs at, to the nearest frame per second, worked out from its line
+ * length, frame length and exposure. */
+int32_t                       camera_sensor_get_frame_rate(uint16_t *fps);
 int32_t                       camera_sensor_set_auto_white_balance(bool enable);
 int32_t                       camera_sensor_get_auto_white_balance(bool *enable);
 /* Raw 10-bit gains, relative to green (reset value 0x100). Setting one returns -EBUSY
