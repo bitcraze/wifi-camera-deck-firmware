@@ -27,6 +27,14 @@
 #define NT99141_REG_ACTIVATE       0x3060
 #define NT99141_ACTIVATE_LOAD      0x01
 
+/* The anti-flicker base has 10 bits: the top two bits of the first register, then the second. */
+#define NT99141_REG_AE_CONTROL_1   0x32C7
+#define NT99141_FLICKER_BASE_H     0xC0
+#define NT99141_REG_FLICKER_BASE_L 0x32C8
+#define NT99141_FLICKER_BASE_MAX   0x3FF
+/* Lights on 50 Hz mains flicker 100 times a second. */
+#define NT99141_FLICKER_HZ         100
+
 #define NT99141_REG_X_START_H      0x3002
 #define NT99141_REG_Y_START_H      0x3004
 #define NT99141_REG_X_END_H        0x3006
@@ -286,7 +294,6 @@ static uint16_t nt99141_line_in_width(const camera_framing_t *framing)
     return framing->crop.width / cols_in < min_x ? min_x : framing->crop.width / cols_in;
 }
 
-/* Anti-flicker (0x32C7/C8) still assumes the default line total. */
 static uint16_t nt99141_line_total(uint16_t sent_x)
 {
     return sent_x < NT99141_LONG_LINE_MIN_X ? sent_x + NT99141_SHORT_LINE_BLANK : NT99141_LINE_TOTAL_DEFAULT;
@@ -325,6 +332,29 @@ static uint16_t nt99141_exposure_at_line_total(uint16_t reg, uint16_t line_total
         s_exposure_us = nt99141_exposure_from_reg(reg, line_total);
     }
     return nt99141_exposure_to_reg(s_exposure_us, new_line_total);
+}
+
+/* With anti-flicker on, auto exposure picks whole flicker periods. The sensor takes the period
+ * as a number of rows, so it is counted again when the line total changes. */
+static int32_t nt99141_set_flicker_base(uint16_t line_total)
+{
+    const uint32_t period = (uint32_t)NT99141_FLICKER_HZ * line_total;
+    const uint32_t rows   = (nt99141_pixel_rate() + period / 2) / period;
+    const uint16_t base   = rows > NT99141_FLICKER_BASE_MAX ? NT99141_FLICKER_BASE_MAX : rows;
+    uint8_t        control;
+    int32_t        err;
+
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    err = sensor_read_reg(NT99141_REG_AE_CONTROL_1, &control);
+    if (err == 0) {
+        control = (control & ~NT99141_FLICKER_BASE_H) | ((base >> 2) & NT99141_FLICKER_BASE_H);
+        err     = sensor_write_reg(NT99141_REG_AE_CONTROL_1, control);
+    }
+    if (err == 0) {
+        err = sensor_write_reg(NT99141_REG_FLICKER_BASE_L, base & 0xFF);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
 }
 
 int32_t camera_sensor_set_exposure(uint32_t us)
@@ -618,6 +648,9 @@ int32_t camera_sensor_set_framing(const camera_framing_t *framing, uint16_t *lin
     };
     /* The exposure is last so that it can be left out: with auto exposure on, the sensor sets it. */
     err = sensor_write_latched(regs, sizeof(regs) / sizeof(regs[0]) - (auto_exposure ? 2 : 0));
+    if (err == 0) {
+        err = nt99141_set_flicker_base(total);
+    }
     if (err == 0) {
         err = sensor_write_masked(NT99141_REG_MODE_CONTROL_1, NT99141_SCALE_EN, scaling ? NT99141_SCALE_EN : 0);
     }
