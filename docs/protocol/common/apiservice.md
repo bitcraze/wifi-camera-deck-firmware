@@ -64,7 +64,9 @@ Paths:
 - There are no opaque handles to paths; paths are always identified by their
   ASCII path string.
 
-`NOTIFY` is not part of `0.0`.
+`NOTIFY` was added to `0.0` without a version change. A path is notified only
+when the firmware reports a change of it, so an Initiator cannot tell from the
+version which paths, if any, a `0.0` Target notifies.
 
 `CMD` was added to `0.0` without a version change. A `0.0` Target from before
 that change answers a `CMD` request with `ERROR unknown_operation`, so an
