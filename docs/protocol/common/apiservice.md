@@ -52,6 +52,12 @@ VALUE     operation completed with a returned value
 ERROR     operation failed
 ```
 
+TI unsolicited message kinds:
+
+```text
+NOTIFY    unsolicited path/value change
+```
+
 Paths:
 
 - Only full paths are supported. A request must name the complete path to a
@@ -63,8 +69,6 @@ Paths:
   discovered through the API Service.
 - There are no opaque handles to paths; paths are always identified by their
   ASCII path string.
-
-`NOTIFY` is not part of `0.0`.
 
 `CMD` was added to `0.0` without a version change. A `0.0` Target from before
 that change answers a `CMD` request with `ERROR unknown_operation`, so an
