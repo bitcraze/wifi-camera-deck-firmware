@@ -24,6 +24,11 @@ int32_t                       camera_sensor_get_mains_frequency(uint8_t *hz);
 /* By the datasheet, one flicker period then is the shortest exposure that auto exposure picks. */
 int32_t                       camera_sensor_set_anti_flicker_force_min(bool enable);
 int32_t                       camera_sensor_get_anti_flicker_force_min(bool *enable);
+/* A ceiling on the sensor's frame rate, in frames per second. The sensor runs slower when the
+ * framing can't go that fast or the exposure is longer than a frame, so a high value means no
+ * ceiling. A get returns the ceiling that was set. */
+int32_t                       camera_sensor_set_max_frame_rate(uint16_t fps);
+int32_t                       camera_sensor_get_max_frame_rate(uint16_t *fps);
 int32_t                       camera_sensor_set_auto_white_balance(bool enable);
 int32_t                       camera_sensor_get_auto_white_balance(bool *enable);
 /* Raw 10-bit gains, relative to green (reset value 0x100). Setting one returns -EBUSY

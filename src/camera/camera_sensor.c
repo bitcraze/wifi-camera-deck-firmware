@@ -66,6 +66,11 @@
 /* A longer exposure stretches the frame so far that a change that restarts the video waits
  * longer than an API request may take. */
 #define NT99141_EXPOSURE_MAX_US    800000U
+/* The init table's empty rows after the picture. */
+#define NT99141_FRAME_BLANK_ROWS   18
+/* At 1 frame per second, a change that restarts the video waits longer than an API request may
+ * take. */
+#define NT99141_FRAME_RATE_MIN     2
 #define NT99141_LONG_LINE_MIN_X    640
 #define NT99141_SHORT_LINE_BLANK   236
 /* Lines shorter than this came out as a flat gray picture, so the sensor reads a wider window
@@ -103,6 +108,9 @@ static uint32_t s_exposure_us;
 
 /* The init table's anti-flicker base is for 50 Hz. */
 static uint8_t s_mains_hz = 50;
+
+/* The highest value, so no ceiling. */
+static uint16_t s_max_frame_rate = UINT16_MAX;
 
 /* Guards i2c0 and the sensor's registers. */
 static SemaphoreHandle_t s_sensor_lock;
@@ -336,6 +344,18 @@ static uint16_t nt99141_exposure_at_line_total(uint16_t reg, uint16_t line_total
         s_exposure_us = nt99141_exposure_from_reg(reg, line_total);
     }
     return nt99141_exposure_to_reg(s_exposure_us, new_line_total);
+}
+
+/* Rows per frame for a ceiling on the frame rate, rounded up so that the rate stays under it.
+ * Never fewer than the rows the sensor sends plus the empty ones, so a ceiling the framing can't
+ * reach gives the shortest frame. */
+static uint16_t nt99141_frame_lines(uint16_t max_frame_rate, uint16_t line_total, uint16_t sent_y)
+{
+    const uint32_t per_row = (uint32_t)max_frame_rate * line_total;
+    const uint32_t rows    = (nt99141_pixel_rate() + per_row - 1) / per_row;
+    const uint32_t min     = (uint32_t)sent_y + NT99141_FRAME_BLANK_ROWS;
+
+    return rows < min ? min : rows > UINT16_MAX ? UINT16_MAX : rows;
 }
 
 /* The sensor takes the flicker period as a number of rows, so it depends on the line total. */
@@ -608,6 +628,50 @@ int32_t camera_sensor_get_blue_gain(uint16_t *gain)
     return nt99141_get_wb_gain(NT99141_REG_WB_GAIN_B_H, gain);
 }
 
+int32_t camera_sensor_set_max_frame_rate(uint16_t fps)
+{
+    uint16_t line_total;
+    uint16_t sent_y;
+    int32_t  err;
+
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    if (fps < NT99141_FRAME_RATE_MIN) {
+        apiservice_error_detail("max frame rate must be at least %u", NT99141_FRAME_RATE_MIN);
+        return -EINVAL;
+    }
+    err = sensor_read_pair(NT99141_REG_LINE_TOTAL_H, &line_total);
+    if (err == 0) {
+        err = sensor_read_pair(NT99141_REG_OUTPUT_Y_H, &sent_y);
+    }
+    if (err != 0) {
+        return err;
+    }
+    const uint16_t frame = nt99141_frame_lines(fps, line_total, sent_y);
+    const struct image_sensor_command_s regs[] = {
+        { NT99141_REG_FRAME_LINES_H, frame >> 8 },
+        { NT99141_REG_FRAME_LINES_H + 1, frame & 0xFF },
+    };
+    err = sensor_write_latched(regs, sizeof(regs) / sizeof(regs[0]));
+    if (err == 0) {
+        s_max_frame_rate = fps;
+    }
+    return err;
+}
+
+int32_t camera_sensor_get_max_frame_rate(uint16_t *fps)
+{
+    if (fps == NULL) {
+        return -EINVAL;
+    }
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    *fps = s_max_frame_rate;
+    return 0;
+}
+
 int32_t camera_sensor_check_framing(const camera_framing_t *framing)
 {
     if (framing == NULL) {
@@ -720,6 +784,7 @@ int32_t camera_sensor_set_framing(const camera_framing_t *framing, uint16_t *lin
     const uint16_t sent_y     = in_y + (binning ? 2 : 0);
     const uint16_t scaled_x   = in_x / scale->x;
     const uint16_t total      = nt99141_line_total(sent_x);
+    const uint16_t frame      = nt99141_frame_lines(s_max_frame_rate, total, sent_y);
     const uint16_t exposure   = auto_exposure ? 0 : nt99141_exposure_at_line_total(old_exposure, old_total, total);
 
     const struct image_sensor_command_s regs[] = {
@@ -732,6 +797,7 @@ int32_t camera_sensor_set_framing(const camera_framing_t *framing, uint16_t *lin
         { NT99141_REG_OUTPUT_X_H, in_x >> 8 },       { NT99141_REG_OUTPUT_X_H + 1, in_x & 0xFF },
         { NT99141_REG_OUTPUT_Y_H, sent_y >> 8 },     { NT99141_REG_OUTPUT_Y_H + 1, sent_y & 0xFF },
         { NT99141_REG_LINE_TOTAL_H, total >> 8 },    { NT99141_REG_LINE_TOTAL_H + 1, total & 0xFF },
+        { NT99141_REG_FRAME_LINES_H, frame >> 8 },   { NT99141_REG_FRAME_LINES_H + 1, frame & 0xFF },
         { NT99141_REG_SCALE_OUT_X_H, scaled_x >> 8 }, { NT99141_REG_SCALE_OUT_X_H + 1, scaled_x & 0xFF },
         { NT99141_REG_SCALE_OUT_Y_H, out_y >> 8 },    { NT99141_REG_SCALE_OUT_Y_H + 1, out_y & 0xFF },
         { NT99141_REG_SCALE_FACTOR_X, scale->x - 1 }, { NT99141_REG_SCALE_FACTOR_X + 1, 0 },
