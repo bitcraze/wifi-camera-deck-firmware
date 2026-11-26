@@ -735,11 +735,11 @@ int32_t camera_sensor_check_framing(const camera_framing_t *framing)
     const camera_factor_t *scale   = &framing->scale;
 
     if (skip->x < 1 || skip->x > NT99141_SKIP_MAX || skip->y < 1 || skip->y > NT99141_SKIP_MAX) {
-        apiservice_error_detail("skip %ux%u: each must be 1 to %u", skip->x, skip->y, NT99141_SKIP_MAX);
+        apiservice_error_detail("skip x and y must each be 1 to %u", NT99141_SKIP_MAX);
         return -EINVAL;
     }
     if (binning->x < 1 || binning->x > 2 || binning->y != 1) {
-        apiservice_error_detail("binning %ux%u: x must be 1 or 2, y must be 1", binning->x, binning->y);
+        apiservice_error_detail("binning x must be 1 or 2, y must be 1");
         return -EINVAL;
     }
     if (binning->x == 2 && skip->x != 1) {
@@ -747,7 +747,7 @@ int32_t camera_sensor_check_framing(const camera_framing_t *framing)
         return -EINVAL;
     }
     if (scale->x < 1 || scale->x > NT99141_SCALE_MAX || scale->y < 1 || scale->y > NT99141_SCALE_MAX) {
-        apiservice_error_detail("scale %ux%u: each must be 1 to %u", scale->x, scale->y, NT99141_SCALE_MAX);
+        apiservice_error_detail("scale x and y must each be 1 to %u", NT99141_SCALE_MAX);
         return -EINVAL;
     }
     if (binning->x == 2 && scale->x == NT99141_SCALE_MAX && crop->x % (4 * NT99141_SCALE_MAX) != 0) {

@@ -300,8 +300,7 @@ static int32_t camera_apply_framing(const camera_framing_t *framing)
 
     /* The encoder takes blocks of 16x8 pixels. */
     if (crop->width % (16 * div_x) != 0 || crop->height % (8 * div_y) != 0) {
-        apiservice_error_detail("crop size must be multiples of %ux%u (16x8*skip*bin*scale)", 16 * div_x,
-                                8 * div_y);
+        apiservice_error_detail("crop size must be multiples of 16x8*skip*bin*scale");
         return -EINVAL;
     }
 

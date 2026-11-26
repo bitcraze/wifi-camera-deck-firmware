@@ -926,8 +926,12 @@ if (streaming) {
   [CMD handler](#cmd-handler). A type is written with the name the client
   libraries use, e.g. `u8` or `string`, and a type code that is not a value
   type as `unknown`.
-- The range functions of `APISERVICE_RANGE` set `"<value> < min <min>"` or
-  `"<value> > max <max>"`.
+- The detail never contains the value of the request, the `SET` value or the
+  `CMD` argument, because a value may be secret, see
+  [ERROR](common/apiservice.md#error). It may give the limits or form that the
+  value must have, its length and type names.
+- The range functions of `APISERVICE_RANGE` set `"below min <min>"` or
+  `"above max <max>"`, without the value.
 - The set functions of `APISERVICE_STRING` and `APISERVICE_BYTES` set
   `"length <len> > max <max>"` when the value does not fit, where `<max>` is
   the size of the array minus one for a string, and the size of the array for
@@ -1462,6 +1466,7 @@ and host tests:
 | The longest error detail fills an `ERROR` response with the message limit | Compile time | `_Static_assert` in `apiservice.c` that `APISERVICE_ERROR_DETAIL_MAX_BYTES` is `APISERVICE_MAX_MESSAGE_BYTES` minus the four bytes before the detail |
 | The [error detail](#error-detail) is sent with the error of a get or set function, is ignored on success and outside a request, and is cleared per request | Host test | Get and set functions that set a detail and return an error code or `0` |
 | The error detail is cut to 60 bytes and to the response capacity, never inside a UTF-8 character | Host test | Long details, with multi-byte characters at the cut, and responses with a small capacity |
+| The error detail of a value out of range gives the limit, never the value | Host test | Range functions with values below and above the range |
 | [String validation](#string-validation) accepts well-formed UTF-8 and rejects NUL, stray and truncated sequences, overlong encodings, surrogates and code points above U+10FFFF | Host test | A table of valid and invalid byte sequences, including the boundary code points |
 | An invalid string gives the specified result in each direction | Host test | `SET` value and `CMD` argument, `GET` and `CMD` result, `NOTIFY` and `ERROR.detail` |
 
@@ -2309,6 +2314,10 @@ firmware. The two paths are examples and are not registered in version `0.0`.
   also uses.
 - Do not call `apiservice_error_detail()` inside a critical section. Leave the
   critical section first, see [Error detail](#error-detail).
+- An error detail never contains the value that the set function received,
+  because a value may be secret: write `"above max 100"`, not
+  `"101 > max 100"`. Limits, lengths and the form the value must have are
+  fine, see [Error detail](#error-detail).
 
 ### APISERVICE_CMD - A command
 
@@ -2390,6 +2399,8 @@ registers is decided separately.
   choose between them.
 - `arg` already has the declared argument type; the function only checks its
   range and meaning. It is `NULL` for a command without an argument.
+- An error detail never contains the argument, because it may be secret, see
+  [Error detail](#error-detail).
 - `out` already has `out->type` set to the result type, and the function only
   fills in the value, as a get function does. For string and bytes, `data`
   must point to storage that is still valid after the function returns. A

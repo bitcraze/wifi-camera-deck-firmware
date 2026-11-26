@@ -400,6 +400,12 @@ ERROR:
 `ERROR.detail` is UTF-8 diagnostic text without a NUL terminator. It is not a
 stable machine-readable API and may be empty.
 
+`ERROR.detail` never contains the value of the request, that is the `SET`
+value or the `CMD` argument. A value may be secret, for example a Wi-Fi
+password that the Crazyflie stores and sends again, and the detail may be read
+by anyone who sees the error. The detail may give the limits or the form that
+the value must have, e.g. `above max 100`, and lengths and type names.
+
 #### Error codes
 
 V1 error codes:

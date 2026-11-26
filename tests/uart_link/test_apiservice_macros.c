@@ -450,13 +450,12 @@ static void test_new_types_through_the_handler(void)
     apiservice_test_i64_range = 7;
     assert_response(set_i64_out_of_range, sizeof(set_i64_out_of_range),
                     (const uint8_t[]){ APISERVICE_OP_ERROR, 0x12,
-                                       APISERVICE_ERROR_INVALID_VALUE, 29,
-                                       '-', '5', '0', '0', '0', '0', '0', '0',
-                                       '0', '0', '1', ' ', '<', ' ',
+                                       APISERVICE_ERROR_INVALID_VALUE, 21,
+                                       'b', 'e', 'l', 'o', 'w', ' ',
                                        'm', 'i', 'n', ' ',
                                        '-', '5', '0', '0', '0', '0', '0', '0',
                                        '0', '0', '0' },
-                    33u);
+                    25u);
     TEST_ASSERT_TRUE(apiservice_test_i64_range == 7);
     assert_response(set_i64, sizeof(set_i64),
                     (const uint8_t[]){ APISERVICE_OP_OK, 0x13 }, 2u);
@@ -516,7 +515,7 @@ static void test_get_and_set_through_the_handler(void)
     assert_response(set_out_of_range, sizeof(set_out_of_range),
                     (const uint8_t[]){ APISERVICE_OP_ERROR, 0x02,
                                        APISERVICE_ERROR_INVALID_VALUE, 13,
-                                       '1', '0', '1', ' ', '>', ' ',
+                                       'a', 'b', 'o', 'v', 'e', ' ',
                                        'm', 'a', 'x', ' ', '1', '0', '0' },
                     17u);
     assert_response(get, sizeof(get),
