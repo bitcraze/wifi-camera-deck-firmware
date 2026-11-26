@@ -10,8 +10,9 @@
 #define FRAMING_BYTES 14
 
 /* The camera code gives the error detail where it rejects, so the mapping adds none.
- * A write that the current state forbids until another request changes it is -EPERM
- * (command_rejected), not busy. */
+ * -EAGAIN (busy) is only for a state that ends by itself, the camera starting: the same
+ * request sent again later is no longer answered busy but gets its real answer. A write that
+ * the current state forbids until another request changes it is -EPERM (command_rejected). */
 static uint8_t set_result(int32_t err)
 {
     switch (err) {
@@ -19,10 +20,12 @@ static uint8_t set_result(int32_t err)
         return 0;
     case -EINVAL:
         return APISERVICE_ERROR_INVALID_VALUE;
-    case -ENODEV:
+    case -EAGAIN:
         return APISERVICE_ERROR_BUSY;
     case -EPERM:
         return APISERVICE_ERROR_COMMAND_REJECTED;
+    case -ENOTSUP:
+        return APISERVICE_ERROR_OPERATION_NOT_SUPPORTED;
     default:
         return APISERVICE_ERROR_INTERNAL_ERROR;
     }

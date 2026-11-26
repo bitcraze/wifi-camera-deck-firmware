@@ -128,16 +128,17 @@ typedef struct {
 } error_mapping_t;
 
 static const error_mapping_t k_errors[] = {
-    /* The video not started yet. */
-    { -ENODEV, APISERVICE_ERROR_BUSY, APISERVICE_ERROR_BUSY },
+    /* The camera starting ends by itself. */
+    { -EAGAIN, APISERVICE_ERROR_BUSY, APISERVICE_ERROR_BUSY },
     /* An auto mode on: only another SET ends it. A GET never answers it. */
     { -EPERM, APISERVICE_ERROR_INTERNAL_ERROR, APISERVICE_ERROR_COMMAND_REJECTED },
+    /* No sensor, or not the NT99141. */
+    { -ENOTSUP, APISERVICE_ERROR_OPERATION_NOT_SUPPORTED, APISERVICE_ERROR_OPERATION_NOT_SUPPORTED },
     /* A GET takes no value, so -EINVAL there is a fault in the firmware. */
     { -EINVAL, APISERVICE_ERROR_INTERNAL_ERROR, APISERVICE_ERROR_INVALID_VALUE },
-    /* No longer busy: nothing ends an auto mode but another request. */
+    /* None of these ends by itself, so none is busy. */
+    { -ENODEV, APISERVICE_ERROR_INTERNAL_ERROR, APISERVICE_ERROR_INTERNAL_ERROR },
     { -EBUSY, APISERVICE_ERROR_INTERNAL_ERROR, APISERVICE_ERROR_INTERNAL_ERROR },
-    /* Anything else. */
-    { -ENOTSUP, APISERVICE_ERROR_INTERNAL_ERROR, APISERVICE_ERROR_INTERNAL_ERROR },
     { -EIO, APISERVICE_ERROR_INTERNAL_ERROR, APISERVICE_ERROR_INTERNAL_ERROR },
 };
 

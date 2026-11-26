@@ -9,6 +9,11 @@ struct image_sensor_config_s;
 
 void                          camera_sensor_init(void);
 struct image_sensor_config_s *camera_sensor_scan(void);
+/* The answer of a path that needs the video, asked while the video does not run yet, with the
+ * error detail: -EAGAIN while the camera is starting, -ENOTSUP when the scan found no sensor.
+ * Every function below also returns -EAGAIN before the scan has finished, and -ENOTSUP without
+ * an NT99141. */
+int32_t                       camera_sensor_check_not_started(void);
 int32_t                       camera_sensor_set_auto_exposure(bool enable);
 int32_t                       camera_sensor_get_auto_exposure(bool *enable);
 /* The exposure in use, in microseconds. The sensor counts it in whole rows, so a set is rounded to
