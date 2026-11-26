@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define UARTRUNTIME_MAX_PAYLOAD_BYTES 64u
+#define UARTRUNTIME_MAX_PAYLOAD_BYTES 85u
 #define UARTRUNTIME_APISERVICE_HANDLE 1u
 
 typedef enum uartruntime_tx_result_t {

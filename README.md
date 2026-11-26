@@ -30,28 +30,20 @@ The default `just` target prints the available development commands.
 2. applies camera deck SDK patches from `patches/qccsdk/`,
 3. installs Python tooling with `uv sync`.
 
-## WiFi credentials
+## WiFi network
 
-Create an ignored local credentials file before building an image you want to run on hardware:
+No WiFi credentials are built into the firmware. After power on the deck has
+no network and does not join one. A client sets the network and joins it
+through the API Service, for example with `cf.wifi` in cflib:
 
-```bash
-touch config/wifi_credentials.h
-$EDITOR config/wifi_credentials.h
+```python
+scf.cf.wifi.set_credentials('your-ssid', 'your-password')
+ip = scf.cf.wifi.connect()
 ```
 
-Use this content:
-
-```c
-#pragma once
-#define CAMERA_DECK_WIFI_SSID "your-ssid"
-#define CAMERA_DECK_WIFI_PASSWORD "your-password"
-```
-
-`config/wifi_credentials.h` is ignored by git. If it is missing, the firmware builds with dummy development defaults from `config/wifi_config.h`.
-
-### Changing Wifi credentials
-
-After changing the credentials, run `just clean build` to make sure the new credentials are used in the build.
+The credentials are kept in RAM only, so they are set again after every power
+on. See [WiFi connection](docs/wifi-connection.md) for the paths and the
+states.
 
 ## Building and flashing
 
@@ -75,7 +67,7 @@ just bootload
 
 You should see a progress bar of the flashing.
 
-`just bootload` intentionally does **not** rebuild. If you changed source code, run `just build` first. When changing WiFi credentials, see [Changing WiFi credentials](#changing-wifi-credentials).
+`just bootload` intentionally does **not** rebuild. If you changed source code, run `just build` first.
 
 ### Flashing with cfloader
 
@@ -115,7 +107,7 @@ and the send sequence.
 
 ## UDP smoke test
 
-After flashing, reset/run the board normally and wait for it to connect to WiFi. The firmware listens for a UDP registration packet on port `5005`; after a client sends a packet to the board, the board streams JPEG frame fragments back to that client address and port.
+After flashing, reset/run the board normally and let a client join it to a WiFi network, see [WiFi network](#wifi-network). The firmware listens for a UDP registration packet on port `5005`; after a client sends a packet to the board, the board streams JPEG frame fragments back to that client address and port.
 
 The packet format is currently defined in `src/mjpegstreamer.c`:
 

@@ -9,10 +9,12 @@ Camera Deck.
 - Crazyflie is the Initiator; Camera Deck is the Target.
 - Bootstrap Frame Version is `1` and Bootstrap payload MTU is 8 bytes.
 - The only supported Active Link Version is `1`.
-- The Camera Deck requires and selects a Link MTU of 64 bytes, which is
+- The Camera Deck requires and selects a Link MTU of 85 bytes, which is
   sufficient for Link Management and every service advertised by this profile.
+  85 bytes fit the longest API Service request, a SET of `wifi.password` with
+  a 63-byte passphrase (81 bytes).
 - An establishment offer with no common version is rejected before considering
-  its MTU. An offer for v1 below 64 bytes is rejected as `MTU_TOO_SMALL`.
+  its MTU. An offer for v1 below 85 bytes is rejected as `MTU_TOO_SMALL`.
 
 The firmware treats this configuration as static application data. Invalid
 catalog or Link configuration fails Target initialization, propagates through
@@ -79,5 +81,5 @@ Inactive. Link Fault still requires external recovery.
 The [API Service document](common/apiservice.md) is Draft and outside
 this link-readiness change. This profile does not define an API Service specific MTU, fragmentation, or
 chunking scheme. The Link never fragments; if a service later needs a logical
-payload larger than 64 bytes, its Service Contract must define the required
+payload larger than 85 bytes, its Service Contract must define the required
 fragmentation, chunking, and reassembly.

@@ -61,7 +61,7 @@ static void test_establish_request_and_success(void)
                                                       &decoded, &ready));
     }
     TEST_ASSERT_TRUE(ready);
-    TEST_ASSERT_BYTES_EQ(((const uint8_t[]){ 0x01, 0x01, 0x01, 0x01, 0x40, 0x00 }),
+    TEST_ASSERT_BYTES_EQ(((const uint8_t[]){ 0x01, 0x01, 0x01, 0x01, 0x55, 0x00 }),
                          decoded.payload, decoded.payload_len);
 
     const uint8_t reply[] = { 0x02, 0x01, 0x00, 0x01, 0x40, 0x00 };

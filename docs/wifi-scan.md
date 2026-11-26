@@ -38,8 +38,8 @@ channel of the network for a while, which may delay the camera stream.
 
 ## Known issue: scan start rejected during a join
 
-While the deck is not connected, auto-reconnect keeps trying to join the
-configured network, and the WiFi supplicant then scans for that SSID about
+While the deck is joining a network, after `wifi.connect` and until
+`wifi.disconnect`, auto-reconnect keeps trying to join it, and the WiFi supplicant then scans for that SSID about
 once a second. Each such scan takes up to a few seconds when the network is
 not in range. The SDK rejects `wifi_mgmr_sta_scan()` while one of them runs,
 and `wifi.scan` then answers `busy` with the detail `WiFi busy, try again`.
@@ -50,7 +50,7 @@ starts during a `wifi.scan` fails (`CTRL-EVENT-SCAN-FAILED`) and is retried by
 the supplicant.
 
 The current handling is that the client sends `wifi.scan` again while it
-answers `busy`, as `wifi_scan.py` does.
+answers `busy`, as `cf.wifi.scan()` in cflib does.
 
 Alternatives, not implemented:
 
@@ -78,9 +78,16 @@ bssid:6 bytes
 ```
 
 At most 42 bytes, so that the VALUE response fits in a 64-byte API Service
-message.
+message, which leaves room below the 85-byte Link MTU.
 
 ## Example
 
+`cf.wifi.scan()` in crazyflie-lib-python runs the flow and returns the APs.
 [`examples/apiservice/wifi_scan.py`](https://github.com/bitcraze/crazyflie-lib-python/tree/master/examples/apiservice/wifi_scan.py)
-in crazyflie-lib-python runs the flow and prints the APs.
+uses it and prints them.
+
+The WiFi of the deck scans worse while the Crazyflie is connected over the
+Crazyradio, since both use the 2.4 GHz band: on hardware, with the radio on
+channel 57 (2457 MHz) and the network on WiFi channel 8, a scan found 0 or 1
+APs over the radio, and 3 to 5 over USB. See also
+[WiFi connection](wifi-connection.md) for joining a network.

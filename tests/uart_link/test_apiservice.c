@@ -1380,33 +1380,34 @@ static void test_detail_outside_a_request_is_ignored(void) {
 }
 
 static void test_long_detail_is_cut_to_the_message_limit(void) {
-    char long_detail[101];
-    char expected[61];
+    char long_detail[APISERVICE_MAX_MESSAGE_BYTES + 37u];
+    char expected[APISERVICE_ERROR_DETAIL_MAX_BYTES + 1u];
 
-    memset(long_detail, 'x', 100u);
-    long_detail[100] = '\0';
-    memset(expected, 'x', 60u);
-    expected[60] = '\0';
+    memset(long_detail, 'x', sizeof(long_detail) - 1u);
+    long_detail[sizeof(long_detail) - 1u] = '\0';
+    memset(expected, 'x', APISERVICE_ERROR_DETAIL_MAX_BYTES);
+    expected[APISERVICE_ERROR_DETAIL_MAX_BYTES] = '\0';
     apiservice_test_use_table();
     apiservice_test_error_code = APISERVICE_ERROR_BUSY;
     apiservice_test_error_detail = long_detail;
     expect_set_error_detail(0xa6, "test.error_fn", APISERVICE_VALUE_TYPE_U8,
                             (const uint8_t[]){ 7 }, 1u,
                             APISERVICE_ERROR_BUSY, expected);
-    /* The longest ERROR fits in the 64-byte message limit. */
-    TEST_ASSERT_EQ_INT(64u, 4u + strlen(expected));
+    /* The longest ERROR fills the message limit. */
+    TEST_ASSERT_EQ_INT(APISERVICE_MAX_MESSAGE_BYTES, 4u + strlen(expected));
 }
 
 static void test_detail_is_never_cut_inside_a_utf8_character(void) {
-    /* 59 ASCII bytes and a two-byte character: 61 bytes, one too many. The
-     * character is left out whole. */
-    char detail[64];
-    char expected[64];
+    /* D - 1 ASCII bytes and a two-byte character: D + 1 bytes, one too many,
+     * with D the longest detail. The character is left out whole. */
+    const size_t max = APISERVICE_ERROR_DETAIL_MAX_BYTES;
+    char detail[APISERVICE_ERROR_DETAIL_MAX_BYTES + 4u];
+    char expected[APISERVICE_ERROR_DETAIL_MAX_BYTES + 4u];
 
-    memset(detail, 'a', 59u);
-    memcpy(&detail[59], "\xc3\xa9", 3u);
-    memcpy(expected, detail, 59u);
-    expected[59] = '\0';
+    memset(detail, 'a', max - 1u);
+    memcpy(&detail[max - 1u], "\xc3\xa9", 3u);
+    memcpy(expected, detail, max - 1u);
+    expected[max - 1u] = '\0';
     apiservice_test_use_table();
     apiservice_test_error_code = APISERVICE_ERROR_BUSY;
     apiservice_test_error_detail = detail;
@@ -1414,9 +1415,9 @@ static void test_detail_is_never_cut_inside_a_utf8_character(void) {
                             (const uint8_t[]){ 7 }, 1u,
                             APISERVICE_ERROR_BUSY, expected);
 
-    /* 58 ASCII bytes and the character: 60 bytes, it fits. */
-    memset(detail, 'a', 58u);
-    memcpy(&detail[58], "\xc3\xa9", 3u);
+    /* D - 2 ASCII bytes and the character: D bytes, it fits. */
+    memset(detail, 'a', max - 2u);
+    memcpy(&detail[max - 2u], "\xc3\xa9", 3u);
     expect_set_error_detail(0xa8, "test.error_fn", APISERVICE_VALUE_TYPE_U8,
                             (const uint8_t[]){ 7 }, 1u,
                             APISERVICE_ERROR_BUSY, detail);

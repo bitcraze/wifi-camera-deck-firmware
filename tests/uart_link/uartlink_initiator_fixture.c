@@ -155,7 +155,7 @@ int uartlink_initiator_fixture_make_establish(
     uint8_t *out, size_t out_capacity, size_t *out_len)
 {
     return uartlink_initiator_fixture_make_establish_with(
-        fixture, UARTLINK_LINK_VERSION_1, UARTLINK_LINK_VERSION_1, 64u,
+        fixture, UARTLINK_LINK_VERSION_1, UARTLINK_LINK_VERSION_1, 85u,
         out, out_capacity, out_len);
 }
 

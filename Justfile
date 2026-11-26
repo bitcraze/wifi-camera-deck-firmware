@@ -49,7 +49,7 @@ test:
 test-uart-link:
     @tests/uart_link/run_tests.sh
 
-# Run host tests for the WiFi scan list
+# Run host tests for the WiFi scan list and connection state
 test-wifi:
     @tests/wifi/run_tests.sh
 

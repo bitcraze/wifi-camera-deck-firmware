@@ -9,7 +9,7 @@
 
 /* Longest detail that fits in an ERROR response: the message limit minus the
  * kind, request id, error code and detail length bytes. */
-#define APISERVICE_ERROR_DETAIL_MAX_BYTES 60u
+#define APISERVICE_ERROR_DETAIL_MAX_BYTES 81u
 
 /**
  * @brief Start a request: clear the detail and accept a new one.

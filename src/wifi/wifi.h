@@ -4,20 +4,33 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define WIFI_NETWORK_NAME_MAX_LEN 32
-
 struct netif;
 
 void wifi_init(void);
 void wifi_start(void);
 bool wifi_get_connected(void);
 bool wifi_get_network_ready(void);
-int32_t wifi_set_auto_reconnect(bool enable);
-int32_t wifi_get_auto_reconnect(bool *enable);
-/* Stores the network and starts joining it. */
-int32_t wifi_set_network(const char *name, const char *password);
-/* The network the deck is set to join, which it isn't necessarily on. */
-int32_t wifi_get_network_name(char *name, size_t size);
+/* Stores the SSID of the network to join, 1 to 32 bytes. -EINVAL otherwise. */
+int32_t wifi_set_ssid(const uint8_t *ssid, size_t len);
+/* The stored SSID, empty until set. size is at least 32. */
+int32_t wifi_get_ssid(uint8_t *ssid, size_t size, size_t *len);
+/* Stores the passphrase, not NUL-terminated: len 0 for an open network, or
+ * 8 to 63. -EINVAL otherwise. It is kept in RAM only and never read back. */
+int32_t wifi_set_password(const char *password, size_t len);
+/* Joins the stored network, leaving the current one, and keeps rejoining
+ * after a loss. Returns once the join has started; the progress is notified
+ * on wifi.state and wifi.fail_reason. -ENOENT if no SSID is set, -EAGAIN if
+ * the WiFi is not started yet, -EIO if the SDK refused the join. */
+int32_t wifi_connect(void);
+/* Leaves the network and stops rejoining. */
+int32_t wifi_disconnect(void);
+/* A wifi_conn_state_t value from wifi_conn.h. */
+int32_t wifi_get_state(uint8_t *state);
+/* A wifi_conn_fail_reason_t value from wifi_conn.h. */
+int32_t wifi_get_fail_reason(uint8_t *reason);
+/* The IPv4 address, netmask, gateway and DNS server, 4 bytes each in network
+ * byte order. All 0 without an address. */
+int32_t wifi_get_ip_info(uint8_t ip[4], uint8_t netmask[4], uint8_t gateway[4], uint8_t dns[4]);
 /* Starts a scan for APs. -EBUSY if a scan is running, -EAGAIN if the WiFi
  * could not start it now, for example during the scan of a join. The scan
  * state is notified on the path wifi.scan_state. */

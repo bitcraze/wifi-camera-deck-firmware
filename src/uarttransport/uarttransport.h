@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define UARTTRANSPORT_MAX_PACKET_BYTES 72u
+#define UARTTRANSPORT_MAX_PACKET_BYTES 93u
 #define UARTTRANSPORT_TX_QUEUE_SLOTS 4u
 
 typedef enum uarttransport_rx_fault_t {

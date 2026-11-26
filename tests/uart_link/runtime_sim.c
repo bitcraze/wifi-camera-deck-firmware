@@ -120,10 +120,9 @@ uint8_t establish_and_discover_apiservice(uartlink_initiator_fixture_t *fixture,
                                        uartruntime_core_t *runtime,
                                        fake_transport_t *transport)
 {
-    /* 64 is what the fixture offers by default and what the Crazyflie
-     * negotiates. */
+    /* The camera profile MTU, which the Crazyflie offers and negotiates. */
     return establish_and_discover_apiservice_with_mtu(fixture, runtime, transport,
-                                                   64u);
+                                                   UARTRUNTIME_MAX_PAYLOAD_BYTES);
 }
 
 void grant_target_tx_credit(uartlink_initiator_fixture_t *fixture,

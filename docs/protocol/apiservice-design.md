@@ -553,11 +553,11 @@ together with the request. It does not pass the size of its own buffer, which
 is larger. A response that the API Service writes then always fits in one
 Link unit, so the send is never refused because of its size.
 
-The Crazyflie negotiates a payload of 64 bytes. A request or a response is
-then at most 64 bytes.
+The Crazyflie negotiates a payload of 85 bytes. A request or a response is
+then at most 85 bytes.
 
 The request buffer and the response buffer of the API Service are
-`APISERVICE_MAX_MESSAGE_BYTES` (64) bytes. `apiservice_submit_request()`
+`APISERVICE_MAX_MESSAGE_BYTES` (85) bytes. `apiservice_submit_request()`
 limits the response capacity to that size. The runtime never negotiates a
 payload larger than `UARTRUNTIME_MAX_PAYLOAD_BYTES`, and a `_Static_assert` in
 `uartruntime_core.c` checks that this is not larger than
@@ -903,8 +903,8 @@ if (streaming) {
 ```
 
 - The text is formatted like `printf()` into one buffer of
-  `APISERVICE_ERROR_DETAIL_MAX_BYTES` (60) bytes, which is what fits in an
-  `ERROR` with the 64-byte message limit. Longer text is cut, and never inside a
+  `APISERVICE_ERROR_DETAIL_MAX_BYTES` (81) bytes, which is what fits in an
+  `ERROR` with the 85-byte message limit. Longer text is cut, and never inside a
   UTF-8 character.
 - After the cut, `apiservice_error_detail()` checks the text with
   [`apiservice_string_is_valid()`](#string-validation). Text that fails, for
@@ -1456,7 +1456,7 @@ and host tests:
 | Every request that the Link delivers fits in the request buffer | Compile time | `_Static_assert` in `uartruntime_core.c` that `UARTRUNTIME_MAX_PAYLOAD_BYTES` is not larger than `APISERVICE_MAX_MESSAGE_BYTES` |
 | The longest error detail fills an `ERROR` response with the message limit | Compile time | `_Static_assert` in `apiservice.c` that `APISERVICE_ERROR_DETAIL_MAX_BYTES` is `APISERVICE_MAX_MESSAGE_BYTES` minus the four bytes before the detail |
 | The [error detail](#error-detail) is sent with the error of a get or set function, is ignored on success and outside a request, and is cleared per request | Host test | Get and set functions that set a detail and return an error code or `0` |
-| The error detail is cut to 60 bytes and to the response capacity, never inside a UTF-8 character | Host test | Long details, with multi-byte characters at the cut, and responses with a small capacity |
+| The error detail is cut to 81 bytes and to the response capacity, never inside a UTF-8 character | Host test | Long details, with multi-byte characters at the cut, and responses with a small capacity |
 | [String validation](#string-validation) accepts well-formed UTF-8 and rejects NUL, stray and truncated sequences, overlong encodings, surrogates and code points above U+10FFFF | Host test | A table of valid and invalid byte sequences, including the boundary code points |
 | An invalid string gives the specified result in each direction | Host test | `SET` value and `CMD` argument, `GET` and `CMD` result, `NOTIFY` and `ERROR.detail` |
 

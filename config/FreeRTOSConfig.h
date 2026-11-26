@@ -81,7 +81,7 @@
 
 /* Software timer definitions. */
 #define configUSE_TIMERS             1
-#define configTIMER_QUEUE_LENGTH     4
+#define configTIMER_QUEUE_LENGTH     8
 #define configTIMER_TASK_STACK_DEPTH (1024)
 
 /* Set the following definitions to 1 to include the API function, or zero

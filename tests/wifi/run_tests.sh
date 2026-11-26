@@ -13,3 +13,11 @@ cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -o "$workspace/test_wifi_scan"
 
 "$workspace/test_wifi_scan"
+
+cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+    -Isrc/wifi \
+    tests/wifi/test_wifi_conn.c \
+    src/wifi/wifi_conn.c \
+    -o "$workspace/test_wifi_conn"
+
+"$workspace/test_wifi_conn"

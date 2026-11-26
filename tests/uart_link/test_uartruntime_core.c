@@ -318,8 +318,9 @@ static void test_console_session_reset_resends_only_unaccepted_data(void)
 
 static void test_console_event_work_is_bounded(void)
 {
-    uint8_t storage[512];
-    uint8_t bytes[512] = {0};
+    /* Eight full console frames. */
+    uint8_t storage[1024];
+    uint8_t bytes[8u * UARTRUNTIME_MAX_PAYLOAD_BYTES] = {0};
     consoleservice_spool_t spool;
     uartruntime_core_t runtime;
     fake_transport_t transport = {0};
@@ -341,7 +342,8 @@ static void test_console_event_work_is_bounded(void)
     consoleservice_write_spool(&spool, bytes, sizeof(bytes));
     uartruntime_core_process(&runtime);
     TEST_ASSERT_EQ_INT(4u, transport.count);
-    TEST_ASSERT_EQ_INT(256u, consoleservice_get_spool_pending_size(&spool));
+    TEST_ASSERT_EQ_INT(4u * UARTRUNTIME_MAX_PAYLOAD_BYTES,
+                       consoleservice_get_spool_pending_size(&spool));
     uartruntime_core_process(&runtime);
     TEST_ASSERT_EQ_INT(8u, transport.count);
     TEST_ASSERT_EQ_INT(0u, consoleservice_get_spool_pending_size(&spool));
@@ -439,7 +441,7 @@ static void test_apiservice_request_is_handed_over_and_rx_slot_retained(
                        g_apiservice_mock.request_len);
     TEST_ASSERT_BYTES_EQ(k_apiservice_request, g_apiservice_mock.request,
                          sizeof(k_apiservice_request));
-    TEST_ASSERT_EQ_INT(64u, g_apiservice_mock.response_capacity);
+    TEST_ASSERT_EQ_INT(UARTRUNTIME_MAX_PAYLOAD_BYTES, g_apiservice_mock.response_capacity);
 
     /* Until the response arrives, nothing is sent and the RX slot is kept. */
     transport.try_busy = false;

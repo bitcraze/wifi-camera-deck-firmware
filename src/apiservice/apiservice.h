@@ -18,7 +18,7 @@
 /* Size of the request buffer and of the response buffer of the API Service task.
  * A request or a response is at most one Link unit, and the deck never
  * negotiates a payload larger than this. */
-#define APISERVICE_MAX_MESSAGE_BYTES 64u
+#define APISERVICE_MAX_MESSAGE_BYTES 85u
 
 /* Registration macros. Use one of these at file scope to register a state
  * or a command. */
@@ -73,7 +73,7 @@
  * error code.
  * The text is sent as the detail of the ERROR response, so the client can
  * show why the request failed. It is formatted like printf() and cut to
- * fit in the response (60 bytes with the 64-byte message limit), never
+ * fit in the response (81 bytes with the 85-byte message limit), never
  * inside a UTF-8 character.
  *
  * The detail is cleared before each request. It is ignored when the function
