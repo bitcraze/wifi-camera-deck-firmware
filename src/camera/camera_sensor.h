@@ -12,7 +12,7 @@ struct image_sensor_config_s *camera_sensor_scan(void);
 int32_t                       camera_sensor_set_auto_exposure(bool enable);
 int32_t                       camera_sensor_get_auto_exposure(bool *enable);
 /* The exposure in use, in microseconds. The sensor counts it in whole rows, so a set is rounded to
- * the nearest row, at least one, and a get returns what was applied. Setting it returns -EBUSY
+ * the nearest row, at least one, and a get returns what was applied. Setting it returns -EPERM
  * while auto exposure is on, and -EINVAL above 800 ms. */
 int32_t                       camera_sensor_set_exposure(uint32_t us);
 int32_t                       camera_sensor_get_exposure(uint32_t *us);
@@ -34,7 +34,7 @@ int32_t                       camera_sensor_get_max_frame_rate(uint16_t *fps);
 int32_t                       camera_sensor_get_frame_rate(uint16_t *fps);
 int32_t                       camera_sensor_set_auto_white_balance(bool enable);
 int32_t                       camera_sensor_get_auto_white_balance(bool *enable);
-/* Raw 10-bit gains, relative to green (reset value 0x100). Setting one returns -EBUSY
+/* Raw 10-bit gains, relative to green (reset value 0x100). Setting one returns -EPERM
  * while auto white balance is on, and -EINVAL above 0x3FF. */
 int32_t                       camera_sensor_set_red_gain(uint16_t gain);
 int32_t                       camera_sensor_get_red_gain(uint16_t *gain);

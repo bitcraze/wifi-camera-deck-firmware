@@ -9,7 +9,9 @@
 
 #define FRAMING_BYTES 14
 
-/* The camera code gives the error detail where it rejects, so the mapping adds none. */
+/* The camera code gives the error detail where it rejects, so the mapping adds none.
+ * A write that the current state forbids until another request changes it is -EPERM
+ * (command_rejected), not busy. */
 static uint8_t set_result(int32_t err)
 {
     switch (err) {
@@ -17,18 +19,20 @@ static uint8_t set_result(int32_t err)
         return 0;
     case -EINVAL:
         return APISERVICE_ERROR_INVALID_VALUE;
-    case -EBUSY:
     case -ENODEV:
         return APISERVICE_ERROR_BUSY;
+    case -EPERM:
+        return APISERVICE_ERROR_COMMAND_REJECTED;
     default:
         return APISERVICE_ERROR_INTERNAL_ERROR;
     }
 }
 
-/* A get takes no value from the client, so -EINVAL there is a fault in the firmware. */
+/* A get takes no value from the client and changes nothing, so -EINVAL or -EPERM there is a
+ * fault in the firmware. */
 static uint8_t get_result(int32_t err)
 {
-    return err == -EINVAL ? APISERVICE_ERROR_INTERNAL_ERROR : set_result(err);
+    return err == -EINVAL || err == -EPERM ? APISERVICE_ERROR_INTERNAL_ERROR : set_result(err);
 }
 
 static uint8_t get_color(const void *ctx, apiservice_value_t *out)

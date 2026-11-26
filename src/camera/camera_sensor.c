@@ -401,7 +401,7 @@ int32_t camera_sensor_set_exposure(uint32_t us)
     }
     if (auto_exposure) {
         apiservice_error_detail("auto exposure is on, turn it off first");
-        return -EBUSY;
+        return -EPERM;
     }
     err = sensor_read_pair(NT99141_REG_LINE_TOTAL_H, &line_total);
     if (err != 0) {
@@ -571,7 +571,7 @@ static int32_t nt99141_set_wb_gain(uint16_t reg_h, uint16_t gain)
     }
     if (auto_white_balance) {
         apiservice_error_detail("auto white balance is on, turn it off first");
-        return -EBUSY;
+        return -EPERM;
     }
     const struct image_sensor_command_s regs[] = {
         { reg_h, gain >> 8 },
