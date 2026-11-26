@@ -876,8 +876,10 @@ namespaces, see [API Service Data Model](common/apiservice.md#api-service-data-m
 - A path may be registered both as a state and as a command. `CMD` then runs
   the command, and `GET`, `SET` and `NOTIFY` use the state.
 
-`operation_not_supported` is therefore only sent for states: `GET` on a
-write-only state and `SET` on a read-only state.
+The handlers therefore only send `operation_not_supported` for states: `GET`
+on a write-only state and `SET` on a read-only state. A get or set function may
+also return it, when the target lacks what the path needs, see
+[Guidelines for implementing get and set functions](#guidelines-for-implementing-get-and-set-functions).
 
 The response kind on success is given by the command entry, not chosen by the
 command function: a command with a result type always answers `VALUE`, and a
@@ -901,7 +903,7 @@ request failed. A get, set or command function sets it by calling
 ```c
 if (streaming) {
     apiservice_error_detail("stop the stream before changing resolution");
-    return APISERVICE_ERROR_BUSY;
+    return APISERVICE_ERROR_COMMAND_REJECTED;
 }
 ```
 
@@ -2248,8 +2250,15 @@ firmware. The two paths are examples and are not registered in version `0.0`.
   | Error code | Get function | Set function | Use |
   | --- | --- | --- | --- |
   | `APISERVICE_ERROR_INVALID_VALUE` | No | Yes | The value is not acceptable for this path, for example out of range |
-  | `APISERVICE_ERROR_BUSY` | Yes | Yes | The value cannot be read or written right now |
+  | `APISERVICE_ERROR_COMMAND_REJECTED` | No | Yes | The current state forbids the write until something else changes, for example a manual exposure while auto exposure is on |
+  | `APISERVICE_ERROR_OPERATION_NOT_SUPPORTED` | Yes | Yes | The target lacks what the path needs, for example no camera sensor was found |
+  | `APISERVICE_ERROR_BUSY` | Yes | Yes | Only for a state that ends by itself, for example the camera starting: the same request sent again later is no longer answered busy but gets its real answer, possibly an error |
   | `APISERVICE_ERROR_INTERNAL_ERROR` | Yes | Yes | Something went wrong in the firmware |
+
+  `busy` is transient only. The API storage of the Crazyflie retries a
+  request answered `busy` unchanged, so a state that only another request can
+  end is `APISERVICE_ERROR_COMMAND_REJECTED`, never `APISERVICE_ERROR_BUSY`.
+  See [Error codes](common/apiservice.md#error-codes).
 
   A function must not return any other error code. The other codes describe
   faults in the request, which the handlers find before they call the function.
@@ -2271,9 +2280,11 @@ firmware. The two paths are examples and are not registered in version `0.0`.
   write has succeeded.
 - A function runs in the [API Service task](#the-api-service-task), not in the UART
   runtime, and may block, for example on a blocking I2C transfer, a mutex or
-  a queue. A function that blocks should use a timeout on each blocking call
-  and return `APISERVICE_ERROR_BUSY` or
-  `APISERVICE_ERROR_INTERNAL_ERROR` when it runs out. The API Service
+  a queue. A function that blocks should use a timeout on each blocking call.
+  When it runs out, the function returns `APISERVICE_ERROR_BUSY` only if it
+  waited for something that is released soon by itself, for example a lock
+  that another task holds for a short time. A device that does not answer is
+  `APISERVICE_ERROR_INTERNAL_ERROR`. The API Service
   does not enforce a time limit. A function that never returns stops the
   API Service, see [A function that does not return](#a-function-that-does-not-return).
 - While a function runs, the client waits for the response, and no other
@@ -2368,7 +2379,7 @@ registers is decided separately.
   | Error code | Use |
   | --- | --- |
   | `APISERVICE_ERROR_COMMAND_REJECTED` | The command cannot be run in the current state, for example while the stream is running |
-  | `APISERVICE_ERROR_BUSY` | The command cannot be run right now, but may succeed if it is sent again later |
+  | `APISERVICE_ERROR_BUSY` | The command cannot be run yet, for a reason that ends by itself: the same command sent again later is no longer answered busy but gets its real answer, possibly an error |
   | `APISERVICE_ERROR_INVALID_VALUE` | The argument is not acceptable for this command, for example out of range |
   | `APISERVICE_ERROR_INTERNAL_ERROR` | Something went wrong in the firmware |
 
