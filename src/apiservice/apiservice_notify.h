@@ -1,3 +1,6 @@
+/* The design in docs/protocol/apiservice-design.md decides the implementation
+ * of this file. Make sure code and document are in sync. */
+
 #pragma once
 
 /* The pending notifications of the API Service: one flag per state entry, set
