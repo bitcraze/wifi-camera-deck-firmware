@@ -11,10 +11,27 @@ void                          camera_sensor_init(void);
 struct image_sensor_config_s *camera_sensor_scan(void);
 int32_t                       camera_sensor_set_auto_exposure(bool enable);
 int32_t                       camera_sensor_get_auto_exposure(bool *enable);
-/* The exposure in use. Setting it returns -EBUSY while auto exposure is on, and -EINVAL when a
- * frame would take longer than 800 ms at the current line length. */
-int32_t                       camera_sensor_set_exposure(uint16_t rows);
-int32_t                       camera_sensor_get_exposure(uint16_t *rows);
+/* The exposure in use, in microseconds. The sensor counts it in whole rows, so a set is rounded to
+ * the nearest row, at least one, and a get returns what was applied. Setting it returns -EBUSY
+ * while auto exposure is on, and -EINVAL above 800 ms. */
+int32_t                       camera_sensor_set_exposure(uint32_t us);
+int32_t                       camera_sensor_get_exposure(uint32_t *us);
+int32_t                       camera_sensor_set_anti_flicker(bool enable);
+int32_t                       camera_sensor_get_anti_flicker(bool *enable);
+/* 50 or 60 Hz, -EINVAL otherwise. Only anti-flicker uses it; it can be set while that is off. */
+int32_t                       camera_sensor_set_mains_frequency(uint8_t hz);
+int32_t                       camera_sensor_get_mains_frequency(uint8_t *hz);
+/* By the datasheet, one flicker period then is the shortest exposure that auto exposure picks. */
+int32_t                       camera_sensor_set_anti_flicker_force_min(bool enable);
+int32_t                       camera_sensor_get_anti_flicker_force_min(bool *enable);
+/* A ceiling on the sensor's frame rate, in frames per second. The sensor runs slower when the
+ * framing can't go that fast or the exposure is longer than a frame, so a high value means no
+ * ceiling. A get returns the ceiling that was set. */
+int32_t                       camera_sensor_set_max_frame_rate(uint16_t fps);
+int32_t                       camera_sensor_get_max_frame_rate(uint16_t *fps);
+/* The frame rate the sensor runs at, to the nearest frame per second, worked out from its line
+ * length, frame length and exposure. */
+int32_t                       camera_sensor_get_frame_rate(uint16_t *fps);
 int32_t                       camera_sensor_set_auto_white_balance(bool enable);
 int32_t                       camera_sensor_get_auto_white_balance(bool *enable);
 /* Raw 10-bit gains, relative to green (reset value 0x100). Setting one returns -EBUSY
@@ -24,8 +41,9 @@ int32_t                       camera_sensor_get_red_gain(uint16_t *gain);
 int32_t                       camera_sensor_set_blue_gain(uint16_t gain);
 int32_t                       camera_sensor_get_blue_gain(uint16_t *gain);
 
-/* Crop, skipping, binning and scaling are set together. -EINVAL if the sensor can't do it, or if
- * the manual exposure would make a frame longer than 800 ms at the new line length.
+/* Crop, skipping, binning and scaling are set together. -EINVAL if the sensor can't do it.
+ * A manual exposure keeps its time, rounded to the rows of the new framing, so the exposure that
+ * a get returns can shift by up to half a row.
  * The sensor then sends line_count lines of line_width pixels with line_total clocks per line
  * (HTS). The picture starts at pixel line_offset of each line and is the first lines of the
  * frame. */

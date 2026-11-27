@@ -4,6 +4,9 @@ This document describes how the [API Service](common/apiservice.md)
 is implemented in the Camera Deck firmware, from an incoming Link unit to the
 functions that a path refers to.
 
+This document decides the implementation of the files in
+[src/apiservice/](../../src/apiservice/). Make sure code and document are in sync.
+
 Schema Modules are out of scope for now. The only exception is that
 `meta.schema_modules` is provided and returns an empty table, see
 [The `meta.schema_modules` entry](#the-metaschema_modules-entry).
@@ -975,8 +978,8 @@ static uint8_t set_resolution(void *ctx, const apiservice_value_t *in)
   past `APISERVICE_NOTIFY_MAX_ENTRIES` are counted in
   `apiservice_notify_get_ignored()`. They are not printed.
 - A `SET` does not notify its own path: its `OK` confirms the value. A set
-  function that changes other paths, or stores another value than the one it
-  received, notifies them. Their `NOTIFY` messages are sent after the `OK`.
+  function that changes other paths, should notify.
+- A `SET` that stores another value than was requested, may notify.
 - A command function that changes states notifies them, as a set function
   does. Their `NOTIFY` messages are sent after the `OK` or `VALUE` of the
   `CMD`. A command is never notified: `apiservice_notify()` only looks in the

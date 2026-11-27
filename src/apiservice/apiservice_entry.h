@@ -1,3 +1,6 @@
+/* The design in docs/protocol/apiservice-design.md decides the implementation
+ * of this file. Make sure code and document are in sync. */
+
 #pragma once
 
 /* The entries of the entry tables. A state entry is a path with what can be

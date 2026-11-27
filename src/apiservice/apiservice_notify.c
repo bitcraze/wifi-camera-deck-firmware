@@ -1,3 +1,6 @@
+/* The design in docs/protocol/apiservice-design.md decides the implementation
+ * of this file. Make sure code and document are in sync. */
+
 #include "apiservice_notify.h"
 #include "apiservice_protocol.h"
 #include "apiservice_registry.h"

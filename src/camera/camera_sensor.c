@@ -27,6 +27,15 @@
 #define NT99141_REG_ACTIVATE       0x3060
 #define NT99141_ACTIVATE_LOAD      0x01
 
+#define NT99141_REG_AE_CONTROL_0   0x32BB
+#define NT99141_ANTI_FLICKER_EN    0x04
+#define NT99141_ANTI_FLICKER_MIN   0x08
+/* The anti-flicker base has 10 bits: the top two bits of the first register, then the second. */
+#define NT99141_REG_AE_CONTROL_1   0x32C7
+#define NT99141_FLICKER_BASE_H     0xC0
+#define NT99141_REG_FLICKER_BASE_L 0x32C8
+#define NT99141_FLICKER_BASE_MAX   0x3FF
+
 #define NT99141_REG_X_START_H      0x3002
 #define NT99141_REG_Y_START_H      0x3004
 #define NT99141_REG_X_END_H        0x3006
@@ -54,9 +63,14 @@
 /* The init table's line total. Lines of 416 and 128 pixels sent with it carried two output rows
  * or none (640 and wider were fine), so narrower lines get the sent width plus this blanking. */
 #define NT99141_LINE_TOTAL_DEFAULT 1660
-/* Frames longer than this make a change that restarts the video wait longer than an API request
- * may take. */
-#define NT99141_FRAME_MAX_MS       800
+/* A longer exposure stretches the frame so far that a change that restarts the video waits
+ * longer than an API request may take. */
+#define NT99141_EXPOSURE_MAX_US    800000U
+/* The init table's empty rows after the picture. */
+#define NT99141_FRAME_BLANK_ROWS   18
+/* At 1 frame per second, a change that restarts the video waits longer than an API request may
+ * take. */
+#define NT99141_FRAME_RATE_MIN     2
 #define NT99141_LONG_LINE_MIN_X    640
 #define NT99141_SHORT_LINE_BLANK   236
 /* Lines shorter than this came out as a flat gray picture, so the sensor reads a wider window
@@ -88,6 +102,15 @@ static enum camera_sensor s_sensor = SENSOR_UNKNOWN;
 static uint16_t s_pad_left;
 static uint16_t s_pad_right;
 static uint16_t s_pad_bottom;
+
+/* The manual exposure as it was last set. */
+static uint32_t s_exposure_us;
+
+/* The init table's anti-flicker base is for 50 Hz. */
+static uint8_t s_mains_hz = 50;
+
+/* The highest value, so no ceiling. */
+static uint16_t s_max_frame_rate = UINT16_MAX;
 
 /* Guards i2c0 and the sensor's registers. */
 static SemaphoreHandle_t s_sensor_lock;
@@ -283,19 +306,82 @@ static uint16_t nt99141_line_in_width(const camera_framing_t *framing)
     return framing->crop.width / cols_in < min_x ? min_x : framing->crop.width / cols_in;
 }
 
-/* Anti-flicker (0x32C7/C8) still assumes the default line total. */
 static uint16_t nt99141_line_total(uint16_t sent_x)
 {
     return sent_x < NT99141_LONG_LINE_MIN_X ? sent_x + NT99141_SHORT_LINE_BLANK : NT99141_LINE_TOTAL_DEFAULT;
 }
 
-static uint32_t nt99141_max_exposure(uint16_t line_total)
+/* Pixels per second. pixel_clock is the DVP clock, two clocks per pixel. */
+static uint32_t nt99141_pixel_rate(void)
 {
-    /* pixel_clock is the DVP clock, two clocks per pixel. */
-    return NT99141_FRAME_MAX_MS * (s_sensor_config->pixel_clock / 2 / 1000) / line_total;
+    return s_sensor_config->pixel_clock / 2;
 }
 
-int32_t camera_sensor_set_exposure(uint16_t rows)
+/* The exposure register counts rows of line_total pixels. By the datasheet the sensor exposes
+ * for one row more than its value. Gives the nearest value the register can hold. */
+static uint16_t nt99141_exposure_to_reg(uint32_t us, uint16_t line_total)
+{
+    const uint64_t row  = (uint64_t)line_total * 1000000;
+    const uint64_t rows = ((uint64_t)us * nt99141_pixel_rate() + row / 2) / row;
+    const uint64_t reg  = rows > 0 ? rows - 1 : 0;
+
+    return reg > UINT16_MAX ? UINT16_MAX : reg;
+}
+
+static uint32_t nt99141_exposure_from_reg(uint16_t reg, uint16_t line_total)
+{
+    const uint32_t rate = nt99141_pixel_rate();
+
+    return (((uint64_t)reg + 1) * line_total * 1000000 + rate / 2) / rate;
+}
+
+/* The register value that keeps a manual exposure's time when the line total changes. It is
+ * counted from the time last set while the register still holds that, so that a time isn't
+ * rounded a second time. */
+static uint16_t nt99141_exposure_at_line_total(uint16_t reg, uint16_t line_total, uint16_t new_line_total)
+{
+    if (nt99141_exposure_to_reg(s_exposure_us, line_total) != reg) {
+        s_exposure_us = nt99141_exposure_from_reg(reg, line_total);
+    }
+    return nt99141_exposure_to_reg(s_exposure_us, new_line_total);
+}
+
+/* Rows per frame for a ceiling on the frame rate, rounded up so that the rate stays under it.
+ * Never fewer than the rows the sensor sends plus the empty ones, so a ceiling the framing can't
+ * reach gives the shortest frame. */
+static uint16_t nt99141_frame_lines(uint16_t max_frame_rate, uint16_t line_total, uint16_t sent_y)
+{
+    const uint32_t per_row = (uint32_t)max_frame_rate * line_total;
+    const uint32_t rows    = (nt99141_pixel_rate() + per_row - 1) / per_row;
+    const uint32_t min     = (uint32_t)sent_y + NT99141_FRAME_BLANK_ROWS;
+
+    return rows < min ? min : rows > UINT16_MAX ? UINT16_MAX : rows;
+}
+
+/* The sensor takes the flicker period as a number of rows, so it depends on the line total. */
+static int32_t nt99141_set_flicker_base(uint16_t line_total, uint8_t mains_hz)
+{
+    /* Lights flicker at twice the mains frequency. */
+    const uint32_t divisor = 2U * mains_hz * line_total;
+    const uint32_t rows    = (nt99141_pixel_rate() + divisor / 2) / divisor;
+    const uint16_t base    = rows > NT99141_FLICKER_BASE_MAX ? NT99141_FLICKER_BASE_MAX : rows;
+    uint8_t        control;
+    int32_t        err;
+
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    err = sensor_read_reg(NT99141_REG_AE_CONTROL_1, &control);
+    if (err == 0) {
+        control = (control & ~NT99141_FLICKER_BASE_H) | ((base >> 2) & NT99141_FLICKER_BASE_H);
+        err     = sensor_write_reg(NT99141_REG_AE_CONTROL_1, control);
+    }
+    if (err == 0) {
+        err = sensor_write_reg(NT99141_REG_FLICKER_BASE_L, base & 0xFF);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
+int32_t camera_sensor_set_exposure(uint32_t us)
 {
     bool     auto_exposure;
     uint16_t line_total;
@@ -303,6 +389,10 @@ int32_t camera_sensor_set_exposure(uint16_t rows)
 
     if (s_sensor != SENSOR_NT99141) {
         return -ENOTSUP;
+    }
+    if (us > NT99141_EXPOSURE_MAX_US) {
+        apiservice_error_detail("exposure max %u us", NT99141_EXPOSURE_MAX_US);
+        return -EINVAL;
     }
     /* Checked under its own lock: auto exposure switched on before the write still overwrites the value. */
     err = camera_sensor_get_auto_exposure(&auto_exposure);
@@ -317,28 +407,126 @@ int32_t camera_sensor_set_exposure(uint16_t rows)
     if (err != 0) {
         return err;
     }
-    const uint32_t max_rows = nt99141_max_exposure(line_total);
-    if (rows > max_rows) {
-        apiservice_error_detail("exposure %u > max %lu (%u ms) at this framing", rows, (unsigned long)max_rows,
-                                NT99141_FRAME_MAX_MS);
-        return -EINVAL;
-    }
+    const uint16_t reg = nt99141_exposure_to_reg(us, line_total);
     const struct image_sensor_command_s regs[] = {
-        { NT99141_REG_EXPOSURE_H, rows >> 8 },
-        { NT99141_REG_EXPOSURE_L, rows & 0xFF },
+        { NT99141_REG_EXPOSURE_H, reg >> 8 },
+        { NT99141_REG_EXPOSURE_L, reg & 0xFF },
     };
-    return sensor_write_latched(regs, sizeof(regs) / sizeof(regs[0]));
+    err = sensor_write_latched(regs, sizeof(regs) / sizeof(regs[0]));
+    if (err == 0) {
+        s_exposure_us = us;
+    }
+    return err;
 }
 
-int32_t camera_sensor_get_exposure(uint16_t *rows)
+int32_t camera_sensor_get_exposure(uint32_t *us)
 {
-    if (rows == NULL) {
+    uint16_t reg;
+    uint16_t line_total;
+    int32_t  err;
+
+    if (us == NULL) {
         return -EINVAL;
     }
     if (s_sensor != SENSOR_NT99141) {
         return -ENOTSUP;
     }
-    return sensor_read_pair(NT99141_REG_EXPOSURE_H, rows);
+    err = sensor_read_pair(NT99141_REG_EXPOSURE_H, &reg);
+    if (err == 0) {
+        err = sensor_read_pair(NT99141_REG_LINE_TOTAL_H, &line_total);
+    }
+    if (err == 0) {
+        *us = nt99141_exposure_from_reg(reg, line_total);
+    }
+    return err;
+}
+
+int32_t camera_sensor_set_anti_flicker(bool enable)
+{
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    return sensor_write_masked(NT99141_REG_AE_CONTROL_0, NT99141_ANTI_FLICKER_EN,
+                               enable ? NT99141_ANTI_FLICKER_EN : 0);
+}
+
+int32_t camera_sensor_get_anti_flicker(bool *enable)
+{
+    uint8_t anti_flicker_en;
+    int32_t err;
+
+    if (enable == NULL) {
+        return -EINVAL;
+    }
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    err = sensor_read_masked(NT99141_REG_AE_CONTROL_0, NT99141_ANTI_FLICKER_EN, &anti_flicker_en);
+    if (err == 0) {
+        *enable = anti_flicker_en != 0;
+    }
+    return err;
+}
+
+int32_t camera_sensor_set_mains_frequency(uint8_t hz)
+{
+    uint16_t line_total;
+    int32_t  err;
+
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    if (hz != 50 && hz != 60) {
+        apiservice_error_detail("mains frequency must be 50 or 60");
+        return -EINVAL;
+    }
+    err = sensor_read_pair(NT99141_REG_LINE_TOTAL_H, &line_total);
+    if (err == 0) {
+        err = nt99141_set_flicker_base(line_total, hz);
+    }
+    if (err == 0) {
+        s_mains_hz = hz;
+    }
+    return err;
+}
+
+int32_t camera_sensor_get_mains_frequency(uint8_t *hz)
+{
+    if (hz == NULL) {
+        return -EINVAL;
+    }
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    *hz = s_mains_hz;
+    return 0;
+}
+
+int32_t camera_sensor_set_anti_flicker_force_min(bool enable)
+{
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    return sensor_write_masked(NT99141_REG_AE_CONTROL_0, NT99141_ANTI_FLICKER_MIN,
+                               enable ? NT99141_ANTI_FLICKER_MIN : 0);
+}
+
+int32_t camera_sensor_get_anti_flicker_force_min(bool *enable)
+{
+    uint8_t force_min;
+    int32_t err;
+
+    if (enable == NULL) {
+        return -EINVAL;
+    }
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    err = sensor_read_masked(NT99141_REG_AE_CONTROL_0, NT99141_ANTI_FLICKER_MIN, &force_min);
+    if (err == 0) {
+        *enable = force_min != 0;
+    }
+    return err;
 }
 
 int32_t camera_sensor_set_auto_white_balance(bool enable)
@@ -440,12 +628,73 @@ int32_t camera_sensor_get_blue_gain(uint16_t *gain)
     return nt99141_get_wb_gain(NT99141_REG_WB_GAIN_B_H, gain);
 }
 
-int32_t camera_sensor_check_framing(const camera_framing_t *framing)
+int32_t camera_sensor_set_max_frame_rate(uint16_t fps)
 {
-    bool     auto_exposure;
-    uint16_t exposure;
+    uint16_t line_total;
+    uint16_t sent_y;
     int32_t  err;
 
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    if (fps < NT99141_FRAME_RATE_MIN) {
+        apiservice_error_detail("max frame rate must be at least %u", NT99141_FRAME_RATE_MIN);
+        return -EINVAL;
+    }
+    err = sensor_read_pair(NT99141_REG_LINE_TOTAL_H, &line_total);
+    if (err == 0) {
+        err = sensor_read_pair(NT99141_REG_OUTPUT_Y_H, &sent_y);
+    }
+    if (err != 0) {
+        return err;
+    }
+    const uint16_t frame = nt99141_frame_lines(fps, line_total, sent_y);
+    const struct image_sensor_command_s regs[] = {
+        { NT99141_REG_FRAME_LINES_H, frame >> 8 },
+        { NT99141_REG_FRAME_LINES_H + 1, frame & 0xFF },
+    };
+    err = sensor_write_latched(regs, sizeof(regs) / sizeof(regs[0]));
+    if (err == 0) {
+        s_max_frame_rate = fps;
+    }
+    return err;
+}
+
+int32_t camera_sensor_get_max_frame_rate(uint16_t *fps)
+{
+    if (fps == NULL) {
+        return -EINVAL;
+    }
+    if (s_sensor != SENSOR_NT99141) {
+        return -ENOTSUP;
+    }
+    *fps = s_max_frame_rate;
+    return 0;
+}
+
+int32_t camera_sensor_get_frame_rate(uint16_t *fps)
+{
+    uint16_t lines;
+    uint16_t line_total;
+    int32_t  err;
+
+    if (fps == NULL) {
+        return -EINVAL;
+    }
+    err = camera_sensor_get_frame_lines(&lines);
+    if (err == 0) {
+        err = sensor_read_pair(NT99141_REG_LINE_TOTAL_H, &line_total);
+    }
+    if (err == 0) {
+        const uint32_t per_frame = (uint32_t)lines * line_total;
+
+        *fps = (nt99141_pixel_rate() + per_frame / 2) / per_frame;
+    }
+    return err;
+}
+
+int32_t camera_sensor_check_framing(const camera_framing_t *framing)
+{
     if (framing == NULL) {
         return -EINVAL;
     }
@@ -488,34 +737,32 @@ int32_t camera_sensor_check_framing(const camera_framing_t *framing)
         apiservice_error_detail("crop must lie within %ux%u", NT99141_VIEW_WIDTH, NT99141_VIEW_HEIGHT);
         return -EINVAL;
     }
-    err = camera_sensor_get_auto_exposure(&auto_exposure);
-    if (err == 0 && !auto_exposure) {
-        err = camera_sensor_get_exposure(&exposure);
-    }
-    if (err != 0) {
-        return err;
-    }
-    if (!auto_exposure) {
-        const uint32_t max_rows =
-            nt99141_max_exposure(nt99141_line_total(nt99141_line_in_width(framing) * framing->binning.x));
-        if (exposure > max_rows) {
-            apiservice_error_detail("exposure %u > max %lu at this framing, lower it first", exposure,
-                                    (unsigned long)max_rows);
-            return -EINVAL;
-        }
-    }
     return 0;
 }
 
 int32_t camera_sensor_set_framing(const camera_framing_t *framing, uint16_t *line_width, uint16_t *line_offset,
                                   uint16_t *line_count, uint16_t *line_total)
 {
+    bool     auto_exposure;
+    uint16_t old_exposure = 0;
+    uint16_t old_total    = 0;
+
     int32_t err = camera_sensor_check_framing(framing);
     if (err != 0) {
         return err;
     }
     if (line_width == NULL || line_offset == NULL || line_count == NULL || line_total == NULL) {
         return -EINVAL;
+    }
+    err = camera_sensor_get_auto_exposure(&auto_exposure);
+    if (err == 0 && !auto_exposure) {
+        err = sensor_read_pair(NT99141_REG_EXPOSURE_H, &old_exposure);
+    }
+    if (err == 0 && !auto_exposure) {
+        err = sensor_read_pair(NT99141_REG_LINE_TOTAL_H, &old_total);
+    }
+    if (err != 0) {
+        return err;
     }
 
     const camera_rect_t   *crop  = &framing->crop;
@@ -558,6 +805,8 @@ int32_t camera_sensor_set_framing(const camera_framing_t *framing, uint16_t *lin
     const uint16_t sent_y     = in_y + (binning ? 2 : 0);
     const uint16_t scaled_x   = in_x / scale->x;
     const uint16_t total      = nt99141_line_total(sent_x);
+    const uint16_t frame      = nt99141_frame_lines(s_max_frame_rate, total, sent_y);
+    const uint16_t exposure   = auto_exposure ? 0 : nt99141_exposure_at_line_total(old_exposure, old_total, total);
 
     const struct image_sensor_command_s regs[] = {
         { NT99141_REG_READ_MODE_0, read_mode_0 },
@@ -569,12 +818,18 @@ int32_t camera_sensor_set_framing(const camera_framing_t *framing, uint16_t *lin
         { NT99141_REG_OUTPUT_X_H, in_x >> 8 },       { NT99141_REG_OUTPUT_X_H + 1, in_x & 0xFF },
         { NT99141_REG_OUTPUT_Y_H, sent_y >> 8 },     { NT99141_REG_OUTPUT_Y_H + 1, sent_y & 0xFF },
         { NT99141_REG_LINE_TOTAL_H, total >> 8 },    { NT99141_REG_LINE_TOTAL_H + 1, total & 0xFF },
+        { NT99141_REG_FRAME_LINES_H, frame >> 8 },   { NT99141_REG_FRAME_LINES_H + 1, frame & 0xFF },
         { NT99141_REG_SCALE_OUT_X_H, scaled_x >> 8 }, { NT99141_REG_SCALE_OUT_X_H + 1, scaled_x & 0xFF },
         { NT99141_REG_SCALE_OUT_Y_H, out_y >> 8 },    { NT99141_REG_SCALE_OUT_Y_H + 1, out_y & 0xFF },
         { NT99141_REG_SCALE_FACTOR_X, scale->x - 1 }, { NT99141_REG_SCALE_FACTOR_X + 1, 0 },
         { NT99141_REG_SCALE_FACTOR_Y, scale->y - 1 }, { NT99141_REG_SCALE_FACTOR_Y + 1, 0 },
+        { NT99141_REG_EXPOSURE_H, exposure >> 8 },    { NT99141_REG_EXPOSURE_L, exposure & 0xFF },
     };
-    err = sensor_write_latched(regs, sizeof(regs) / sizeof(regs[0]));
+    /* The exposure is last so that it can be left out: with auto exposure on, the sensor sets it. */
+    err = sensor_write_latched(regs, sizeof(regs) / sizeof(regs[0]) - (auto_exposure ? 2 : 0));
+    if (err == 0) {
+        err = nt99141_set_flicker_base(total, s_mains_hz);
+    }
     if (err == 0) {
         err = sensor_write_masked(NT99141_REG_MODE_CONTROL_1, NT99141_SCALE_EN, scaling ? NT99141_SCALE_EN : 0);
     }
@@ -665,7 +920,7 @@ int32_t camera_sensor_get_frame_lines(uint16_t *lines)
     }
     err = sensor_read_pair(NT99141_REG_FRAME_LINES_H, &frame_length);
     if (err == 0) {
-        err = camera_sensor_get_exposure(&exposure);
+        err = sensor_read_pair(NT99141_REG_EXPOSURE_H, &exposure);
     }
     if (err == 0) {
         *lines = exposure > frame_length ? exposure : frame_length;
