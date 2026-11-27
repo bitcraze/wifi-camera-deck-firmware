@@ -5,6 +5,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "FreeRTOS.h"
+#include "semphr.h"
+#include "task.h"
+#include "wifi_mgmr_ext.h"
+
+#include "apiservice.h"
+
 static int s_failures;
 
 #define CHECK(cond_)                                                       \
@@ -14,6 +21,124 @@ static int s_failures;
             s_failures++;                                                  \
         }                                                                  \
     } while (0)
+
+/* Fakes of the SDK, FreeRTOS and the API Service, set up and inspected by
+ * the tests of the scan runtime. */
+
+#define FAKE_MAX_ITEMS (WIFI_SCAN_MAX_APS + 2)
+
+static StaticSemaphore_t *s_fake_lock;
+static TickType_t s_fake_tick;
+static int s_fake_sta_scan_result;
+static int s_fake_sta_scan_calls;
+static int s_fake_scan_ap_all_calls;
+static wifi_mgmr_scan_item_t s_fake_items[FAKE_MAX_ITEMS];
+static size_t s_fake_item_count;
+static int s_fake_notify_calls;
+static const char *s_fake_notify_path;
+
+SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *storage)
+{
+    storage->taken = false;
+    s_fake_lock = storage;
+    return storage;
+}
+
+BaseType_t xSemaphoreTake(SemaphoreHandle_t semaphore, TickType_t wait)
+{
+    (void)wait;
+    CHECK(!semaphore->taken);
+    semaphore->taken = true;
+    return pdTRUE;
+}
+
+BaseType_t xSemaphoreGive(SemaphoreHandle_t semaphore)
+{
+    CHECK(semaphore->taken);
+    semaphore->taken = false;
+    return pdTRUE;
+}
+
+TickType_t xTaskGetTickCount(void)
+{
+    return s_fake_tick;
+}
+
+int wifi_mgmr_sta_scan(const wifi_mgmr_scan_params_t *config)
+{
+    CHECK(config != NULL);
+    CHECK(s_fake_lock->taken);
+    s_fake_sta_scan_calls++;
+    return s_fake_sta_scan_result;
+}
+
+int wifi_mgmr_scan_ap_all(void *env, void *arg, scan_item_cb_t cb)
+{
+    CHECK(s_fake_lock->taken);
+    s_fake_scan_ap_all_calls++;
+    for (size_t i = 0; i < s_fake_item_count; i++) {
+        cb(env, arg, &s_fake_items[i]);
+    }
+    return 0;
+}
+
+void apiservice_notify(const char *path)
+{
+    CHECK(!s_fake_lock->taken);
+    s_fake_notify_calls++;
+    s_fake_notify_path = path;
+}
+
+static void fake_reset(void)
+{
+    s_fake_lock = NULL;
+    s_fake_tick = 0;
+    s_fake_sta_scan_result = 0;
+    s_fake_sta_scan_calls = 0;
+    s_fake_scan_ap_all_calls = 0;
+    memset(s_fake_items, 0, sizeof(s_fake_items));
+    s_fake_item_count = 0;
+    s_fake_notify_calls = 0;
+    s_fake_notify_path = NULL;
+}
+
+static void fake_add_item(const char *ssid, int ssid_len, uint32_t lastseen)
+{
+    wifi_mgmr_scan_item_t *item = &s_fake_items[s_fake_item_count++];
+    memset(item, 0, sizeof(*item));
+    item->timestamp_lastseen = lastseen;
+    item->ssid_len = ssid_len;
+    if (ssid_len > 0) {
+        memcpy(item->ssid, ssid, (size_t)ssid_len);
+    }
+    item->rssi = -55;
+    item->channel = 11;
+    item->auth = 3;
+    for (size_t i = 0; i < sizeof(item->bssid); i++) {
+        item->bssid[i] = (uint8_t)(0xa0 + i);
+    }
+}
+
+static uint8_t scan_state(void)
+{
+    uint8_t state = 0xff;
+    CHECK(wifi_scan_get_state(&state) == 0);
+    return state;
+}
+
+static uint8_t scan_count(void)
+{
+    uint8_t count = 0xff;
+    CHECK(wifi_scan_get_count(&count) == 0);
+    return count;
+}
+
+static void setup_runtime(void)
+{
+    fake_reset();
+    wifi_scan_init();
+    s_fake_tick = 1000;
+}
 
 static const uint8_t BSSID[WIFI_SCAN_BSSID_LEN] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06 };
 
@@ -174,6 +299,155 @@ static void test_result_fits_in_message(void)
     CHECK(4 + WIFI_SCAN_RESULT_MAX_BYTES <= 64);
 }
 
+static void test_runtime_init_is_idle(void)
+{
+    setup_runtime();
+    CHECK(scan_state() == WIFI_SCAN_STATE_IDLE);
+    CHECK(scan_count() == 0);
+    CHECK(s_fake_notify_calls == 0);
+}
+
+static void test_runtime_scan_flow(void)
+{
+    uint8_t buf[WIFI_SCAN_RESULT_MAX_BYTES];
+    size_t len = 0;
+
+    setup_runtime();
+    CHECK(wifi_scan_start() == 0);
+    CHECK(s_fake_sta_scan_calls == 1);
+    CHECK(s_fake_notify_calls == 1);
+    CHECK(s_fake_notify_path != NULL && strcmp(s_fake_notify_path, "wifi.scan_state") == 0);
+    CHECK(scan_state() == WIFI_SCAN_STATE_SCANNING);
+    CHECK(scan_count() == 0);
+    CHECK(wifi_scan_get_result(0, buf, sizeof(buf), &len) == -EAGAIN);
+
+    fake_add_item("net-a", 5, 1200);
+    fake_add_item("net-bb", 6, 1300);
+    s_fake_tick = 3000;
+    wifi_scan_collect();
+    CHECK(s_fake_scan_ap_all_calls == 1);
+    CHECK(s_fake_notify_calls == 2);
+    CHECK(scan_state() == WIFI_SCAN_STATE_DONE);
+    CHECK(scan_count() == 2);
+
+    CHECK(wifi_scan_get_result(1, buf, sizeof(buf), &len) == 0);
+    CHECK(len == 1 + 6 + 3 + WIFI_SCAN_BSSID_LEN);
+    CHECK(buf[0] == 6);
+    CHECK(memcmp(&buf[1], "net-bb", 6) == 0);
+    CHECK((int8_t)buf[7] == -55);
+    CHECK(buf[8] == 11);
+    CHECK(buf[9] == 3);
+    CHECK(buf[10] == 0xa0 && buf[15] == 0xa5);
+    CHECK(wifi_scan_get_result(2, buf, sizeof(buf), &len) == -ERANGE);
+}
+
+static void test_runtime_start_while_scanning_is_busy(void)
+{
+    setup_runtime();
+    CHECK(wifi_scan_start() == 0);
+    s_fake_tick += WIFI_SCAN_TIMEOUT_MS - 1;
+    CHECK(wifi_scan_start() == -EBUSY);
+    /* Neither the SDK nor the client hear of the refused start. */
+    CHECK(s_fake_sta_scan_calls == 1);
+    CHECK(s_fake_notify_calls == 1);
+    CHECK(scan_state() == WIFI_SCAN_STATE_SCANNING);
+}
+
+static void test_runtime_start_after_lost_scan(void)
+{
+    setup_runtime();
+    CHECK(wifi_scan_start() == 0);
+    s_fake_tick += WIFI_SCAN_TIMEOUT_MS;
+    CHECK(wifi_scan_start() == 0);
+    CHECK(s_fake_sta_scan_calls == 2);
+    CHECK(scan_state() == WIFI_SCAN_STATE_SCANNING);
+}
+
+static void test_runtime_start_rejected_by_sdk_fails(void)
+{
+    setup_runtime();
+    s_fake_sta_scan_result = -1;
+    CHECK(wifi_scan_start() == -EAGAIN);
+    CHECK(scan_state() == WIFI_SCAN_STATE_FAILED);
+    CHECK(s_fake_notify_calls == 1);
+    /* A failed scan does not block the next start. */
+    s_fake_sta_scan_result = 0;
+    CHECK(wifi_scan_start() == 0);
+    CHECK(scan_state() == WIFI_SCAN_STATE_SCANNING);
+}
+
+static void test_runtime_collect_leaves_out_older_items(void)
+{
+    uint8_t buf[WIFI_SCAN_RESULT_MAX_BYTES];
+    size_t len = 0;
+
+    setup_runtime();
+    CHECK(wifi_scan_start() == 0);
+    fake_add_item("old", 3, 999);
+    fake_add_item("new", 3, 1000);
+    wifi_scan_collect();
+    CHECK(scan_count() == 1);
+    CHECK(wifi_scan_get_result(0, buf, sizeof(buf), &len) == 0);
+    CHECK(buf[0] == 3 && memcmp(&buf[1], "new", 3) == 0);
+}
+
+static void test_runtime_collect_across_tick_wrap(void)
+{
+    setup_runtime();
+    s_fake_tick = UINT32_MAX - 10;
+    CHECK(wifi_scan_start() == 0);
+    fake_add_item("old", 3, UINT32_MAX - 11);
+    fake_add_item("new", 3, 5);
+    wifi_scan_collect();
+    CHECK(scan_count() == 1);
+}
+
+static void test_runtime_collect_negative_ssid_len_is_hidden(void)
+{
+    uint8_t buf[WIFI_SCAN_RESULT_MAX_BYTES];
+    size_t len = 0;
+
+    setup_runtime();
+    CHECK(wifi_scan_start() == 0);
+    fake_add_item(NULL, -1, 1000);
+    wifi_scan_collect();
+    CHECK(scan_count() == 1);
+    CHECK(wifi_scan_get_result(0, buf, sizeof(buf), &len) == 0);
+    CHECK(buf[0] == 0);
+    CHECK(len == 1 + 3 + WIFI_SCAN_BSSID_LEN);
+}
+
+static void test_runtime_collect_without_scan_is_ignored(void)
+{
+    setup_runtime();
+    fake_add_item("net", 3, 1000);
+    wifi_scan_collect();
+    CHECK(s_fake_scan_ap_all_calls == 0);
+    CHECK(s_fake_notify_calls == 0);
+    CHECK(scan_state() == WIFI_SCAN_STATE_IDLE);
+
+    /* A second done event for a finished scan changes nothing. */
+    CHECK(wifi_scan_start() == 0);
+    wifi_scan_collect();
+    CHECK(s_fake_notify_calls == 2);
+    wifi_scan_collect();
+    CHECK(s_fake_scan_ap_all_calls == 1);
+    CHECK(s_fake_notify_calls == 2);
+    CHECK(scan_state() == WIFI_SCAN_STATE_DONE);
+}
+
+static void test_runtime_get_rejects_null(void)
+{
+    uint8_t buf[WIFI_SCAN_RESULT_MAX_BYTES];
+    size_t len;
+
+    setup_runtime();
+    CHECK(wifi_scan_get_state(NULL) == -EINVAL);
+    CHECK(wifi_scan_get_count(NULL) == -EINVAL);
+    CHECK(wifi_scan_get_result(0, NULL, sizeof(buf), &len) == -EINVAL);
+    CHECK(wifi_scan_get_result(0, buf, sizeof(buf), NULL) == -EINVAL);
+}
+
 int main(void)
 {
     test_init_is_idle_and_empty();
@@ -188,6 +462,16 @@ int main(void)
     test_encode();
     test_encode_hidden_and_longest_ssid();
     test_result_fits_in_message();
+    test_runtime_init_is_idle();
+    test_runtime_scan_flow();
+    test_runtime_start_while_scanning_is_busy();
+    test_runtime_start_after_lost_scan();
+    test_runtime_start_rejected_by_sdk_fails();
+    test_runtime_collect_leaves_out_older_items();
+    test_runtime_collect_across_tick_wrap();
+    test_runtime_collect_negative_ssid_len_is_hidden();
+    test_runtime_collect_without_scan_is_ignored();
+    test_runtime_get_rejects_null();
 
     if (s_failures != 0) {
         printf("%d failure(s)\n", s_failures);

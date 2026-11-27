@@ -1,8 +1,11 @@
 #pragma once
 
-/* The result list of a WiFi scan and its state, free of SDK dependencies so
- * that it can be host tested. Internal header of the wifi module: the caller
- * guards the list with a lock. */
+/* WiFi scan: starts scans in the SDK, collects the APs found into a result
+ * list, and serves the list to the public wrappers in wifi.c. Internal header
+ * of the wifi module.
+ *
+ * The wifi_scan_list_*() functions handle the list itself, and leave the
+ * locking to the caller. */
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -97,3 +100,43 @@ bool wifi_scan_list_fail(wifi_scan_list_t *list);
  */
 int32_t wifi_scan_list_encode(const wifi_scan_list_t *list, size_t index, uint8_t *buf, size_t size,
                               size_t *len);
+
+/**
+ * @brief Create the lock and set the list to idle. Called once from
+ * wifi_init().
+ */
+void wifi_scan_init(void);
+
+/**
+ * @brief Start a scan of all channels. Body of wifi_start_scan().
+ *
+ * @return 0, -EBUSY if a scan is running, or -EAGAIN if the SDK rejected the
+ *         start, for example during the scan of a join.
+ */
+int32_t wifi_scan_start(void);
+
+/**
+ * @brief Collect the APs of a finished scan and set the list to done.
+ *
+ * Called in the timer task after the SDK reported CODE_WIFI_ON_SCAN_DONE.
+ * Ignored when no scan is running.
+ */
+void wifi_scan_collect(void);
+
+/**
+ * @brief The state of the list, a wifi_scan_state_t. Body of
+ * wifi_get_scan_state().
+ */
+int32_t wifi_scan_get_state(uint8_t *state);
+
+/**
+ * @brief The number of APs found, 0 unless the scan is done. Body of
+ * wifi_get_scan_count().
+ */
+int32_t wifi_scan_get_count(uint8_t *count);
+
+/**
+ * @brief One encoded AP of a done list, see wifi_scan_list_encode(). Body of
+ * wifi_get_scan_result().
+ */
+int32_t wifi_scan_get_result(size_t index, uint8_t *buf, size_t size, size_t *len);

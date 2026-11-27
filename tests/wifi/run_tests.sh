@@ -7,7 +7,9 @@ workspace="$(mktemp -d)"
 trap 'rm -rf "$workspace"' EXIT
 
 cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+    -Itests/wifi/fakes \
     -Isrc/wifi \
+    -Isrc/apiservice \
     tests/wifi/test_wifi_scan.c \
     src/wifi/wifi_scan.c \
     -o "$workspace/test_wifi_scan"
