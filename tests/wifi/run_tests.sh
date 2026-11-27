@@ -17,7 +17,9 @@ cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 "$workspace/test_wifi_scan"
 
 cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+    -Itests/wifi/fakes \
     -Isrc/wifi \
+    -Isrc/apiservice \
     tests/wifi/test_wifi_conn.c \
     src/wifi/wifi_conn.c \
     -o "$workspace/test_wifi_conn"

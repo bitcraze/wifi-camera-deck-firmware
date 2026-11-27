@@ -2,21 +2,18 @@
 #include "app_config.h"
 #include "FreeRTOS.h"
 #include "task.h"
-#include "semphr.h"
 #include "timers.h"
 #include <lwip/tcpip.h>
 #include <lwip/netif.h>
 #include "export/qcc74x_fw_api.h"
 #include "wifi_mgmr_ext.h"
 #include "wifi_mgmr.h"
-#include "fhost_wpa.h"
 #include "qcc74x_irq.h"
 #include "qcc743_glb.h"
 #include "rfparam_adapter.h"
 #include "qcc74x_mtimer.h"
 #include "wifi_conn.h"
 #include "wifi_scan.h"
-#include "apiservice.h"
 #include "led.h"
 #include <string.h>
 #include <stdbool.h>
@@ -25,27 +22,8 @@
 #define WIFI_STACK_SIZE (1536)
 
 static TaskHandle_t      wifi_fw_task;
-/* The WiFi manager is initialized and can join a network. */
-static volatile bool s_mgmr_ready   = false;
 static volatile bool wifi_connected = false;
 static volatile bool got_ip         = false;
-
-/* Guards the SDK calls that leave and join a network, so that they are not
- * interleaved. */
-static SemaphoreHandle_t network_lock;
-static StaticSemaphore_t network_lock_storage;
-
-/* Guards s_conn. */
-static SemaphoreHandle_t s_conn_lock;
-static StaticSemaphore_t s_conn_lock_storage;
-static wifi_conn_t       s_conn;
-
-/* Runs out when a join has been connected without an IP address for
- * WIFI_CONN_DHCP_TIMEOUT_MS. */
-static TimerHandle_t     s_dhcp_timer;
-static StaticTimer_t     s_dhcp_timer_storage;
-
-static uint32_t now_ms(void);
 
 bool wifi_get_connected(void)
 {
@@ -57,159 +35,39 @@ bool wifi_get_network_ready(void)
     return got_ip;
 }
 
-static void notify_conn_changes(uint8_t changed)
-{
-    if (changed & WIFI_CONN_CHANGED_FAIL_REASON) {
-        apiservice_notify("wifi.fail_reason");
-    }
-    if (changed & WIFI_CONN_CHANGED_STATE) {
-        apiservice_notify("wifi.state");
-    }
-}
-
 int32_t wifi_set_ssid(const uint8_t *ssid, size_t len)
 {
-    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
-    int32_t err = wifi_conn_set_ssid(&s_conn, ssid, len);
-    xSemaphoreGive(s_conn_lock);
-    return err;
+    return wifi_conn_set_ssid(ssid, len);
 }
 
 int32_t wifi_get_ssid(uint8_t *ssid, size_t size, size_t *len)
 {
-    if (ssid == NULL || len == NULL || size < WIFI_CONN_SSID_MAX_LEN) {
-        return -EINVAL;
-    }
-    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
-    memcpy(ssid, s_conn.ssid, s_conn.ssid_len);
-    *len = s_conn.ssid_len;
-    xSemaphoreGive(s_conn_lock);
-    return 0;
+    return wifi_conn_get_ssid(ssid, size, len);
 }
 
 int32_t wifi_set_password(const char *password, size_t len)
 {
-    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
-    int32_t err = wifi_conn_set_password(&s_conn, password, len);
-    xSemaphoreGive(s_conn_lock);
-    return err;
-}
-
-/* Leave the network, or stop a join that is running. Called with
- * network_lock held. */
-static void wifi_leave(void)
-{
-    if (wifi_sta_disconnect() != 0) {
-        /* Not connected, but a join may still be running; stop it. */
-        fhost_wpa_remove_vif(0);
-    }
+    return wifi_conn_set_password(password, len);
 }
 
 int32_t wifi_connect(void)
 {
-    wifi_mgmr_sta_connect_params_t conn_param = { 0 };
-    bool was_active;
-    int32_t changed;
-    int32_t err = 0;
-
-    if (!s_mgmr_ready) {
-        return -EAGAIN;
-    }
-    xSemaphoreTake(network_lock, portMAX_DELAY);
-
-    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
-    was_active = s_conn.active;
-    changed = wifi_conn_begin(&s_conn);
-    if (changed >= 0) {
-        memcpy(conn_param.ssid, s_conn.ssid, s_conn.ssid_len);
-        conn_param.ssid_len = s_conn.ssid_len;
-        memcpy(conn_param.key, s_conn.password, s_conn.password_len);
-        conn_param.key_len = s_conn.password_len;
-    }
-    xSemaphoreGive(s_conn_lock);
-    xTimerStop(s_dhcp_timer, 0);
-
-    if (changed < 0) {
-        xSemaphoreGive(network_lock);
-        return changed;
-    }
-
-    if (was_active) {
-        wifi_leave();
-    }
-    conn_param.use_dhcp = 1;
-    /* Full scan so the best AP is picked, not the first SSID match */
-    conn_param.scan_mode = 1;
-
-    printf("[WIFI] Connecting to %.*s...\r\n", (int)conn_param.ssid_len, (const char *)conn_param.ssid);
-    if (wifi_mgmr_sta_connect(&conn_param) != 0) {
-        err = -EIO;
-    } else if (wifi_mgmr_sta_autoconnect_enable() != 0) {
-        wifi_leave();
-        err = -EIO;
-    }
-    memset(&conn_param, 0, sizeof(conn_param));
-
-    if (err != 0) {
-        xSemaphoreTake(s_conn_lock, portMAX_DELAY);
-        changed |= wifi_conn_end(&s_conn);
-        xSemaphoreGive(s_conn_lock);
-    }
-    xSemaphoreGive(network_lock);
-
-    notify_conn_changes((uint8_t)changed);
-    return err;
+    return wifi_conn_connect();
 }
 
 int32_t wifi_disconnect(void)
 {
-    uint8_t changed;
-    bool was_active;
-    int32_t err = 0;
-
-    xSemaphoreTake(network_lock, portMAX_DELAY);
-
-    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
-    was_active = s_conn.active;
-    changed = wifi_conn_end(&s_conn);
-    xSemaphoreGive(s_conn_lock);
-    xTimerStop(s_dhcp_timer, 0);
-
-    if (s_mgmr_ready) {
-        if (wifi_mgmr_sta_autoconnect_disable() != 0) {
-            err = -EIO;
-        }
-        if (was_active) {
-            wifi_leave();
-        }
-    }
-    xSemaphoreGive(network_lock);
-
-    printf("[WIFI] Disconnect\r\n");
-    notify_conn_changes(changed);
-    return err;
+    return wifi_conn_disconnect();
 }
 
 int32_t wifi_get_state(uint8_t *state)
 {
-    if (state == NULL) {
-        return -EINVAL;
-    }
-    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
-    *state = s_conn.state;
-    xSemaphoreGive(s_conn_lock);
-    return 0;
+    return wifi_conn_get_state(state);
 }
 
 int32_t wifi_get_fail_reason(uint8_t *reason)
 {
-    if (reason == NULL) {
-        return -EINVAL;
-    }
-    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
-    *reason = s_conn.fail_reason;
-    xSemaphoreGive(s_conn_lock);
-    return 0;
+    return wifi_conn_get_fail_reason(reason);
 }
 
 int32_t wifi_get_ip_info(uint8_t ip[4], uint8_t netmask[4], uint8_t gateway[4], uint8_t dns[4])
@@ -233,67 +91,12 @@ int32_t wifi_get_ip_info(uint8_t ip[4], uint8_t netmask[4], uint8_t gateway[4], 
     return 0;
 }
 
-/* Runs in the timer task. */
-static void wifi_dhcp_timeout(TimerHandle_t timer)
-{
-    (void)timer;
-    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
-    uint8_t changed = wifi_conn_check_dhcp_timeout(&s_conn, now_ms());
-    xSemaphoreGive(s_conn_lock);
-    if (changed) {
-        printf("[WIFI] No IP address\r\n");
-    }
-    notify_conn_changes(changed);
-}
-
-/* Updates the connection state on an SDK event. Runs in the timer task,
- * pended by wifi_event_handler(), with the SDK status code of a disconnect in
- * status_code. */
+/* Runs in the timer task, pended by wifi_event_handler(), with the SDK
+ * status code of a disconnect in the low 16 bits. */
 static void wifi_conn_event(void *unused, uint32_t code_and_status)
 {
     (void)unused;
-    const uint32_t code = code_and_status >> 16;
-    const uint16_t status_code = (uint16_t)(code_and_status & 0xffffu);
-    uint8_t changed = 0;
-
-    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
-    switch (code) {
-    case CODE_WIFI_ON_CONNECTING:
-        changed = wifi_conn_on_connecting(&s_conn);
-        break;
-    case CODE_WIFI_ON_CONNECTED:
-        changed = wifi_conn_on_connected(&s_conn, now_ms());
-        break;
-    case CODE_WIFI_ON_GOT_IP:
-        changed = wifi_conn_on_got_ip(&s_conn);
-        break;
-    case CODE_WIFI_ON_LOST_IP:
-        changed = wifi_conn_on_lost_ip(&s_conn, now_ms());
-        break;
-    case CODE_WIFI_ON_DISCONNECT:
-        changed = wifi_conn_on_disconnect(&s_conn, status_code);
-        break;
-    default:
-        break;
-    }
-    uint8_t state = s_conn.state;
-    uint8_t reason = s_conn.fail_reason;
-    xSemaphoreGive(s_conn_lock);
-
-    if (state == WIFI_CONN_STATE_CONNECTED) {
-        xTimerReset(s_dhcp_timer, 0);
-    } else {
-        xTimerStop(s_dhcp_timer, 0);
-    }
-    if (code == CODE_WIFI_ON_DISCONNECT) {
-        printf("[WIFI] Status code %u, state %u, fail reason %u\r\n", status_code, state, reason);
-    }
-    notify_conn_changes(changed);
-}
-
-static uint32_t now_ms(void)
-{
-    return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    wifi_conn_handle_event(code_and_status >> 16, (uint16_t)(code_and_status & 0xffffu));
 }
 
 int32_t wifi_start_scan(void)
@@ -365,7 +168,7 @@ void wifi_event_handler(uint32_t code)
         case CODE_WIFI_ON_MGMR_DONE: {
             /* No network is joined until a client invokes wifi.connect. */
             printf("[WIFI] Manager done\r\n");
-            s_mgmr_ready = true;
+            wifi_conn_set_ready();
         } break;
         case CODE_WIFI_ON_CONNECTED: {
             printf("[WIFI] Connected\r\n");
@@ -413,11 +216,7 @@ void wifi_event_handler(uint32_t code)
 
 void wifi_init(void)
 {
-    network_lock = xSemaphoreCreateMutexStatic(&network_lock_storage);
-    s_conn_lock  = xSemaphoreCreateMutexStatic(&s_conn_lock_storage);
-    wifi_conn_init(&s_conn);
-    s_dhcp_timer = xTimerCreateStatic("dhcp", pdMS_TO_TICKS(WIFI_CONN_DHCP_TIMEOUT_MS), pdFALSE, NULL,
-                                      wifi_dhcp_timeout, &s_dhcp_timer_storage);
+    wifi_conn_init();
     wifi_scan_init();
     printf("[INIT] Initializing PHY RF...\r\n");
     if (0 != rfparam_init(0, NULL, 0)) {

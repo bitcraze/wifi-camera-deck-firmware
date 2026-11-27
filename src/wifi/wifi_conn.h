@@ -1,8 +1,12 @@
 #pragma once
 
-/* The network to join, the connection state and the reason of a failed
- * join, free of SDK dependencies so that it can be host tested. Internal
- * header of the wifi module: the caller guards the connection with a lock. */
+/* WiFi connection: stores the network to join, joins and leaves it in the
+ * SDK, tracks the connection state and the reason of a failed join, and
+ * serves them to the public wrappers in wifi.c. Internal header of the wifi
+ * module.
+ *
+ * The functions that take a wifi_conn_t handle the connection struct itself,
+ * and leave the locking to the caller. */
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -63,14 +67,14 @@ typedef struct {
 /**
  * @brief Set the connection to disconnected, without a network.
  */
-void wifi_conn_init(wifi_conn_t *conn);
+void wifi_conn_reset(wifi_conn_t *conn);
 
 /**
  * @brief Store the SSID of the network to join, as bytes.
  *
  * @return 0, or -EINVAL if ssid_len is 0 or above WIFI_CONN_SSID_MAX_LEN.
  */
-int32_t wifi_conn_set_ssid(wifi_conn_t *conn, const uint8_t *ssid, size_t ssid_len);
+int32_t wifi_conn_store_ssid(wifi_conn_t *conn, const uint8_t *ssid, size_t ssid_len);
 
 /**
  * @brief Store the passphrase of the network to join.
@@ -81,7 +85,7 @@ int32_t wifi_conn_set_ssid(wifi_conn_t *conn, const uint8_t *ssid, size_t ssid_l
  *
  * @return 0, or -EINVAL for any other length, or a NUL in the passphrase.
  */
-int32_t wifi_conn_set_password(wifi_conn_t *conn, const char *password, size_t password_len);
+int32_t wifi_conn_store_password(wifi_conn_t *conn, const char *password, size_t password_len);
 
 /**
  * @brief Start a join of the stored network.
@@ -141,3 +145,72 @@ uint8_t wifi_conn_check_dhcp_timeout(wifi_conn_t *conn, uint32_t now_ms);
  * @param joined Whether the attempt got CONNECTED before the disconnect.
  */
 wifi_conn_fail_reason_t wifi_conn_fail_reason_of(uint16_t status_code, bool joined);
+
+/**
+ * @brief Create the locks and the DHCP timer, and set the connection to
+ * disconnected, without a network. Called once from wifi_init().
+ */
+void wifi_conn_init(void);
+
+/**
+ * @brief Allow joins, once the SDK reported CODE_WIFI_ON_MGMR_DONE.
+ */
+void wifi_conn_set_ready(void);
+
+/**
+ * @brief Store the SSID of the network to join, see wifi_conn_store_ssid().
+ * Body of wifi_set_ssid().
+ */
+int32_t wifi_conn_set_ssid(const uint8_t *ssid, size_t len);
+
+/**
+ * @brief The stored SSID, empty until set. Body of wifi_get_ssid().
+ *
+ * @return 0, or -EINVAL if size is below WIFI_CONN_SSID_MAX_LEN.
+ */
+int32_t wifi_conn_get_ssid(uint8_t *ssid, size_t size, size_t *len);
+
+/**
+ * @brief Store the passphrase, see wifi_conn_store_password(). Body of
+ * wifi_set_password().
+ */
+int32_t wifi_conn_set_password(const char *password, size_t len);
+
+/**
+ * @brief Join the stored network, leaving the current one, and keep
+ * rejoining after a loss. Body of wifi_connect().
+ *
+ * @return 0, -ENOENT if no SSID is set, -EAGAIN before wifi_conn_set_ready(),
+ *         or -EIO if the SDK refused the join.
+ */
+int32_t wifi_conn_connect(void);
+
+/**
+ * @brief Leave the network and stop rejoining. Body of wifi_disconnect().
+ *
+ * @return 0, or -EIO if the SDK refused to stop rejoining.
+ */
+int32_t wifi_conn_disconnect(void);
+
+/**
+ * @brief The state, a wifi_conn_state_t. Body of wifi_get_state().
+ */
+int32_t wifi_conn_get_state(uint8_t *state);
+
+/**
+ * @brief The fail reason, a wifi_conn_fail_reason_t. Body of
+ * wifi_get_fail_reason().
+ */
+int32_t wifi_conn_get_fail_reason(uint8_t *reason);
+
+/**
+ * @brief Update the connection on an SDK event, and start or stop the DHCP
+ * timeout.
+ *
+ * Called in the timer task, pended by wifi_event_handler(). Codes other than
+ * CODE_WIFI_ON_CONNECTING, _CONNECTED, _GOT_IP, _LOST_IP and _DISCONNECT
+ * change nothing.
+ *
+ * @param status_code The SDK status code of a disconnect, else 0.
+ */
+void wifi_conn_handle_event(uint32_t code, uint16_t status_code);
