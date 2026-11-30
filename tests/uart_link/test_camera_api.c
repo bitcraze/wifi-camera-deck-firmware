@@ -18,8 +18,11 @@ static int32_t s_err;
 static const char *s_called;
 static uint32_t s_set_arg;
 static camera_framing_t s_set_framing;
+static uint8_t s_set_zone_weights[CAMERA_SENSOR_ZONE_COUNT];
 
 static const char k_detail[] = "why";
+static const uint8_t k_zone_weights[CAMERA_SENSOR_ZONE_COUNT] = { 0u, 1u, 2u, 3u, 3u, 2u, 1u, 0u,
+                                                                  1u, 1u, 2u, 2u, 3u, 3u, 0u, 1u };
 
 static int32_t stub(const char *name)
 {
@@ -44,8 +47,77 @@ int32_t camera_set_framing(const camera_framing_t *framing)
 }
 int32_t camera_sensor_get_auto_exposure(bool *enable) { *enable = true; return stub("get_auto_exposure"); }
 int32_t camera_sensor_set_auto_exposure(bool enable) { s_set_arg = enable; return stub("set_auto_exposure"); }
+int32_t camera_sensor_get_auto_exposure_target(uint8_t *target)
+{
+    *target = 0x5Au;
+    return stub("get_auto_exposure_target");
+}
+int32_t camera_sensor_set_auto_exposure_target(uint8_t target)
+{
+    s_set_arg = target;
+    return stub("set_auto_exposure_target");
+}
+int32_t camera_sensor_get_auto_exposure_detect_range(uint8_t *range)
+{
+    *range = 0x5Au;
+    return stub("get_auto_exposure_detect_range");
+}
+int32_t camera_sensor_set_auto_exposure_detect_range(uint8_t range)
+{
+    s_set_arg = range;
+    return stub("set_auto_exposure_detect_range");
+}
+int32_t camera_sensor_get_auto_exposure_converge_range(uint8_t *range)
+{
+    *range = 0x5Au;
+    return stub("get_auto_exposure_converge_range");
+}
+int32_t camera_sensor_set_auto_exposure_converge_range(uint8_t range)
+{
+    s_set_arg = range;
+    return stub("set_auto_exposure_converge_range");
+}
+int32_t camera_sensor_get_auto_exposure_speed(uint8_t *speed)
+{
+    *speed = 0x5Au;
+    return stub("get_auto_exposure_speed");
+}
+int32_t camera_sensor_set_auto_exposure_speed(uint8_t speed)
+{
+    s_set_arg = speed;
+    return stub("set_auto_exposure_speed");
+}
+int32_t camera_sensor_get_auto_exposure_zone_weights(uint8_t *weights)
+{
+    memcpy(weights, k_zone_weights, sizeof(k_zone_weights));
+    return stub("get_auto_exposure_zone_weights");
+}
+int32_t camera_sensor_set_auto_exposure_zone_weights(const uint8_t *weights)
+{
+    memcpy(s_set_zone_weights, weights, sizeof(s_set_zone_weights));
+    return stub("set_auto_exposure_zone_weights");
+}
+int32_t camera_sensor_get_auto_exposure_max_periods(uint8_t *periods)
+{
+    *periods = 0x5Au;
+    return stub("get_auto_exposure_max_periods");
+}
+int32_t camera_sensor_set_auto_exposure_max_periods(uint8_t periods)
+{
+    s_set_arg = periods;
+    return stub("set_auto_exposure_max_periods");
+}
+int32_t camera_sensor_get_auto_exposure_brightness(uint8_t *brightness)
+{
+    *brightness = 0x5Au;
+    return stub("get_auto_exposure_brightness");
+}
 int32_t camera_sensor_get_exposure(uint32_t *us) { *us = 0x12345678u; return stub("get_exposure"); }
 int32_t camera_sensor_set_exposure(uint32_t us) { s_set_arg = us; return stub("set_exposure"); }
+int32_t camera_sensor_get_gain_analog(uint16_t *gain) { *gain = 0x1234u; return stub("get_gain_analog"); }
+int32_t camera_sensor_set_gain_analog(uint16_t gain) { s_set_arg = gain; return stub("set_gain_analog"); }
+int32_t camera_sensor_get_gain_digital(uint8_t *gain) { *gain = 0x5Au; return stub("get_gain_digital"); }
+int32_t camera_sensor_set_gain_digital(uint8_t gain) { s_set_arg = gain; return stub("set_gain_digital"); }
 int32_t camera_sensor_get_anti_flicker(bool *enable) { *enable = true; return stub("get_anti_flicker"); }
 int32_t camera_sensor_set_anti_flicker(bool enable) { s_set_arg = enable; return stub("set_anti_flicker"); }
 int32_t camera_sensor_get_mains_frequency(uint8_t *hz) { *hz = 0x5Au; return stub("get_mains_frequency"); }
@@ -71,8 +143,8 @@ int32_t camera_sensor_get_blue_gain(uint16_t *gain) { *gain = 0x1234u; return st
 int32_t camera_sensor_set_blue_gain(uint16_t gain) { s_set_arg = gain; return stub("set_blue_gain"); }
 
 /* The value each path is set to and read back: a bool true, the u8 0x5A, the u16
- * 0x1234, the u32 0x12345678, or the 14 framing bytes. The get stubs return the
- * same value. */
+ * 0x1234, the u32 0x12345678, the 14 framing bytes or the 16 zone weights. The get
+ * stubs return the same value. */
 static const uint8_t k_bool[] = { 0x01u };
 static const uint8_t k_u8[] = { 0x5Au };
 static const uint8_t k_u16[] = { 0x34u, 0x12u };
@@ -98,9 +170,27 @@ static const camera_path_t k_paths[] = {
       "set_framing" },
     { "camera.auto_exposure", APISERVICE_VALUE_TYPE_BOOL, k_bool, sizeof(k_bool), 1u, "get_auto_exposure",
       "set_auto_exposure" },
+    { "camera.auto_exposure_target", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au, "get_auto_exposure_target",
+      "set_auto_exposure_target" },
+    { "camera.auto_exposure_detect_range", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au,
+      "get_auto_exposure_detect_range", "set_auto_exposure_detect_range" },
+    { "camera.auto_exposure_converge_range", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au,
+      "get_auto_exposure_converge_range", "set_auto_exposure_converge_range" },
+    { "camera.auto_exposure_speed", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au, "get_auto_exposure_speed",
+      "set_auto_exposure_speed" },
+    { "camera.auto_exposure_zone_weights", APISERVICE_VALUE_TYPE_BYTES, k_zone_weights, sizeof(k_zone_weights), 0u,
+      "get_auto_exposure_zone_weights", "set_auto_exposure_zone_weights" },
+    { "camera.auto_exposure_max_periods", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au,
+      "get_auto_exposure_max_periods", "set_auto_exposure_max_periods" },
+    { "camera.auto_exposure_brightness", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0u,
+      "get_auto_exposure_brightness", NULL },
     /* Microseconds, the whole u32 range through the handler. */
     { "camera.exposure", APISERVICE_VALUE_TYPE_U32, k_u32, sizeof(k_u32), 0x12345678u, "get_exposure",
       "set_exposure" },
+    { "camera.gain_analog", APISERVICE_VALUE_TYPE_U16, k_u16, sizeof(k_u16), 0x1234u, "get_gain_analog",
+      "set_gain_analog" },
+    { "camera.gain_digital", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au, "get_gain_digital",
+      "set_gain_digital" },
     { "camera.anti_flicker", APISERVICE_VALUE_TYPE_BOOL, k_bool, sizeof(k_bool), 1u, "get_anti_flicker",
       "set_anti_flicker" },
     { "camera.mains_frequency", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au, "get_mains_frequency",
@@ -256,6 +346,7 @@ static void test_success_on_every_path(void)
         }
         s_set_arg = 0u;
         memset(&s_set_framing, 0, sizeof(s_set_framing));
+        memset(s_set_zone_weights, 0, sizeof(s_set_zone_weights));
         len = handle(request, make_request(APISERVICE_OP_SET, path, path->value, path->value_len, request),
                      response);
         expect_called(path->set_fn);
@@ -263,6 +354,8 @@ static void test_success_on_every_path(void)
         TEST_ASSERT_EQ_INT(APISERVICE_OP_OK, response[0]);
         if (path->type != APISERVICE_VALUE_TYPE_BYTES) {
             TEST_ASSERT_EQ_INT(path->number, s_set_arg);
+        } else if (path->value == k_zone_weights) {
+            TEST_ASSERT_BYTES_EQ(k_zone_weights, s_set_zone_weights, sizeof(k_zone_weights));
         } else {
             TEST_ASSERT_EQ_INT(0x0102u, s_set_framing.crop.x);
             TEST_ASSERT_EQ_INT(0x0304u, s_set_framing.crop.y);
@@ -324,6 +417,25 @@ static void test_framing_length_is_checked(void)
     expect_error(response, len, APISERVICE_ERROR_INVALID_VALUE, "framing takes 14 bytes, got 15");
 }
 
+/* camera.auto_exposure_zone_weights takes exactly 16 bytes, checked before the camera is asked. */
+static void test_zone_weights_length_is_checked(void)
+{
+    uint8_t request[APISERVICE_MAX_MESSAGE_BYTES];
+    uint8_t response[APISERVICE_MAX_MESSAGE_BYTES];
+    const camera_path_t zones = { "camera.auto_exposure_zone_weights", APISERVICE_VALUE_TYPE_BYTES, k_zone_weights,
+                                  sizeof(k_zone_weights), 0u, NULL, NULL };
+
+    s_err = 0;
+    size_t len = handle(request, make_request(APISERVICE_OP_SET, &zones, k_zone_weights, 15u, request), response);
+    TEST_ASSERT_TRUE(s_called == NULL);
+    expect_error(response, len, APISERVICE_ERROR_INVALID_VALUE, "zone weights take 16 bytes, got 15");
+
+    static const uint8_t too_long[17] = { 0 };
+    len = handle(request, make_request(APISERVICE_OP_SET, &zones, too_long, sizeof(too_long), request), response);
+    TEST_ASSERT_TRUE(s_called == NULL);
+    expect_error(response, len, APISERVICE_ERROR_INVALID_VALUE, "zone weights take 16 bytes, got 17");
+}
+
 /* camera.exposure is a u32 of microseconds: a client that still sends the
  * former u16 is refused before the camera is asked. */
 static void test_exposure_takes_a_u32(void)
@@ -348,6 +460,7 @@ int main(void)
     test_success_on_every_path();
     test_errors_on_every_path();
     test_framing_length_is_checked();
+    test_zone_weights_length_is_checked();
     test_exposure_takes_a_u32();
     return 0;
 }
