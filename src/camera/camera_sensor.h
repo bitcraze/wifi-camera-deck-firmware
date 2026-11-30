@@ -38,6 +38,9 @@ int32_t                       camera_sensor_set_auto_exposure_detect_range(uint8
 int32_t                       camera_sensor_get_auto_exposure_detect_range(uint8_t *range);
 int32_t                       camera_sensor_set_auto_exposure_converge_range(uint8_t range);
 int32_t                       camera_sensor_get_auto_exposure_converge_range(uint8_t *range);
+/* The sensor's own scale; a higher value adjusts faster. */
+int32_t                       camera_sensor_set_auto_exposure_speed(uint8_t speed);
+int32_t                       camera_sensor_get_auto_exposure_speed(uint8_t *speed);
 int32_t                       camera_sensor_set_anti_flicker(bool enable);
 int32_t                       camera_sensor_get_anti_flicker(bool *enable);
 /* 50 or 60 Hz, -EINVAL otherwise. Only anti-flicker uses it; it can be set while that is off. */

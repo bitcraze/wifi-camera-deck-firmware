@@ -40,6 +40,9 @@
 #define NT99141_REG_AE_CONTROL_0   0x32BB
 #define NT99141_ANTI_FLICKER_EN    0x04
 #define NT99141_ANTI_FLICKER_MIN   0x08
+#define NT99141_AE_SPEED           0xF0
+#define NT99141_AE_SPEED_SHIFT     4
+#define NT99141_AE_SPEED_MAX       15
 #define NT99141_REG_AE_TARGET      0x32BC
 #define NT99141_REG_AE_CONVERGE    0x32BD
 #define NT99141_AE_RANGE_MAX       127
@@ -734,6 +737,37 @@ int32_t camera_sensor_get_auto_exposure_converge_range(uint8_t *range)
         return err;
     }
     return nt99141_get_ae_range(NT99141_REG_AE_CONVERGE, range);
+}
+
+int32_t camera_sensor_set_auto_exposure_speed(uint8_t speed)
+{
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    if (speed > NT99141_AE_SPEED_MAX) {
+        apiservice_error_detail("speed max %u", NT99141_AE_SPEED_MAX);
+        return -EINVAL;
+    }
+    return sensor_write_masked(NT99141_REG_AE_CONTROL_0, NT99141_AE_SPEED, speed << NT99141_AE_SPEED_SHIFT);
+}
+
+int32_t camera_sensor_get_auto_exposure_speed(uint8_t *speed)
+{
+    int32_t err;
+
+    if (speed == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    err = sensor_read_masked(NT99141_REG_AE_CONTROL_0, NT99141_AE_SPEED, speed);
+    if (err == 0) {
+        *speed >>= NT99141_AE_SPEED_SHIFT;
+    }
+    return err;
 }
 
 int32_t camera_sensor_set_anti_flicker(bool enable)

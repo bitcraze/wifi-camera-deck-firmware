@@ -74,6 +74,16 @@ int32_t camera_sensor_set_auto_exposure_converge_range(uint8_t range)
     s_set_arg = range;
     return stub("set_auto_exposure_converge_range");
 }
+int32_t camera_sensor_get_auto_exposure_speed(uint8_t *speed)
+{
+    *speed = 0x5Au;
+    return stub("get_auto_exposure_speed");
+}
+int32_t camera_sensor_set_auto_exposure_speed(uint8_t speed)
+{
+    s_set_arg = speed;
+    return stub("set_auto_exposure_speed");
+}
 int32_t camera_sensor_get_exposure(uint32_t *us) { *us = 0x12345678u; return stub("get_exposure"); }
 int32_t camera_sensor_set_exposure(uint32_t us) { s_set_arg = us; return stub("set_exposure"); }
 int32_t camera_sensor_get_gain_analog(uint16_t *gain) { *gain = 0x1234u; return stub("get_gain_analog"); }
@@ -138,6 +148,8 @@ static const camera_path_t k_paths[] = {
       "get_auto_exposure_detect_range", "set_auto_exposure_detect_range" },
     { "camera.auto_exposure_converge_range", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au,
       "get_auto_exposure_converge_range", "set_auto_exposure_converge_range" },
+    { "camera.auto_exposure_speed", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au, "get_auto_exposure_speed",
+      "set_auto_exposure_speed" },
     /* Microseconds, the whole u32 range through the handler. */
     { "camera.exposure", APISERVICE_VALUE_TYPE_U32, k_u32, sizeof(k_u32), 0x12345678u, "get_exposure",
       "set_exposure" },
