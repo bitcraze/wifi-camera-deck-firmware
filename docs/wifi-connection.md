@@ -78,8 +78,12 @@ it leaves one network for another, and are not a failure.
   with `just test-wifi`.
 - `src/wifi/wifi.c`: the SDK calls, and the SDK events. The SDK calls
   `wifi_event_handler()` in the timer task with the scheduler suspended, so the
-  handler reads the status code and pends the state update to the timer task
-  (`xTimerPendFunctionCall()`), where it may take the lock.
+  handler reads the status code and queues the state update, without
+  blocking, to the WiFi event task (`wifi_evt`), where it may take the lock.
+  The task also collects the scan results and handles the DHCP timeout,
+  whose timer only queues it. It sleeps on the queue between events, at a
+  priority below the SDK's WiFi task, so that the work stays out of the timer
+  task, which runs above all other tasks.
 - `src/wifi/wifi_api.c`: the paths.
 
 The join uses a full scan (`scan_mode` 1), so that the AP with the best signal

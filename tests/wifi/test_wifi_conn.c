@@ -35,6 +35,7 @@ static int s_failures;
 static int s_fake_locks_held;
 static TickType_t s_fake_tick;
 static StaticTimer_t *s_fake_timer;
+static int s_fake_dhcp_timeout_calls;
 static int s_fake_sta_connect_result;
 static int s_fake_sta_connect_calls;
 static wifi_mgmr_sta_connect_params_t s_fake_sta_connect_params;
@@ -157,6 +158,7 @@ static void fake_reset(void)
     s_fake_locks_held = 0;
     s_fake_tick = 0;
     s_fake_timer = NULL;
+    s_fake_dhcp_timeout_calls = 0;
     s_fake_sta_connect_result = 0;
     s_fake_sta_connect_calls = 0;
     memset(&s_fake_sta_connect_params, 0, sizeof(s_fake_sta_connect_params));
@@ -191,10 +193,17 @@ static uint8_t conn_fail_reason(void)
     return reason;
 }
 
+/* The on_dhcp_timeout of wifi_conn_init(), which queues the timeout to the
+ * WiFi event task in the firmware. */
+static void fake_on_dhcp_timeout(void)
+{
+    s_fake_dhcp_timeout_calls++;
+}
+
 static void setup_runtime(void)
 {
     fake_reset();
-    wifi_conn_init();
+    wifi_conn_init(fake_on_dhcp_timeout);
     s_fake_tick = 1000;
 }
 
@@ -612,14 +621,14 @@ static void test_runtime_dhcp_timeout(void)
     CHECK(s_fake_timer->running);
     s_fake_notify_calls = 0;
 
-    /* Fired early, for example by a stale timer: no change. */
+    /* Handled early, for example after a stale timer: no change. */
     s_fake_tick += WIFI_CONN_DHCP_TIMEOUT_MS - 1;
-    s_fake_timer->callback(s_fake_timer);
+    wifi_conn_handle_dhcp_timeout();
     CHECK(conn_state() == WIFI_CONN_STATE_CONNECTED);
     CHECK(s_fake_notify_calls == 0);
 
     s_fake_tick += 1;
-    s_fake_timer->callback(s_fake_timer);
+    wifi_conn_handle_dhcp_timeout();
     CHECK(conn_state() == WIFI_CONN_STATE_FAILED);
     CHECK(conn_fail_reason() == WIFI_CONN_FAIL_NO_IP);
     CHECK(s_fake_notify_calls == 2);
@@ -638,8 +647,23 @@ static void test_runtime_lost_ip_restarts_dhcp_timer(void)
     CHECK(s_fake_timer->running);
 
     s_fake_tick += WIFI_CONN_DHCP_TIMEOUT_MS - 1;
-    s_fake_timer->callback(s_fake_timer);
+    wifi_conn_handle_dhcp_timeout();
     CHECK(conn_state() == WIFI_CONN_STATE_CONNECTED);
+}
+
+/* The timer runs in the timer task, so it only hands the timeout over. */
+static void test_runtime_dhcp_timer_only_hands_over(void)
+{
+    setup_runtime_connecting();
+    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
+    s_fake_notify_calls = 0;
+    s_fake_tick += WIFI_CONN_DHCP_TIMEOUT_MS;
+
+    s_fake_timer->callback(s_fake_timer);
+    CHECK(s_fake_dhcp_timeout_calls == 1);
+    CHECK(conn_state() == WIFI_CONN_STATE_CONNECTED);
+    CHECK(s_fake_notify_calls == 0);
+    CHECK(s_fake_locks_held == 0);
 }
 
 static void test_runtime_other_event_is_ignored(void)
@@ -695,6 +719,7 @@ int main(void)
     test_runtime_disconnect_rejected_by_sdk();
     test_runtime_failed_join_notifies_reason_first();
     test_runtime_dhcp_timeout();
+    test_runtime_dhcp_timer_only_hands_over();
     test_runtime_lost_ip_restarts_dhcp_timer();
     test_runtime_other_event_is_ignored();
     test_runtime_get_rejects_null();

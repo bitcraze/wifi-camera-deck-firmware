@@ -16,6 +16,8 @@ typedef enum {
     TASK_PRIORITY_MJPEGSTREAMER,
     /* Above the stream so lookups are answered under load, it does little work */
     TASK_PRIORITY_MDNSRESPONDER,
+    /* Handles the WiFi events: rare and short, so below the SDK's WiFi task */
+    TASK_PRIORITY_WIFI_EVENT,
     TASK_PRIORITY_WIFI,
     TASK_PRIORITY_APISERVICE,
     /*

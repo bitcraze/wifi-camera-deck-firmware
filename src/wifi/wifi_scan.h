@@ -118,7 +118,7 @@ int32_t wifi_scan_start(void);
 /**
  * @brief Collect the APs of a finished scan and set the list to done.
  *
- * Called in the timer task after the SDK reported CODE_WIFI_ON_SCAN_DONE.
+ * Called in the WiFi event task after the SDK reported CODE_WIFI_ON_SCAN_DONE.
  * Ignored when no scan is running.
  */
 void wifi_scan_collect(void);

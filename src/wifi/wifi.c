@@ -2,7 +2,7 @@
 #include "app_config.h"
 #include "FreeRTOS.h"
 #include "task.h"
-#include "timers.h"
+#include "queue.h"
 #include <lwip/tcpip.h>
 #include <lwip/netif.h>
 #include "export/qcc74x_fw_api.h"
@@ -21,7 +21,32 @@
 
 #define WIFI_STACK_SIZE (1536)
 
+/* The stack of the WiFi event task, in words. Measured on hardware at most
+ * 163 words used, by a disconnect event and by scan collection. */
+#define WIFI_EVENT_STACK_WORDS  (384)
+#define WIFI_EVENT_QUEUE_LENGTH (8)
+
+typedef enum {
+    WIFI_EVENT_CONN,         /* an SDK event for wifi_conn */
+    WIFI_EVENT_SCAN_DONE,    /* the SDK reported CODE_WIFI_ON_SCAN_DONE */
+    WIFI_EVENT_DHCP_TIMEOUT, /* the DHCP timer of wifi_conn ran out */
+} wifi_event_kind_t;
+
+typedef struct {
+    uint8_t  kind;        /* a wifi_event_kind_t */
+    uint16_t status_code; /* WIFI_EVENT_CONN: the SDK status code of a disconnect, else 0 */
+    uint32_t code;        /* WIFI_EVENT_CONN: the SDK event code */
+} wifi_event_t;
+
 static TaskHandle_t      wifi_fw_task;
+
+/* The WiFi event task handles, one at a time, the work that the SDK events
+ * and the DHCP timer hand over, outside the timer task. */
+static QueueHandle_t s_event_queue;
+static StaticQueue_t s_event_queue_storage;
+static uint8_t       s_event_queue_buffer[WIFI_EVENT_QUEUE_LENGTH * sizeof(wifi_event_t)];
+static StaticTask_t  s_event_task_storage;
+static StackType_t   s_event_task_stack[WIFI_EVENT_STACK_WORDS];
 static volatile bool wifi_connected = false;
 static volatile bool got_ip         = false;
 
@@ -91,25 +116,50 @@ int32_t wifi_get_ip_info(uint8_t ip[4], uint8_t netmask[4], uint8_t gateway[4], 
     return 0;
 }
 
-/* Runs in the timer task, pended by wifi_event_handler(), with the SDK
- * status code of a disconnect in the low 16 bits. */
-static void wifi_conn_event(void *unused, uint32_t code_and_status)
+/* Queue an event for the WiFi event task. Does not block, so that it can be
+ * called with the scheduler suspended and in the timer task. */
+static bool post_event(uint8_t kind, uint32_t code, uint16_t status_code)
 {
-    (void)unused;
-    wifi_conn_handle_event(code_and_status >> 16, (uint16_t)(code_and_status & 0xffffu));
+    wifi_event_t event = { .kind = kind, .status_code = status_code, .code = code };
+    return xQueueSendToBack(s_event_queue, &event, 0) == pdTRUE;
+}
+
+static void wifi_event_task(void *arg)
+{
+    wifi_event_t event;
+
+    (void)arg;
+    for (;;) {
+        if (xQueueReceive(s_event_queue, &event, portMAX_DELAY) != pdTRUE) {
+            continue;
+        }
+        switch (event.kind) {
+        case WIFI_EVENT_CONN:
+            wifi_conn_handle_event(event.code, event.status_code);
+            break;
+        case WIFI_EVENT_SCAN_DONE:
+            wifi_scan_collect();
+            break;
+        case WIFI_EVENT_DHCP_TIMEOUT:
+            wifi_conn_handle_dhcp_timeout();
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+/* Runs in the timer task. */
+static void wifi_dhcp_timeout(void)
+{
+    if (!post_event(WIFI_EVENT_DHCP_TIMEOUT, 0, 0)) {
+        printf("[WIFI] DHCP timeout lost, the connection state may be stale\r\n");
+    }
 }
 
 int32_t wifi_start_scan(void)
 {
     return wifi_scan_start();
-}
-
-/* Runs in the timer task, after the SDK reported that a scan is done. */
-static void wifi_scan_done_event(void *unused1, uint32_t unused2)
-{
-    (void)unused1;
-    (void)unused2;
-    wifi_scan_collect();
 }
 
 int32_t wifi_get_scan_state(uint8_t *state)
@@ -149,14 +199,15 @@ static int wifi_start_firmware_task(void)
 }
 
 /* Called by the SDK in the timer task, with the scheduler suspended, so it
- * must not block: the work that takes a lock is pended to the timer task. */
+ * must not block: the work that takes a lock is queued to the WiFi event
+ * task. */
 void wifi_event_handler(uint32_t code)
 {
     if (code == CODE_WIFI_ON_CONNECTING || code == CODE_WIFI_ON_CONNECTED || code == CODE_WIFI_ON_GOT_IP ||
         code == CODE_WIFI_ON_LOST_IP || code == CODE_WIFI_ON_DISCONNECT) {
         /* Read now: the code belongs to this disconnect. */
         uint16_t status_code = code == CODE_WIFI_ON_DISCONNECT ? wifi_mgmr_sta_info_status_code_get() : 0;
-        if (xTimerPendFunctionCall(wifi_conn_event, NULL, (code << 16) | status_code, 0) != pdPASS) {
+        if (!post_event(WIFI_EVENT_CONN, code, status_code)) {
             printf("[WIFI] Event %u lost, the connection state may be stale\r\n", code);
         }
     }
@@ -175,7 +226,7 @@ void wifi_event_handler(uint32_t code)
             wifi_connected = true;
         } break;
         case CODE_WIFI_ON_GOT_IP: {
-            printf("[WIFI] Got IP address - also it's Friday!\r\n");
+            printf("[WIFI] Got IP address\r\n");
 
             struct netif *netif = (struct netif *)fhost_to_net_if(0);
             if (netif && !ip4_addr_isany(netif_ip4_addr(netif))) {
@@ -193,7 +244,7 @@ void wifi_event_handler(uint32_t code)
         } break;
         case CODE_WIFI_ON_SCAN_DONE: {
             /* Collect outside the WiFi manager, which reports the event. */
-            if (xTimerPendFunctionCall(wifi_scan_done_event, NULL, 0, 0) != pdPASS) {
+            if (!post_event(WIFI_EVENT_SCAN_DONE, 0, 0)) {
                 printf("[WIFI] Scan done, but the results could not be collected\r\n");
             }
         } break;
@@ -216,7 +267,11 @@ void wifi_event_handler(uint32_t code)
 
 void wifi_init(void)
 {
-    wifi_conn_init();
+    s_event_queue = xQueueCreateStatic(WIFI_EVENT_QUEUE_LENGTH, sizeof(wifi_event_t), s_event_queue_buffer,
+                                       &s_event_queue_storage);
+    xTaskCreateStatic(wifi_event_task, "wifi_evt", WIFI_EVENT_STACK_WORDS, NULL, TASK_PRIORITY_WIFI_EVENT,
+                      s_event_task_stack, &s_event_task_storage);
+    wifi_conn_init(wifi_dhcp_timeout);
     wifi_scan_init();
     printf("[INIT] Initializing PHY RF...\r\n");
     if (0 != rfparam_init(0, NULL, 0)) {

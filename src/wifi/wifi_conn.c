@@ -30,6 +30,7 @@ static wifi_conn_t       s_conn;
  * WIFI_CONN_DHCP_TIMEOUT_MS. */
 static TimerHandle_t     s_dhcp_timer;
 static StaticTimer_t     s_dhcp_timer_storage;
+static wifi_conn_dhcp_timeout_fn_t s_on_dhcp_timeout;
 
 static uint8_t set_state(wifi_conn_t *conn, uint8_t state)
 {
@@ -196,10 +197,15 @@ static void notify_changes(uint8_t changed)
     }
 }
 
-/* Runs in the timer task. */
-static void dhcp_timeout(TimerHandle_t timer)
+/* Runs in the timer task: hand the timeout over, without blocking. */
+static void dhcp_timer_expired(TimerHandle_t timer)
 {
     (void)timer;
+    s_on_dhcp_timeout();
+}
+
+void wifi_conn_handle_dhcp_timeout(void)
+{
     xSemaphoreTake(s_conn_lock, portMAX_DELAY);
     uint8_t changed = wifi_conn_check_dhcp_timeout(&s_conn, now_ms());
     xSemaphoreGive(s_conn_lock);
@@ -209,14 +215,15 @@ static void dhcp_timeout(TimerHandle_t timer)
     notify_changes(changed);
 }
 
-void wifi_conn_init(void)
+void wifi_conn_init(wifi_conn_dhcp_timeout_fn_t on_dhcp_timeout)
 {
     s_ready = false;
+    s_on_dhcp_timeout = on_dhcp_timeout;
     s_network_lock = xSemaphoreCreateMutexStatic(&s_network_lock_storage);
     s_conn_lock = xSemaphoreCreateMutexStatic(&s_conn_lock_storage);
     wifi_conn_reset(&s_conn);
     s_dhcp_timer = xTimerCreateStatic("dhcp", pdMS_TO_TICKS(WIFI_CONN_DHCP_TIMEOUT_MS), pdFALSE, NULL,
-                                      dhcp_timeout, &s_dhcp_timer_storage);
+                                      dhcp_timer_expired, &s_dhcp_timer_storage);
 }
 
 void wifi_conn_set_ready(void)

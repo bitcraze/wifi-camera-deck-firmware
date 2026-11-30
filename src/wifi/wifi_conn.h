@@ -147,10 +147,19 @@ uint8_t wifi_conn_check_dhcp_timeout(wifi_conn_t *conn, uint32_t now_ms);
 wifi_conn_fail_reason_t wifi_conn_fail_reason_of(uint16_t status_code, bool joined);
 
 /**
+ * @brief Called in the timer task when the DHCP timeout runs out. It must not
+ * block: it hands the timeout to the WiFi event task, which then calls
+ * wifi_conn_handle_dhcp_timeout().
+ */
+typedef void (*wifi_conn_dhcp_timeout_fn_t)(void);
+
+/**
  * @brief Create the locks and the DHCP timer, and set the connection to
  * disconnected, without a network. Called once from wifi_init().
+ *
+ * @param on_dhcp_timeout Called when the DHCP timeout runs out.
  */
-void wifi_conn_init(void);
+void wifi_conn_init(wifi_conn_dhcp_timeout_fn_t on_dhcp_timeout);
 
 /**
  * @brief Allow joins, once the SDK reported CODE_WIFI_ON_MGMR_DONE.
@@ -207,10 +216,19 @@ int32_t wifi_conn_get_fail_reason(uint8_t *reason);
  * @brief Update the connection on an SDK event, and start or stop the DHCP
  * timeout.
  *
- * Called in the timer task, pended by wifi_event_handler(). Codes other than
+ * Called in the WiFi event task, queued by wifi_event_handler(). Codes other than
  * CODE_WIFI_ON_CONNECTING, _CONNECTED, _GOT_IP, _LOST_IP and _DISCONNECT
  * change nothing.
  *
  * @param status_code The SDK status code of a disconnect, else 0.
  */
 void wifi_conn_handle_event(uint32_t code, uint16_t status_code);
+
+/**
+ * @brief Fail a join that has been connected without an IP address for
+ * WIFI_CONN_DHCP_TIMEOUT_MS, see wifi_conn_check_dhcp_timeout().
+ *
+ * Called in the WiFi event task, after the on_dhcp_timeout of
+ * wifi_conn_init().
+ */
+void wifi_conn_handle_dhcp_timeout(void);
