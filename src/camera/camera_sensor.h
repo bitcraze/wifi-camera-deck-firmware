@@ -28,6 +28,16 @@ int32_t                       camera_sensor_set_gain_analog(uint16_t gain);
 int32_t                       camera_sensor_get_gain_analog(uint16_t *gain);
 int32_t                       camera_sensor_set_gain_digital(uint8_t gain);
 int32_t                       camera_sensor_get_gain_digital(uint8_t *gain);
+/* The brightness that auto exposure steers to. It starts adjusting when the brightness is
+ * further from the target than the detect range, and stops once it is within the converge range.
+ * Both ranges are distances from the target and follow it when the target is set. A converge
+ * range wider than the detect range decides both. */
+int32_t                       camera_sensor_set_auto_exposure_target(uint8_t target);
+int32_t                       camera_sensor_get_auto_exposure_target(uint8_t *target);
+int32_t                       camera_sensor_set_auto_exposure_detect_range(uint8_t range);
+int32_t                       camera_sensor_get_auto_exposure_detect_range(uint8_t *range);
+int32_t                       camera_sensor_set_auto_exposure_converge_range(uint8_t range);
+int32_t                       camera_sensor_get_auto_exposure_converge_range(uint8_t *range);
 int32_t                       camera_sensor_set_anti_flicker(bool enable);
 int32_t                       camera_sensor_get_anti_flicker(bool *enable);
 /* 50 or 60 Hz, -EINVAL otherwise. Only anti-flicker uses it; it can be set while that is off. */

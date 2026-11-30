@@ -115,6 +115,42 @@ static uint8_t set_auto_exposure(void *ctx, const apiservice_value_t *in)
     return set_result(camera_sensor_set_auto_exposure(in->b));
 }
 
+static uint8_t get_auto_exposure_target(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_auto_exposure_target(&out->u8));
+}
+
+static uint8_t set_auto_exposure_target(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_auto_exposure_target(in->u8));
+}
+
+static uint8_t get_auto_exposure_detect_range(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_auto_exposure_detect_range(&out->u8));
+}
+
+static uint8_t set_auto_exposure_detect_range(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_auto_exposure_detect_range(in->u8));
+}
+
+static uint8_t get_auto_exposure_converge_range(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_auto_exposure_converge_range(&out->u8));
+}
+
+static uint8_t set_auto_exposure_converge_range(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_auto_exposure_converge_range(in->u8));
+}
+
 static uint8_t get_exposure(const void *ctx, apiservice_value_t *out)
 {
     (void)ctx;
@@ -244,6 +280,12 @@ static uint8_t set_blue_gain(void *ctx, const apiservice_value_t *in)
 APISERVICE_STATE_FN("camera.color", APISERVICE_VALUE_TYPE_BOOL, get_color, set_color);
 APISERVICE_STATE_FN("camera.framing", APISERVICE_VALUE_TYPE_BYTES, get_framing, set_framing);
 APISERVICE_STATE_FN("camera.auto_exposure", APISERVICE_VALUE_TYPE_BOOL, get_auto_exposure, set_auto_exposure);
+APISERVICE_STATE_FN("camera.auto_exposure_target", APISERVICE_VALUE_TYPE_U8, get_auto_exposure_target,
+                    set_auto_exposure_target);
+APISERVICE_STATE_FN("camera.auto_exposure_detect_range", APISERVICE_VALUE_TYPE_U8, get_auto_exposure_detect_range,
+                    set_auto_exposure_detect_range);
+APISERVICE_STATE_FN("camera.auto_exposure_converge_range", APISERVICE_VALUE_TYPE_U8, get_auto_exposure_converge_range,
+                    set_auto_exposure_converge_range);
 APISERVICE_STATE_FN("camera.exposure", APISERVICE_VALUE_TYPE_U32, get_exposure, set_exposure);
 APISERVICE_STATE_FN("camera.gain_analog", APISERVICE_VALUE_TYPE_U16, get_gain_analog, set_gain_analog);
 APISERVICE_STATE_FN("camera.gain_digital", APISERVICE_VALUE_TYPE_U8, get_gain_digital, set_gain_digital);
