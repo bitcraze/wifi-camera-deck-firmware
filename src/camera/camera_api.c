@@ -127,6 +127,30 @@ static uint8_t set_exposure(void *ctx, const apiservice_value_t *in)
     return set_result(camera_sensor_set_exposure(in->u32));
 }
 
+static uint8_t get_gain_analog(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_gain_analog(&out->u16));
+}
+
+static uint8_t set_gain_analog(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_gain_analog(in->u16));
+}
+
+static uint8_t get_gain_digital(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_gain_digital(&out->u8));
+}
+
+static uint8_t set_gain_digital(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_gain_digital(in->u8));
+}
+
 static uint8_t get_anti_flicker(const void *ctx, apiservice_value_t *out)
 {
     (void)ctx;
@@ -221,6 +245,8 @@ APISERVICE_STATE_FN("camera.color", APISERVICE_VALUE_TYPE_BOOL, get_color, set_c
 APISERVICE_STATE_FN("camera.framing", APISERVICE_VALUE_TYPE_BYTES, get_framing, set_framing);
 APISERVICE_STATE_FN("camera.auto_exposure", APISERVICE_VALUE_TYPE_BOOL, get_auto_exposure, set_auto_exposure);
 APISERVICE_STATE_FN("camera.exposure", APISERVICE_VALUE_TYPE_U32, get_exposure, set_exposure);
+APISERVICE_STATE_FN("camera.gain_analog", APISERVICE_VALUE_TYPE_U16, get_gain_analog, set_gain_analog);
+APISERVICE_STATE_FN("camera.gain_digital", APISERVICE_VALUE_TYPE_U8, get_gain_digital, set_gain_digital);
 APISERVICE_STATE_FN("camera.anti_flicker", APISERVICE_VALUE_TYPE_BOOL, get_anti_flicker, set_anti_flicker);
 APISERVICE_STATE_FN("camera.mains_frequency", APISERVICE_VALUE_TYPE_U8, get_mains_frequency, set_mains_frequency);
 APISERVICE_STATE_FN("camera.anti_flicker_force_min", APISERVICE_VALUE_TYPE_BOOL, get_anti_flicker_force_min,

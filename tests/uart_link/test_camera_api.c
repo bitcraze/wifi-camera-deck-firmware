@@ -46,6 +46,10 @@ int32_t camera_sensor_get_auto_exposure(bool *enable) { *enable = true; return s
 int32_t camera_sensor_set_auto_exposure(bool enable) { s_set_arg = enable; return stub("set_auto_exposure"); }
 int32_t camera_sensor_get_exposure(uint32_t *us) { *us = 0x12345678u; return stub("get_exposure"); }
 int32_t camera_sensor_set_exposure(uint32_t us) { s_set_arg = us; return stub("set_exposure"); }
+int32_t camera_sensor_get_gain_analog(uint16_t *gain) { *gain = 0x1234u; return stub("get_gain_analog"); }
+int32_t camera_sensor_set_gain_analog(uint16_t gain) { s_set_arg = gain; return stub("set_gain_analog"); }
+int32_t camera_sensor_get_gain_digital(uint8_t *gain) { *gain = 0x5Au; return stub("get_gain_digital"); }
+int32_t camera_sensor_set_gain_digital(uint8_t gain) { s_set_arg = gain; return stub("set_gain_digital"); }
 int32_t camera_sensor_get_anti_flicker(bool *enable) { *enable = true; return stub("get_anti_flicker"); }
 int32_t camera_sensor_set_anti_flicker(bool enable) { s_set_arg = enable; return stub("set_anti_flicker"); }
 int32_t camera_sensor_get_mains_frequency(uint8_t *hz) { *hz = 0x5Au; return stub("get_mains_frequency"); }
@@ -101,6 +105,10 @@ static const camera_path_t k_paths[] = {
     /* Microseconds, the whole u32 range through the handler. */
     { "camera.exposure", APISERVICE_VALUE_TYPE_U32, k_u32, sizeof(k_u32), 0x12345678u, "get_exposure",
       "set_exposure" },
+    { "camera.gain_analog", APISERVICE_VALUE_TYPE_U16, k_u16, sizeof(k_u16), 0x1234u, "get_gain_analog",
+      "set_gain_analog" },
+    { "camera.gain_digital", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au, "get_gain_digital",
+      "set_gain_digital" },
     { "camera.anti_flicker", APISERVICE_VALUE_TYPE_BOOL, k_bool, sizeof(k_bool), 1u, "get_anti_flicker",
       "set_anti_flicker" },
     { "camera.mains_frequency", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au, "get_mains_frequency",

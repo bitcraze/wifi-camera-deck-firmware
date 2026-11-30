@@ -21,6 +21,13 @@ int32_t                       camera_sensor_get_auto_exposure(bool *enable);
  * while auto exposure is on, and -EINVAL above 800 ms. */
 int32_t                       camera_sensor_set_exposure(uint32_t us);
 int32_t                       camera_sensor_get_exposure(uint32_t *us);
+/* The analogue gain in sixteenths, so 16 is 1x. A set is rounded to the nearest gain the sensor
+ * has, and a get returns the gain in use. Setting either gain returns -EPERM while auto exposure
+ * is on. */
+int32_t                       camera_sensor_set_gain_analog(uint16_t gain);
+int32_t                       camera_sensor_get_gain_analog(uint16_t *gain);
+int32_t                       camera_sensor_set_gain_digital(uint8_t gain);
+int32_t                       camera_sensor_get_gain_digital(uint8_t *gain);
 int32_t                       camera_sensor_set_anti_flicker(bool enable);
 int32_t                       camera_sensor_get_anti_flicker(bool *enable);
 /* 50 or 60 Hz, -EINVAL otherwise. Only anti-flicker uses it; it can be set while that is off. */

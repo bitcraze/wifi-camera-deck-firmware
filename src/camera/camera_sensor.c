@@ -25,6 +25,13 @@
 
 #define NT99141_REG_EXPOSURE_H     0x3012
 #define NT99141_REG_EXPOSURE_L     0x3013
+#define NT99141_REG_GAIN_DIGITAL   0x301C
+#define NT99141_GAIN_DIGITAL_MASK  0x03
+#define NT99141_REG_GAIN_ANALOG    0x301D
+#define NT99141_GAIN_ANALOG_MASK   0x7F
+#define NT99141_GAIN_ANALOG_FINE   0x0F
+#define NT99141_GAIN_ANALOG_MIN    17
+#define NT99141_GAIN_ANALOG_MAX    256
 #define NT99141_REG_ACTIVATE       0x3060
 #define NT99141_ACTIVATE_LOAD      0x01
 
@@ -391,9 +398,21 @@ static int32_t nt99141_set_flicker_base(uint16_t line_total, uint8_t mains_hz)
     return err;
 }
 
+/* Checked under its own lock: auto exposure switched on before the write still overwrites the value. */
+static int32_t nt99141_check_auto_exposure_off(void)
+{
+    bool    auto_exposure;
+    int32_t err = camera_sensor_get_auto_exposure(&auto_exposure);
+
+    if (err == 0 && auto_exposure) {
+        apiservice_error_detail("auto exposure is on, turn it off first");
+        err = -EPERM;
+    }
+    return err;
+}
+
 int32_t camera_sensor_set_exposure(uint32_t us)
 {
-    bool     auto_exposure;
     uint16_t line_total;
     int32_t  err;
 
@@ -405,14 +424,9 @@ int32_t camera_sensor_set_exposure(uint32_t us)
         apiservice_error_detail("exposure max %u us", NT99141_EXPOSURE_MAX_US);
         return -EINVAL;
     }
-    /* Checked under its own lock: auto exposure switched on before the write still overwrites the value. */
-    err = camera_sensor_get_auto_exposure(&auto_exposure);
+    err = nt99141_check_auto_exposure_off();
     if (err != 0) {
         return err;
-    }
-    if (auto_exposure) {
-        apiservice_error_detail("auto exposure is on, turn it off first");
-        return -EPERM;
     }
     err = sensor_read_pair(NT99141_REG_LINE_TOTAL_H, &line_total);
     if (err != 0) {
@@ -449,6 +463,118 @@ int32_t camera_sensor_get_exposure(uint32_t *us)
     }
     if (err == 0) {
         *us = nt99141_exposure_from_reg(reg, line_total);
+    }
+    return err;
+}
+
+/* In sixteenths. The low four bits give 17 to 32 sixteenths, and each of the three bits above
+ * them doubles that. */
+static uint16_t nt99141_analog_gain_from_reg(uint8_t reg)
+{
+    uint16_t gain = 17 + (reg & NT99141_GAIN_ANALOG_FINE);
+
+    for (uint8_t bit = 0x10; bit <= 0x40; bit <<= 1) {
+        if (reg & bit) {
+            gain *= 2;
+        }
+    }
+    return gain;
+}
+
+/* The register value of the nearest gain the sensor has. */
+static uint8_t nt99141_analog_gain_to_reg(uint16_t gain)
+{
+    uint8_t  best_reg = 0;
+    uint16_t best_off = UINT16_MAX;
+
+    for (uint8_t doublings = 0; doublings <= 3; doublings++) {
+        const uint16_t step = 1U << doublings;
+        const uint16_t fine = (gain + step / 2) / step;
+        const uint8_t  reg  = (uint8_t)((step - 1) << 4) | (fine < 17 ? 0 : fine > 32 ? 15 : fine - 17);
+        const uint16_t got  = nt99141_analog_gain_from_reg(reg);
+        const uint16_t off  = got > gain ? got - gain : gain - got;
+
+        if (off < best_off) {
+            best_reg = reg;
+            best_off = off;
+        }
+    }
+    return best_reg;
+}
+
+int32_t camera_sensor_set_gain_analog(uint16_t gain)
+{
+    int32_t err;
+
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    if (gain < NT99141_GAIN_ANALOG_MIN || gain > NT99141_GAIN_ANALOG_MAX) {
+        apiservice_error_detail("analog gain must be %u to %u", NT99141_GAIN_ANALOG_MIN, NT99141_GAIN_ANALOG_MAX);
+        return -EINVAL;
+    }
+    err = nt99141_check_auto_exposure_off();
+    if (err != 0) {
+        return err;
+    }
+    return sensor_write_masked(NT99141_REG_GAIN_ANALOG, NT99141_GAIN_ANALOG_MASK, nt99141_analog_gain_to_reg(gain));
+}
+
+int32_t camera_sensor_get_gain_analog(uint16_t *gain)
+{
+    uint8_t reg;
+    int32_t err;
+
+    if (gain == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    err = sensor_read_masked(NT99141_REG_GAIN_ANALOG, NT99141_GAIN_ANALOG_MASK, &reg);
+    if (err == 0) {
+        *gain = nt99141_analog_gain_from_reg(reg);
+    }
+    return err;
+}
+
+int32_t camera_sensor_set_gain_digital(uint8_t gain)
+{
+    int32_t err;
+
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    if (gain != 1 && gain != 2 && gain != 4) {
+        apiservice_error_detail("digital gain must be 1, 2 or 4");
+        return -EINVAL;
+    }
+    err = nt99141_check_auto_exposure_off();
+    if (err != 0) {
+        return err;
+    }
+    /* Each of the two bits doubles the gain. */
+    return sensor_write_masked(NT99141_REG_GAIN_DIGITAL, NT99141_GAIN_DIGITAL_MASK, gain - 1);
+}
+
+int32_t camera_sensor_get_gain_digital(uint8_t *gain)
+{
+    uint8_t reg;
+    int32_t err;
+
+    if (gain == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    err = sensor_read_masked(NT99141_REG_GAIN_DIGITAL, NT99141_GAIN_DIGITAL_MASK, &reg);
+    if (err == 0) {
+        *gain = ((reg >> 1) + 1) * ((reg & 1) + 1);
     }
     return err;
 }
