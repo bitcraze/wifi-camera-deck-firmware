@@ -868,8 +868,10 @@ namespaces, see [API Service Data Model](common/apiservice.md#api-service-data-m
 - A path may be registered both as a state and as a command. `CMD` then runs
   the command, and `GET`, `SET` and `NOTIFY` use the state.
 
-`operation_not_supported` is therefore only sent for states: `GET` on a
-write-only state and `SET` on a read-only state.
+The handlers therefore only send `operation_not_supported` for states: `GET`
+on a write-only state and `SET` on a read-only state. A get or set function may
+also return it, when the target lacks what the path needs, see
+[Guidelines for implementing get and set functions](#guidelines-for-implementing-get-and-set-functions).
 
 The response kind on success is given by the command entry, not chosen by the
 command function: a command with a result type always answers `VALUE`, and a
@@ -893,7 +895,7 @@ request failed. A get, set or command function sets it by calling
 ```c
 if (streaming) {
     apiservice_error_detail("stop the stream before changing resolution");
-    return APISERVICE_ERROR_BUSY;
+    return APISERVICE_ERROR_COMMAND_REJECTED;
 }
 ```
 
@@ -916,8 +918,12 @@ if (streaming) {
   [CMD handler](#cmd-handler). A type is written with the name the client
   libraries use, e.g. `u8` or `string`, and a type code that is not a value
   type as `unknown`.
-- The range functions of `APISERVICE_RANGE` set `"<value> < min <min>"` or
-  `"<value> > max <max>"`.
+- The detail never contains the value of the request, the `SET` value or the
+  `CMD` argument, because a value may be secret, see
+  [ERROR](common/apiservice.md#error). It may give the limits or form that the
+  value must have, its length and type names.
+- The range functions of `APISERVICE_RANGE` set `"below min <min>"` or
+  `"above max <max>"`, without the value.
 - The set functions of `APISERVICE_STRING` and `APISERVICE_BYTES` set
   `"length <len> > max <max>"` when the value does not fit, where `<max>` is
   the size of the array minus one for a string, and the size of the array for
@@ -1453,6 +1459,7 @@ and host tests:
 | The longest error detail fills an `ERROR` response with the message limit | Compile time | `_Static_assert` in `apiservice.c` that `APISERVICE_ERROR_DETAIL_MAX_BYTES` is `APISERVICE_MAX_MESSAGE_BYTES` minus the four bytes before the detail |
 | The [error detail](#error-detail) is sent with the error of a get or set function, is ignored on success and outside a request, and is cleared per request | Host test | Get and set functions that set a detail and return an error code or `0` |
 | The error detail is cut to 60 bytes and to the response capacity, never inside a UTF-8 character | Host test | Long details, with multi-byte characters at the cut, and responses with a small capacity |
+| The error detail of a value out of range gives the limit, never the value | Host test | Range functions with values below and above the range |
 | [String validation](#string-validation) accepts well-formed UTF-8 and rejects NUL, stray and truncated sequences, overlong encodings, surrogates and code points above U+10FFFF | Host test | A table of valid and invalid byte sequences, including the boundary code points |
 | An invalid string gives the specified result in each direction | Host test | `SET` value and `CMD` argument, `GET` and `CMD` result, `NOTIFY` and `ERROR.detail` |
 
@@ -2241,8 +2248,15 @@ firmware. The two paths are examples and are not registered in version `0.0`.
   | Error code | Get function | Set function | Use |
   | --- | --- | --- | --- |
   | `APISERVICE_ERROR_INVALID_VALUE` | No | Yes | The value is not acceptable for this path, for example out of range |
-  | `APISERVICE_ERROR_BUSY` | Yes | Yes | The value cannot be read or written right now |
+  | `APISERVICE_ERROR_COMMAND_REJECTED` | No | Yes | The current state forbids the write until something else changes, for example a manual exposure while auto exposure is on |
+  | `APISERVICE_ERROR_OPERATION_NOT_SUPPORTED` | Yes | Yes | The target lacks what the path needs, for example no camera sensor was found |
+  | `APISERVICE_ERROR_BUSY` | Yes | Yes | Only for a state that ends by itself, for example the camera starting: the same request sent again later is no longer answered busy but gets its real answer, possibly an error |
   | `APISERVICE_ERROR_INTERNAL_ERROR` | Yes | Yes | Something went wrong in the firmware |
+
+  `busy` is transient only. The API storage of the Crazyflie retries a
+  request answered `busy` unchanged, so a state that only another request can
+  end is `APISERVICE_ERROR_COMMAND_REJECTED`, never `APISERVICE_ERROR_BUSY`.
+  See [Error codes](common/apiservice.md#error-codes).
 
   A function must not return any other error code. The other codes describe
   faults in the request, which the handlers find before they call the function.
@@ -2264,9 +2278,11 @@ firmware. The two paths are examples and are not registered in version `0.0`.
   write has succeeded.
 - A function runs in the [API Service task](#the-api-service-task), not in the UART
   runtime, and may block, for example on a blocking I2C transfer, a mutex or
-  a queue. A function that blocks should use a timeout on each blocking call
-  and return `APISERVICE_ERROR_BUSY` or
-  `APISERVICE_ERROR_INTERNAL_ERROR` when it runs out. The API Service
+  a queue. A function that blocks should use a timeout on each blocking call.
+  When it runs out, the function returns `APISERVICE_ERROR_BUSY` only if it
+  waited for something that is released soon by itself, for example a lock
+  that another task holds for a short time. A device that does not answer is
+  `APISERVICE_ERROR_INTERNAL_ERROR`. The API Service
   does not enforce a time limit. A function that never returns stops the
   API Service, see [A function that does not return](#a-function-that-does-not-return).
 - While a function runs, the client waits for the response, and no other
@@ -2291,6 +2307,10 @@ firmware. The two paths are examples and are not registered in version `0.0`.
   also uses.
 - Do not call `apiservice_error_detail()` inside a critical section. Leave the
   critical section first, see [Error detail](#error-detail).
+- An error detail never contains the value that the set function received,
+  because a value may be secret: write `"above max 100"`, not
+  `"101 > max 100"`. Limits, lengths and the form the value must have are
+  fine, see [Error detail](#error-detail).
 
 ### APISERVICE_CMD - A command
 
@@ -2361,7 +2381,7 @@ registers is decided separately.
   | Error code | Use |
   | --- | --- |
   | `APISERVICE_ERROR_COMMAND_REJECTED` | The command cannot be run in the current state, for example while the stream is running |
-  | `APISERVICE_ERROR_BUSY` | The command cannot be run right now, but may succeed if it is sent again later |
+  | `APISERVICE_ERROR_BUSY` | The command cannot be run yet, for a reason that ends by itself: the same command sent again later is no longer answered busy but gets its real answer, possibly an error |
   | `APISERVICE_ERROR_INVALID_VALUE` | The argument is not acceptable for this command, for example out of range |
   | `APISERVICE_ERROR_INTERNAL_ERROR` | Something went wrong in the firmware |
 
@@ -2372,6 +2392,8 @@ registers is decided separately.
   choose between them.
 - `arg` already has the declared argument type; the function only checks its
   range and meaning. It is `NULL` for a command without an argument.
+- An error detail never contains the argument, because it may be secret, see
+  [Error detail](#error-detail).
 - `out` already has `out->type` set to the result type, and the function only
   fills in the value, as a get function does. For string and bytes, `data`
   must point to storage that is still valid after the function returns. A

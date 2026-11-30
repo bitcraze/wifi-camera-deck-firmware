@@ -670,15 +670,14 @@ uint8_t apiservice_set_var_i64(void *ctx, const apiservice_value_t *in)
 
 /* Variable with a range: ctx points to a apiservice_range_t. */
 
-/* Say which limit value is outside of, as the detail of the error. */
+/* Say which limit value is outside of, as the detail of the error. The
+ * detail gives the limit but never the value, which may be secret. */
 static uint8_t out_of_range(int64_t value, const apiservice_range_t *range)
 {
     if (value < range->min) {
-        apiservice_error_detail("%lld < min %lld", (long long)value,
-                                    (long long)range->min);
+        apiservice_error_detail("below min %lld", (long long)range->min);
     } else {
-        apiservice_error_detail("%lld > max %lld", (long long)value,
-                                    (long long)range->max);
+        apiservice_error_detail("above max %lld", (long long)range->max);
     }
     return APISERVICE_ERROR_INVALID_VALUE;
 }
