@@ -48,6 +48,11 @@
 #define NT99141_REG_AE_TARGET      0x32BC
 #define NT99141_REG_AE_CONVERGE    0x32BD
 #define NT99141_AE_RANGE_MAX       127
+#define NT99141_REG_AE_MAX_EXPOSURE 0x32C0
+#define NT99141_AE_MAX_PERIODS_MIN  1
+/* The sensor has every whole number of periods up to here, and only even ones above. */
+#define NT99141_AE_MAX_PERIODS_MAX  32
+#define NT99141_REG_AE_RESTART      0x32D0
 /* The anti-flicker base has 10 bits: the top two bits of the first register, then the second. */
 #define NT99141_REG_AE_CONTROL_1   0x32C7
 #define NT99141_FLICKER_BASE_H     0xC0
@@ -826,6 +831,69 @@ int32_t camera_sensor_get_auto_exposure_zone_weights(uint8_t *weights)
     xSemaphoreGive(s_sensor_lock);
     for (size_t zone = 0; zone < CAMERA_SENSOR_ZONE_COUNT && err == 0; zone++) {
         weights[zone] = (regs[zone / 4] >> (6 - 2 * (zone % 4))) & NT99141_AE_ZONE_WEIGHT_MAX;
+    }
+    return err;
+}
+
+/* The sensor counts the longest exposure in sixteenths of a flicker period: the top four bits of
+ * the register double it, from one period at 4, and the low four bits add sixteenths. */
+static uint8_t nt99141_max_periods_to_reg(uint8_t periods)
+{
+    uint8_t doublings = 0;
+
+    while (periods >> (doublings + 1) != 0) {
+        doublings++;
+    }
+    return (uint8_t)((doublings + 4) << 4) | (((uint16_t)periods << 4 >> doublings) - 16);
+}
+
+static uint8_t nt99141_max_periods_from_reg(uint8_t reg)
+{
+    const uint8_t  doublings  = reg >> 4;
+    const uint32_t sixteenths = 16 + (reg & 0x0F);
+    const uint32_t periods    = (doublings >= 4 ? sixteenths << (doublings - 4) : sixteenths >> (4 - doublings)) / 16;
+
+    return periods > UINT8_MAX ? UINT8_MAX : periods;
+}
+
+int32_t camera_sensor_set_auto_exposure_max_periods(uint8_t periods)
+{
+    int32_t err;
+
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    if (periods < NT99141_AE_MAX_PERIODS_MIN || periods > NT99141_AE_MAX_PERIODS_MAX) {
+        apiservice_error_detail("max periods must be %u to %u", NT99141_AE_MAX_PERIODS_MIN,
+                                NT99141_AE_MAX_PERIODS_MAX);
+        return -EINVAL;
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    err = sensor_write_reg(NT99141_REG_AE_MAX_EXPOSURE, nt99141_max_periods_to_reg(periods));
+    if (err == 0) {
+        /* Without a restart, auto exposure only takes up the new limit the next time it adjusts. */
+        err = sensor_write_reg(NT99141_REG_AE_RESTART, 1);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
+int32_t camera_sensor_get_auto_exposure_max_periods(uint8_t *periods)
+{
+    uint8_t reg;
+    int32_t err;
+
+    if (periods == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    err = sensor_read_masked(NT99141_REG_AE_MAX_EXPOSURE, 0xFF, &reg);
+    if (err == 0) {
+        *periods = nt99141_max_periods_from_reg(reg);
     }
     return err;
 }

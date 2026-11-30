@@ -48,6 +48,10 @@ int32_t                       camera_sensor_get_auto_exposure_speed(uint8_t *spe
  * is narrower than those lines. Only the ratio between the weights counts. */
 int32_t                       camera_sensor_set_auto_exposure_zone_weights(const uint8_t *weights);
 int32_t                       camera_sensor_get_auto_exposure_zone_weights(uint8_t *weights);
+/* The longest exposure that auto exposure uses, in flicker periods. A period follows the mains
+ * frequency, also while anti-flicker is off. */
+int32_t                       camera_sensor_set_auto_exposure_max_periods(uint8_t periods);
+int32_t                       camera_sensor_get_auto_exposure_max_periods(uint8_t *periods);
 int32_t                       camera_sensor_set_anti_flicker(bool enable);
 int32_t                       camera_sensor_get_anti_flicker(bool *enable);
 /* 50 or 60 Hz, -EINVAL otherwise. Only anti-flicker uses it; it can be set while that is off. */
