@@ -7,15 +7,54 @@
 
 struct image_sensor_config_s;
 
+#define CAMERA_SENSOR_ZONE_COUNT 16
+
 void                          camera_sensor_init(void);
 struct image_sensor_config_s *camera_sensor_scan(void);
+/* The answer of a path that needs the video, asked while the video does not run yet, with the
+ * error detail: -EAGAIN while the camera is starting, -ENOTSUP when the scan found no sensor.
+ * Every function below also returns -EAGAIN before the scan has finished, and -ENOTSUP without
+ * an NT99141. */
+int32_t                       camera_sensor_check_not_started(void);
 int32_t                       camera_sensor_set_auto_exposure(bool enable);
 int32_t                       camera_sensor_get_auto_exposure(bool *enable);
 /* The exposure in use, in microseconds. The sensor counts it in whole rows, so a set is rounded to
- * the nearest row, at least one, and a get returns what was applied. Setting it returns -EBUSY
+ * the nearest row, at least one, and a get returns what was applied. Setting it returns -EPERM
  * while auto exposure is on, and -EINVAL above 800 ms. */
 int32_t                       camera_sensor_set_exposure(uint32_t us);
 int32_t                       camera_sensor_get_exposure(uint32_t *us);
+/* The analogue gain in sixteenths, so 16 is 1x. A set is rounded to the nearest gain the sensor
+ * has, and a get returns the gain in use. Setting either gain returns -EPERM while auto exposure
+ * is on. */
+int32_t                       camera_sensor_set_gain_analog(uint16_t gain);
+int32_t                       camera_sensor_get_gain_analog(uint16_t *gain);
+int32_t                       camera_sensor_set_gain_digital(uint8_t gain);
+int32_t                       camera_sensor_get_gain_digital(uint8_t *gain);
+/* The brightness that auto exposure steers to. It starts adjusting when the brightness is
+ * further from the target than the detect range, and stops once it is within the converge range.
+ * Both ranges are distances from the target and follow it when the target is set. A converge
+ * range wider than the detect range decides both. */
+int32_t                       camera_sensor_set_auto_exposure_target(uint8_t target);
+int32_t                       camera_sensor_get_auto_exposure_target(uint8_t *target);
+int32_t                       camera_sensor_set_auto_exposure_detect_range(uint8_t range);
+int32_t                       camera_sensor_get_auto_exposure_detect_range(uint8_t *range);
+int32_t                       camera_sensor_set_auto_exposure_converge_range(uint8_t range);
+int32_t                       camera_sensor_get_auto_exposure_converge_range(uint8_t *range);
+/* The sensor's own scale; a higher value adjusts faster. */
+int32_t                       camera_sensor_set_auto_exposure_speed(uint8_t speed);
+int32_t                       camera_sensor_get_auto_exposure_speed(uint8_t *speed);
+/* CAMERA_SENSOR_ZONE_COUNT weights, one per zone of a 4 x 4 grid, row by row from the top left.
+ * The grid lies over the lines the sensor sends, so it is wider than the picture for a crop that
+ * is narrower than those lines. Only the ratio between the weights counts. */
+int32_t                       camera_sensor_set_auto_exposure_zone_weights(const uint8_t *weights);
+int32_t                       camera_sensor_get_auto_exposure_zone_weights(uint8_t *weights);
+/* The longest exposure that auto exposure uses, in flicker periods. A period follows the mains
+ * frequency, also while anti-flicker is off. */
+int32_t                       camera_sensor_set_auto_exposure_max_periods(uint8_t periods);
+int32_t                       camera_sensor_get_auto_exposure_max_periods(uint8_t *periods);
+/* The brightness the sensor measures, on the scale of the target and weighted by the zones. It
+ * keeps measuring while auto exposure is off. */
+int32_t                       camera_sensor_get_auto_exposure_brightness(uint8_t *brightness);
 int32_t                       camera_sensor_set_anti_flicker(bool enable);
 int32_t                       camera_sensor_get_anti_flicker(bool *enable);
 /* 50 or 60 Hz, -EINVAL otherwise. Only anti-flicker uses it; it can be set while that is off. */
@@ -34,7 +73,7 @@ int32_t                       camera_sensor_get_max_frame_rate(uint16_t *fps);
 int32_t                       camera_sensor_get_frame_rate(uint16_t *fps);
 int32_t                       camera_sensor_set_auto_white_balance(bool enable);
 int32_t                       camera_sensor_get_auto_white_balance(bool *enable);
-/* Raw 10-bit gains, relative to green (reset value 0x100). Setting one returns -EBUSY
+/* Raw 10-bit gains, relative to green (reset value 0x100). Setting one returns -EPERM
  * while auto white balance is on, and -EINVAL above 0x3FF. */
 int32_t                       camera_sensor_set_red_gain(uint16_t gain);
 int32_t                       camera_sensor_get_red_gain(uint16_t *gain);

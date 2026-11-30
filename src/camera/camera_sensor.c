@@ -8,6 +8,7 @@
 #include <stdio.h>
 
 #include "apiservice.h"
+#include "camera_scan_state.h"
 
 #ifdef CONFIG_DISABLE_CONSOLE
 #define printf(...) ((void)0)
@@ -24,12 +25,35 @@
 
 #define NT99141_REG_EXPOSURE_H     0x3012
 #define NT99141_REG_EXPOSURE_L     0x3013
+#define NT99141_REG_GAIN_DIGITAL   0x301C
+#define NT99141_GAIN_DIGITAL_MASK  0x03
+#define NT99141_REG_GAIN_ANALOG    0x301D
+#define NT99141_GAIN_ANALOG_MASK   0x7F
+#define NT99141_GAIN_ANALOG_FINE   0x0F
+#define NT99141_GAIN_ANALOG_MIN    17
+#define NT99141_GAIN_ANALOG_MAX    256
 #define NT99141_REG_ACTIVATE       0x3060
 #define NT99141_ACTIVATE_LOAD      0x01
 
+#define NT99141_REG_AE_ZONE_WEIGHTS 0x32B0
+#define NT99141_AE_ZONE_WEIGHT_MAX  3
+/* Each range is an upper brightness, then a lower one in the next register. */
+#define NT99141_REG_AE_DETECT      0x32B8
+#define NT99141_REG_AE_BRIGHTNESS  0x32BA
 #define NT99141_REG_AE_CONTROL_0   0x32BB
 #define NT99141_ANTI_FLICKER_EN    0x04
 #define NT99141_ANTI_FLICKER_MIN   0x08
+#define NT99141_AE_SPEED           0xF0
+#define NT99141_AE_SPEED_SHIFT     4
+#define NT99141_AE_SPEED_MAX       15
+#define NT99141_REG_AE_TARGET      0x32BC
+#define NT99141_REG_AE_CONVERGE    0x32BD
+#define NT99141_AE_RANGE_MAX       127
+#define NT99141_REG_AE_MAX_EXPOSURE 0x32C0
+#define NT99141_AE_MAX_PERIODS_MIN  1
+/* The sensor has every whole number of periods up to here, and only even ones above. */
+#define NT99141_AE_MAX_PERIODS_MAX  32
+#define NT99141_REG_AE_RESTART      0x32D0
 /* The anti-flicker base has 10 bits: the top two bits of the first register, then the second. */
 #define NT99141_REG_AE_CONTROL_1   0x32C7
 #define NT99141_FLICKER_BASE_H     0xC0
@@ -92,11 +116,9 @@
 #define NT99141_REG_WB_GAIN_B_H    0x3296
 #define NT99141_WB_GAIN_MAX        0x3FF
 
-enum camera_sensor { SENSOR_UNKNOWN, SENSOR_NT99141, SENSOR_OV3660 };
-
 static struct qcc74x_device_s *i2c0;
 static struct image_sensor_config_s *s_sensor_config = NULL;
-static enum camera_sensor s_sensor = SENSOR_UNKNOWN;
+static camera_scan_state_t s_scan_state;
 
 /* Columns and rows the sensor reads left, right and below the crop. */
 static uint16_t s_pad_left;
@@ -240,8 +262,20 @@ static int32_t sensor_read_pair(uint16_t addr, uint16_t *value)
     return err;
 }
 
+int32_t camera_sensor_check_not_started(void)
+{
+    return camera_scan_state_check_not_started(&s_scan_state);
+}
+
+/* The settings are only done for the NT99141. */
+static int32_t sensor_check_nt99141(void)
+{
+    return camera_scan_state_check_nt99141(&s_scan_state);
+}
+
 void camera_sensor_init(void)
 {
+    camera_scan_state_init(&s_scan_state);
     s_sensor_lock = xSemaphoreCreateMutexStatic(&s_sensor_lock_storage);
     if (s_sensor_lock == NULL) {
         printf("Failed to create sensor lock!\r\n");
@@ -258,20 +292,18 @@ struct image_sensor_config_s *camera_sensor_scan(void)
     i2c0 = qcc74x_device_get_by_name("i2c0");
     if (image_sensor_scan(i2c0, &config)) {
         s_sensor_config = config;
-        if (strcmp(config->name, "NT99141") == 0) {
-            s_sensor = SENSOR_NT99141;
-        } else if (strcmp(config->name, "OV3660") == 0) {
-            s_sensor = SENSOR_OV3660;
-        }
     }
     xSemaphoreGive(s_sensor_lock);
+    camera_scan_state_set_done(&s_scan_state, s_sensor_config != NULL ? s_sensor_config->name : NULL,
+                               s_sensor_config != NULL && strcmp(s_sensor_config->name, "NT99141") == 0);
     return s_sensor_config;
 }
 
 int32_t camera_sensor_set_auto_exposure(bool enable)
 {
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     return sensor_write_masked(NT99141_REG_MODE_CONTROL_1, NT99141_AE_EN, enable ? NT99141_AE_EN : 0);
 }
@@ -284,8 +316,9 @@ int32_t camera_sensor_get_auto_exposure(bool *enable)
     if (enable == NULL) {
         return -EINVAL;
     }
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     err = sensor_read_masked(NT99141_REG_MODE_CONTROL_1, NT99141_AE_EN, &ae_en);
     if (err == 0) {
@@ -381,27 +414,35 @@ static int32_t nt99141_set_flicker_base(uint16_t line_total, uint8_t mains_hz)
     return err;
 }
 
+/* Checked under its own lock: auto exposure switched on before the write still overwrites the value. */
+static int32_t nt99141_check_auto_exposure_off(void)
+{
+    bool    auto_exposure;
+    int32_t err = camera_sensor_get_auto_exposure(&auto_exposure);
+
+    if (err == 0 && auto_exposure) {
+        apiservice_error_detail("auto exposure is on, turn it off first");
+        err = -EPERM;
+    }
+    return err;
+}
+
 int32_t camera_sensor_set_exposure(uint32_t us)
 {
-    bool     auto_exposure;
     uint16_t line_total;
     int32_t  err;
 
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     if (us > NT99141_EXPOSURE_MAX_US) {
         apiservice_error_detail("exposure max %u us", NT99141_EXPOSURE_MAX_US);
         return -EINVAL;
     }
-    /* Checked under its own lock: auto exposure switched on before the write still overwrites the value. */
-    err = camera_sensor_get_auto_exposure(&auto_exposure);
+    err = nt99141_check_auto_exposure_off();
     if (err != 0) {
         return err;
-    }
-    if (auto_exposure) {
-        apiservice_error_detail("auto exposure is on, turn it off first");
-        return -EBUSY;
     }
     err = sensor_read_pair(NT99141_REG_LINE_TOTAL_H, &line_total);
     if (err != 0) {
@@ -428,8 +469,9 @@ int32_t camera_sensor_get_exposure(uint32_t *us)
     if (us == NULL) {
         return -EINVAL;
     }
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     err = sensor_read_pair(NT99141_REG_EXPOSURE_H, &reg);
     if (err == 0) {
@@ -441,10 +483,439 @@ int32_t camera_sensor_get_exposure(uint32_t *us)
     return err;
 }
 
+/* In sixteenths. The low four bits give 17 to 32 sixteenths, and each of the three bits above
+ * them doubles that. */
+static uint16_t nt99141_analog_gain_from_reg(uint8_t reg)
+{
+    uint16_t gain = 17 + (reg & NT99141_GAIN_ANALOG_FINE);
+
+    for (uint8_t bit = 0x10; bit <= 0x40; bit <<= 1) {
+        if (reg & bit) {
+            gain *= 2;
+        }
+    }
+    return gain;
+}
+
+/* The register value of the nearest gain the sensor has. */
+static uint8_t nt99141_analog_gain_to_reg(uint16_t gain)
+{
+    uint8_t  best_reg = 0;
+    uint16_t best_off = UINT16_MAX;
+
+    for (uint8_t doublings = 0; doublings <= 3; doublings++) {
+        const uint16_t step = 1U << doublings;
+        const uint16_t fine = (gain + step / 2) / step;
+        const uint8_t  reg  = (uint8_t)((step - 1) << 4) | (fine < 17 ? 0 : fine > 32 ? 15 : fine - 17);
+        const uint16_t got  = nt99141_analog_gain_from_reg(reg);
+        const uint16_t off  = got > gain ? got - gain : gain - got;
+
+        if (off < best_off) {
+            best_reg = reg;
+            best_off = off;
+        }
+    }
+    return best_reg;
+}
+
+int32_t camera_sensor_set_gain_analog(uint16_t gain)
+{
+    int32_t err;
+
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    if (gain < NT99141_GAIN_ANALOG_MIN || gain > NT99141_GAIN_ANALOG_MAX) {
+        apiservice_error_detail("analog gain must be %u to %u", NT99141_GAIN_ANALOG_MIN, NT99141_GAIN_ANALOG_MAX);
+        return -EINVAL;
+    }
+    err = nt99141_check_auto_exposure_off();
+    if (err != 0) {
+        return err;
+    }
+    return sensor_write_masked(NT99141_REG_GAIN_ANALOG, NT99141_GAIN_ANALOG_MASK, nt99141_analog_gain_to_reg(gain));
+}
+
+int32_t camera_sensor_get_gain_analog(uint16_t *gain)
+{
+    uint8_t reg;
+    int32_t err;
+
+    if (gain == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    err = sensor_read_masked(NT99141_REG_GAIN_ANALOG, NT99141_GAIN_ANALOG_MASK, &reg);
+    if (err == 0) {
+        *gain = nt99141_analog_gain_from_reg(reg);
+    }
+    return err;
+}
+
+int32_t camera_sensor_set_gain_digital(uint8_t gain)
+{
+    int32_t err;
+
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    if (gain != 1 && gain != 2 && gain != 4) {
+        apiservice_error_detail("digital gain must be 1, 2 or 4");
+        return -EINVAL;
+    }
+    err = nt99141_check_auto_exposure_off();
+    if (err != 0) {
+        return err;
+    }
+    /* Each of the two bits doubles the gain. */
+    return sensor_write_masked(NT99141_REG_GAIN_DIGITAL, NT99141_GAIN_DIGITAL_MASK, gain - 1);
+}
+
+int32_t camera_sensor_get_gain_digital(uint8_t *gain)
+{
+    uint8_t reg;
+    int32_t err;
+
+    if (gain == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    err = sensor_read_masked(NT99141_REG_GAIN_DIGITAL, NT99141_GAIN_DIGITAL_MASK, &reg);
+    if (err == 0) {
+        *gain = ((reg >> 1) + 1) * ((reg & 1) + 1);
+    }
+    return err;
+}
+
+/* The sensor holds a range as the brightness above and below the target where it ends. A range
+ * of at most 127 is cut off at 0 or at 255 on one side at most, so the wider side is the range
+ * that was set. The caller holds s_sensor_lock. */
+static int32_t nt99141_read_ae_range(uint16_t addr, uint8_t target, uint8_t *range)
+{
+    uint8_t upper;
+    uint8_t lower;
+    int32_t err = sensor_read_reg(addr, &upper);
+
+    if (err == 0) {
+        err = sensor_read_reg(addr + 1, &lower);
+    }
+    if (err == 0) {
+        const uint8_t above = upper > target ? upper - target : 0;
+        const uint8_t below = target > lower ? target - lower : 0;
+
+        *range = above > below ? above : below;
+    }
+    return err;
+}
+
+/* The caller holds s_sensor_lock. */
+static int32_t nt99141_write_ae_range(uint16_t addr, uint8_t target, uint8_t range)
+{
+    int32_t err = sensor_write_reg(addr, range > UINT8_MAX - target ? UINT8_MAX : target + range);
+
+    if (err == 0) {
+        err = sensor_write_reg(addr + 1, range > target ? 0 : target - range);
+    }
+    return err;
+}
+
+/* Both ranges move with the target: the sensor only brings the brightness to a new target when
+ * the ranges lie around it. */
+int32_t camera_sensor_set_auto_exposure_target(uint8_t target)
+{
+    uint8_t old_target;
+    uint8_t detect;
+    uint8_t converge;
+    int32_t err;
+
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    err = sensor_read_reg(NT99141_REG_AE_TARGET, &old_target);
+    if (err == 0) {
+        err = nt99141_read_ae_range(NT99141_REG_AE_DETECT, old_target, &detect);
+    }
+    if (err == 0) {
+        err = nt99141_read_ae_range(NT99141_REG_AE_CONVERGE, old_target, &converge);
+    }
+    if (err == 0) {
+        err = sensor_write_reg(NT99141_REG_AE_TARGET, target);
+    }
+    if (err == 0) {
+        err = nt99141_write_ae_range(NT99141_REG_AE_DETECT, target, detect);
+    }
+    if (err == 0) {
+        err = nt99141_write_ae_range(NT99141_REG_AE_CONVERGE, target, converge);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
+int32_t camera_sensor_get_auto_exposure_target(uint8_t *target)
+{
+    if (target == NULL) {
+        return -EINVAL;
+    }
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    return sensor_read_masked(NT99141_REG_AE_TARGET, 0xFF, target);
+}
+
+static int32_t nt99141_set_ae_range(uint16_t addr, uint8_t range)
+{
+    uint8_t target;
+    int32_t err;
+
+    if (range > NT99141_AE_RANGE_MAX) {
+        apiservice_error_detail("range max %u", NT99141_AE_RANGE_MAX);
+        return -EINVAL;
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    err = sensor_read_reg(NT99141_REG_AE_TARGET, &target);
+    if (err == 0) {
+        err = nt99141_write_ae_range(addr, target, range);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
+static int32_t nt99141_get_ae_range(uint16_t addr, uint8_t *range)
+{
+    uint8_t target;
+    int32_t err;
+
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    err = sensor_read_reg(NT99141_REG_AE_TARGET, &target);
+    if (err == 0) {
+        err = nt99141_read_ae_range(addr, target, range);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
+int32_t camera_sensor_set_auto_exposure_detect_range(uint8_t range)
+{
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    return nt99141_set_ae_range(NT99141_REG_AE_DETECT, range);
+}
+
+int32_t camera_sensor_get_auto_exposure_detect_range(uint8_t *range)
+{
+    if (range == NULL) {
+        return -EINVAL;
+    }
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    return nt99141_get_ae_range(NT99141_REG_AE_DETECT, range);
+}
+
+int32_t camera_sensor_set_auto_exposure_converge_range(uint8_t range)
+{
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    return nt99141_set_ae_range(NT99141_REG_AE_CONVERGE, range);
+}
+
+int32_t camera_sensor_get_auto_exposure_converge_range(uint8_t *range)
+{
+    if (range == NULL) {
+        return -EINVAL;
+    }
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    return nt99141_get_ae_range(NT99141_REG_AE_CONVERGE, range);
+}
+
+int32_t camera_sensor_set_auto_exposure_speed(uint8_t speed)
+{
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    if (speed > NT99141_AE_SPEED_MAX) {
+        apiservice_error_detail("speed max %u", NT99141_AE_SPEED_MAX);
+        return -EINVAL;
+    }
+    return sensor_write_masked(NT99141_REG_AE_CONTROL_0, NT99141_AE_SPEED, speed << NT99141_AE_SPEED_SHIFT);
+}
+
+int32_t camera_sensor_get_auto_exposure_speed(uint8_t *speed)
+{
+    int32_t err;
+
+    if (speed == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    err = sensor_read_masked(NT99141_REG_AE_CONTROL_0, NT99141_AE_SPEED, speed);
+    if (err == 0) {
+        *speed >>= NT99141_AE_SPEED_SHIFT;
+    }
+    return err;
+}
+
+int32_t camera_sensor_set_auto_exposure_zone_weights(const uint8_t *weights)
+{
+    uint8_t regs[CAMERA_SENSOR_ZONE_COUNT / 4] = { 0 };
+    bool    any                                = false;
+    int32_t err                                = 0;
+
+    if (weights == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    for (size_t zone = 0; zone < CAMERA_SENSOR_ZONE_COUNT; zone++) {
+        if (weights[zone] > NT99141_AE_ZONE_WEIGHT_MAX) {
+            apiservice_error_detail("zone weight max %u", NT99141_AE_ZONE_WEIGHT_MAX);
+            return -EINVAL;
+        }
+        /* Four zones per register, the first in the top two bits. */
+        regs[zone / 4] |= weights[zone] << (6 - 2 * (zone % 4));
+        any = any || weights[zone] != 0;
+    }
+    /* With every weight at 0 the sensor measures the highest brightness there is. */
+    if (!any) {
+        apiservice_error_detail("at least one zone needs a weight above 0");
+        return -EINVAL;
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    for (size_t i = 0; i < sizeof(regs) && err == 0; i++) {
+        err = sensor_write_reg(NT99141_REG_AE_ZONE_WEIGHTS + i, regs[i]);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
+int32_t camera_sensor_get_auto_exposure_zone_weights(uint8_t *weights)
+{
+    uint8_t regs[CAMERA_SENSOR_ZONE_COUNT / 4];
+    int32_t err = 0;
+
+    if (weights == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    for (size_t i = 0; i < sizeof(regs) && err == 0; i++) {
+        err = sensor_read_reg(NT99141_REG_AE_ZONE_WEIGHTS + i, &regs[i]);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    for (size_t zone = 0; zone < CAMERA_SENSOR_ZONE_COUNT && err == 0; zone++) {
+        weights[zone] = (regs[zone / 4] >> (6 - 2 * (zone % 4))) & NT99141_AE_ZONE_WEIGHT_MAX;
+    }
+    return err;
+}
+
+/* The sensor counts the longest exposure in sixteenths of a flicker period: the top four bits of
+ * the register double it, from one period at 4, and the low four bits add sixteenths. */
+static uint8_t nt99141_max_periods_to_reg(uint8_t periods)
+{
+    uint8_t doublings = 0;
+
+    while (periods >> (doublings + 1) != 0) {
+        doublings++;
+    }
+    return (uint8_t)((doublings + 4) << 4) | (((uint16_t)periods << 4 >> doublings) - 16);
+}
+
+static uint8_t nt99141_max_periods_from_reg(uint8_t reg)
+{
+    const uint8_t  doublings  = reg >> 4;
+    const uint32_t sixteenths = 16 + (reg & 0x0F);
+    const uint32_t periods    = (doublings >= 4 ? sixteenths << (doublings - 4) : sixteenths >> (4 - doublings)) / 16;
+
+    return periods > UINT8_MAX ? UINT8_MAX : periods;
+}
+
+int32_t camera_sensor_set_auto_exposure_max_periods(uint8_t periods)
+{
+    int32_t err;
+
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    if (periods < NT99141_AE_MAX_PERIODS_MIN || periods > NT99141_AE_MAX_PERIODS_MAX) {
+        apiservice_error_detail("max periods must be %u to %u", NT99141_AE_MAX_PERIODS_MIN,
+                                NT99141_AE_MAX_PERIODS_MAX);
+        return -EINVAL;
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    err = sensor_write_reg(NT99141_REG_AE_MAX_EXPOSURE, nt99141_max_periods_to_reg(periods));
+    if (err == 0) {
+        /* Without a restart, auto exposure only takes up the new limit the next time it adjusts. */
+        err = sensor_write_reg(NT99141_REG_AE_RESTART, 1);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
+int32_t camera_sensor_get_auto_exposure_max_periods(uint8_t *periods)
+{
+    uint8_t reg;
+    int32_t err;
+
+    if (periods == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    err = sensor_read_masked(NT99141_REG_AE_MAX_EXPOSURE, 0xFF, &reg);
+    if (err == 0) {
+        *periods = nt99141_max_periods_from_reg(reg);
+    }
+    return err;
+}
+
+int32_t camera_sensor_get_auto_exposure_brightness(uint8_t *brightness)
+{
+    if (brightness == NULL) {
+        return -EINVAL;
+    }
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    return sensor_read_masked(NT99141_REG_AE_BRIGHTNESS, 0xFF, brightness);
+}
+
 int32_t camera_sensor_set_anti_flicker(bool enable)
 {
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     return sensor_write_masked(NT99141_REG_AE_CONTROL_0, NT99141_ANTI_FLICKER_EN,
                                enable ? NT99141_ANTI_FLICKER_EN : 0);
@@ -458,8 +929,9 @@ int32_t camera_sensor_get_anti_flicker(bool *enable)
     if (enable == NULL) {
         return -EINVAL;
     }
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     err = sensor_read_masked(NT99141_REG_AE_CONTROL_0, NT99141_ANTI_FLICKER_EN, &anti_flicker_en);
     if (err == 0) {
@@ -473,8 +945,9 @@ int32_t camera_sensor_set_mains_frequency(uint8_t hz)
     uint16_t line_total;
     int32_t  err;
 
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     if (hz != 50 && hz != 60) {
         apiservice_error_detail("mains frequency must be 50 or 60");
@@ -495,8 +968,9 @@ int32_t camera_sensor_get_mains_frequency(uint8_t *hz)
     if (hz == NULL) {
         return -EINVAL;
     }
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     *hz = s_mains_hz;
     return 0;
@@ -504,8 +978,9 @@ int32_t camera_sensor_get_mains_frequency(uint8_t *hz)
 
 int32_t camera_sensor_set_anti_flicker_force_min(bool enable)
 {
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     return sensor_write_masked(NT99141_REG_AE_CONTROL_0, NT99141_ANTI_FLICKER_MIN,
                                enable ? NT99141_ANTI_FLICKER_MIN : 0);
@@ -519,8 +994,9 @@ int32_t camera_sensor_get_anti_flicker_force_min(bool *enable)
     if (enable == NULL) {
         return -EINVAL;
     }
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     err = sensor_read_masked(NT99141_REG_AE_CONTROL_0, NT99141_ANTI_FLICKER_MIN, &force_min);
     if (err == 0) {
@@ -531,8 +1007,9 @@ int32_t camera_sensor_get_anti_flicker_force_min(bool *enable)
 
 int32_t camera_sensor_set_auto_white_balance(bool enable)
 {
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     return sensor_write_masked(NT99141_REG_MODE_CONTROL_1, NT99141_AWB_EN, enable ? NT99141_AWB_EN : 0);
 }
@@ -545,8 +1022,9 @@ int32_t camera_sensor_get_auto_white_balance(bool *enable)
     if (enable == NULL) {
         return -EINVAL;
     }
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     err = sensor_read_masked(NT99141_REG_MODE_CONTROL_1, NT99141_AWB_EN, &awb_en);
     if (err == 0) {
@@ -571,7 +1049,7 @@ static int32_t nt99141_set_wb_gain(uint16_t reg_h, uint16_t gain)
     }
     if (auto_white_balance) {
         apiservice_error_detail("auto white balance is on, turn it off first");
-        return -EBUSY;
+        return -EPERM;
     }
     const struct image_sensor_command_s regs[] = {
         { reg_h, gain >> 8 },
@@ -592,8 +1070,9 @@ static int32_t nt99141_get_wb_gain(uint16_t reg_h, uint16_t *gain)
 
 int32_t camera_sensor_set_red_gain(uint16_t gain)
 {
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     return nt99141_set_wb_gain(NT99141_REG_WB_GAIN_R_H, gain);
 }
@@ -603,16 +1082,18 @@ int32_t camera_sensor_get_red_gain(uint16_t *gain)
     if (gain == NULL) {
         return -EINVAL;
     }
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     return nt99141_get_wb_gain(NT99141_REG_WB_GAIN_R_H, gain);
 }
 
 int32_t camera_sensor_set_blue_gain(uint16_t gain)
 {
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     return nt99141_set_wb_gain(NT99141_REG_WB_GAIN_B_H, gain);
 }
@@ -622,8 +1103,9 @@ int32_t camera_sensor_get_blue_gain(uint16_t *gain)
     if (gain == NULL) {
         return -EINVAL;
     }
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     return nt99141_get_wb_gain(NT99141_REG_WB_GAIN_B_H, gain);
 }
@@ -634,8 +1116,9 @@ int32_t camera_sensor_set_max_frame_rate(uint16_t fps)
     uint16_t sent_y;
     int32_t  err;
 
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     if (fps < NT99141_FRAME_RATE_MIN) {
         apiservice_error_detail("max frame rate must be at least %u", NT99141_FRAME_RATE_MIN);
@@ -665,8 +1148,9 @@ int32_t camera_sensor_get_max_frame_rate(uint16_t *fps)
     if (fps == NULL) {
         return -EINVAL;
     }
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     *fps = s_max_frame_rate;
     return 0;
@@ -698,8 +1182,9 @@ int32_t camera_sensor_check_framing(const camera_framing_t *framing)
     if (framing == NULL) {
         return -EINVAL;
     }
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
 
     const camera_rect_t   *crop    = &framing->crop;
@@ -708,11 +1193,11 @@ int32_t camera_sensor_check_framing(const camera_framing_t *framing)
     const camera_factor_t *scale   = &framing->scale;
 
     if (skip->x < 1 || skip->x > NT99141_SKIP_MAX || skip->y < 1 || skip->y > NT99141_SKIP_MAX) {
-        apiservice_error_detail("skip %ux%u: each must be 1 to %u", skip->x, skip->y, NT99141_SKIP_MAX);
+        apiservice_error_detail("skip x and y must each be 1 to %u", NT99141_SKIP_MAX);
         return -EINVAL;
     }
     if (binning->x < 1 || binning->x > 2 || binning->y != 1) {
-        apiservice_error_detail("binning %ux%u: x must be 1 or 2, y must be 1", binning->x, binning->y);
+        apiservice_error_detail("binning x must be 1 or 2, y must be 1");
         return -EINVAL;
     }
     if (binning->x == 2 && skip->x != 1) {
@@ -720,7 +1205,7 @@ int32_t camera_sensor_check_framing(const camera_framing_t *framing)
         return -EINVAL;
     }
     if (scale->x < 1 || scale->x > NT99141_SCALE_MAX || scale->y < 1 || scale->y > NT99141_SCALE_MAX) {
-        apiservice_error_detail("scale %ux%u: each must be 1 to %u", scale->x, scale->y, NT99141_SCALE_MAX);
+        apiservice_error_detail("scale x and y must each be 1 to %u", NT99141_SCALE_MAX);
         return -EINVAL;
     }
     if (binning->x == 2 && scale->x == NT99141_SCALE_MAX && crop->x % (4 * NT99141_SCALE_MAX) != 0) {
@@ -861,8 +1346,9 @@ int32_t camera_sensor_get_framing(camera_framing_t *framing)
     if (framing == NULL) {
         return -EINVAL;
     }
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     err = sensor_read_pair(NT99141_REG_X_START_H, &x_start);
     if (err == 0) {
@@ -915,8 +1401,9 @@ int32_t camera_sensor_get_frame_lines(uint16_t *lines)
     if (lines == NULL) {
         return -EINVAL;
     }
-    if (s_sensor != SENSOR_NT99141) {
-        return -ENOTSUP;
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
     }
     err = sensor_read_pair(NT99141_REG_FRAME_LINES_H, &frame_length);
     if (err == 0) {

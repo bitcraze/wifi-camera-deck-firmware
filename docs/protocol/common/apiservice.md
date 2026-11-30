@@ -396,6 +396,12 @@ ERROR:
 `ERROR.detail` is UTF-8 diagnostic text without a NUL terminator. It is not a
 stable machine-readable API and may be empty.
 
+`ERROR.detail` never contains the value of the request, that is the `SET`
+value or the `CMD` argument. A value may be secret, for example a Wi-Fi
+password that the Crazyflie stores and sends again, and the detail may be read
+by anyone who sees the error. The detail may give the limits or the form that
+the value must have, e.g. `above max 100`, and lengths and type names.
+
 #### Error codes
 
 V1 error codes:
@@ -417,7 +423,22 @@ operation. `unknown_path` means the path does not exist in the namespace of
 the requested operation, including `CMD` on a state path and `GET` or `SET` on
 a command path. `operation_not_supported` means the state path exists but does
 not support the requested operation, for example `SET` on a read-only path or
-`GET` on a write-only path.
+`GET` on a write-only path. It is also the answer when the target lacks what
+the path needs, for example a camera path when no camera sensor was found.
+
+`command_rejected` means the request is well formed and the path supports the
+operation, but the current state of the target forbids it, for example a `SET`
+of the exposure while auto exposure is on. It answers `SET` and `CMD`. The same
+request gets the same answer until that state changes, so a client changes the
+state first, or gives up; it does not retry the request unchanged.
+
+`busy` is transient only: the target cannot handle the request yet, for a
+reason that ends by itself, for example while the target is still starting.
+Once it has ended, the same request sent again unchanged is no longer answered
+`busy` but gets its real answer, which may be another error, for example
+`invalid_value`. A client may retry a request answered `busy` unchanged. A
+target never answers `busy` for a state that only another request can end:
+that is `command_rejected`.
 
 ### NOTIFY
 

@@ -9,7 +9,10 @@
 
 #define FRAMING_BYTES 14
 
-/* The camera code gives the error detail where it rejects, so the mapping adds none. */
+/* The camera code gives the error detail where it rejects, so the mapping adds none.
+ * -EAGAIN (busy) is only for a state that ends by itself, the camera starting: the same
+ * request sent again later is no longer answered busy but gets its real answer. A write that
+ * the current state forbids until another request changes it is -EPERM (command_rejected). */
 static uint8_t set_result(int32_t err)
 {
     switch (err) {
@@ -17,18 +20,22 @@ static uint8_t set_result(int32_t err)
         return 0;
     case -EINVAL:
         return APISERVICE_ERROR_INVALID_VALUE;
-    case -EBUSY:
-    case -ENODEV:
+    case -EAGAIN:
         return APISERVICE_ERROR_BUSY;
+    case -EPERM:
+        return APISERVICE_ERROR_COMMAND_REJECTED;
+    case -ENOTSUP:
+        return APISERVICE_ERROR_OPERATION_NOT_SUPPORTED;
     default:
         return APISERVICE_ERROR_INTERNAL_ERROR;
     }
 }
 
-/* A get takes no value from the client, so -EINVAL there is a fault in the firmware. */
+/* A get takes no value from the client and changes nothing, so -EINVAL or -EPERM there is a
+ * fault in the firmware. */
 static uint8_t get_result(int32_t err)
 {
-    return err == -EINVAL ? APISERVICE_ERROR_INTERNAL_ERROR : set_result(err);
+    return err == -EINVAL || err == -EPERM ? APISERVICE_ERROR_INTERNAL_ERROR : set_result(err);
 }
 
 static uint8_t get_color(const void *ctx, apiservice_value_t *out)
@@ -108,6 +115,96 @@ static uint8_t set_auto_exposure(void *ctx, const apiservice_value_t *in)
     return set_result(camera_sensor_set_auto_exposure(in->b));
 }
 
+static uint8_t get_auto_exposure_target(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_auto_exposure_target(&out->u8));
+}
+
+static uint8_t set_auto_exposure_target(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_auto_exposure_target(in->u8));
+}
+
+static uint8_t get_auto_exposure_detect_range(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_auto_exposure_detect_range(&out->u8));
+}
+
+static uint8_t set_auto_exposure_detect_range(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_auto_exposure_detect_range(in->u8));
+}
+
+static uint8_t get_auto_exposure_converge_range(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_auto_exposure_converge_range(&out->u8));
+}
+
+static uint8_t set_auto_exposure_converge_range(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_auto_exposure_converge_range(in->u8));
+}
+
+static uint8_t get_auto_exposure_speed(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_auto_exposure_speed(&out->u8));
+}
+
+static uint8_t set_auto_exposure_speed(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_auto_exposure_speed(in->u8));
+}
+
+static uint8_t get_auto_exposure_zone_weights(const void *ctx, apiservice_value_t *out)
+{
+    /* Static: the handler copies the bytes after this function returns. */
+    static uint8_t s_weights[CAMERA_SENSOR_ZONE_COUNT];
+
+    (void)ctx;
+    int32_t err = camera_sensor_get_auto_exposure_zone_weights(s_weights);
+    if (err == 0) {
+        out->data = s_weights;
+        out->len  = CAMERA_SENSOR_ZONE_COUNT;
+    }
+    return get_result(err);
+}
+
+static uint8_t set_auto_exposure_zone_weights(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    if (in->len != CAMERA_SENSOR_ZONE_COUNT) {
+        apiservice_error_detail("zone weights take %u bytes, got %u", CAMERA_SENSOR_ZONE_COUNT, (unsigned)in->len);
+        return APISERVICE_ERROR_INVALID_VALUE;
+    }
+    return set_result(camera_sensor_set_auto_exposure_zone_weights(in->data));
+}
+
+static uint8_t get_auto_exposure_max_periods(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_auto_exposure_max_periods(&out->u8));
+}
+
+static uint8_t set_auto_exposure_max_periods(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_auto_exposure_max_periods(in->u8));
+}
+
+static uint8_t get_auto_exposure_brightness(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_auto_exposure_brightness(&out->u8));
+}
+
 static uint8_t get_exposure(const void *ctx, apiservice_value_t *out)
 {
     (void)ctx;
@@ -118,6 +215,30 @@ static uint8_t set_exposure(void *ctx, const apiservice_value_t *in)
 {
     (void)ctx;
     return set_result(camera_sensor_set_exposure(in->u32));
+}
+
+static uint8_t get_gain_analog(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_gain_analog(&out->u16));
+}
+
+static uint8_t set_gain_analog(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_gain_analog(in->u16));
+}
+
+static uint8_t get_gain_digital(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_gain_digital(&out->u8));
+}
+
+static uint8_t set_gain_digital(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_gain_digital(in->u8));
 }
 
 static uint8_t get_anti_flicker(const void *ctx, apiservice_value_t *out)
@@ -213,7 +334,22 @@ static uint8_t set_blue_gain(void *ctx, const apiservice_value_t *in)
 APISERVICE_STATE_FN("camera.color", APISERVICE_VALUE_TYPE_BOOL, get_color, set_color);
 APISERVICE_STATE_FN("camera.framing", APISERVICE_VALUE_TYPE_BYTES, get_framing, set_framing);
 APISERVICE_STATE_FN("camera.auto_exposure", APISERVICE_VALUE_TYPE_BOOL, get_auto_exposure, set_auto_exposure);
+APISERVICE_STATE_FN("camera.auto_exposure_target", APISERVICE_VALUE_TYPE_U8, get_auto_exposure_target,
+                    set_auto_exposure_target);
+APISERVICE_STATE_FN("camera.auto_exposure_detect_range", APISERVICE_VALUE_TYPE_U8, get_auto_exposure_detect_range,
+                    set_auto_exposure_detect_range);
+APISERVICE_STATE_FN("camera.auto_exposure_converge_range", APISERVICE_VALUE_TYPE_U8, get_auto_exposure_converge_range,
+                    set_auto_exposure_converge_range);
+APISERVICE_STATE_FN("camera.auto_exposure_speed", APISERVICE_VALUE_TYPE_U8, get_auto_exposure_speed,
+                    set_auto_exposure_speed);
+APISERVICE_STATE_FN("camera.auto_exposure_zone_weights", APISERVICE_VALUE_TYPE_BYTES, get_auto_exposure_zone_weights,
+                    set_auto_exposure_zone_weights);
+APISERVICE_STATE_FN("camera.auto_exposure_max_periods", APISERVICE_VALUE_TYPE_U8, get_auto_exposure_max_periods,
+                    set_auto_exposure_max_periods);
+APISERVICE_STATE_FN("camera.auto_exposure_brightness", APISERVICE_VALUE_TYPE_U8, get_auto_exposure_brightness, NULL);
 APISERVICE_STATE_FN("camera.exposure", APISERVICE_VALUE_TYPE_U32, get_exposure, set_exposure);
+APISERVICE_STATE_FN("camera.gain_analog", APISERVICE_VALUE_TYPE_U16, get_gain_analog, set_gain_analog);
+APISERVICE_STATE_FN("camera.gain_digital", APISERVICE_VALUE_TYPE_U8, get_gain_digital, set_gain_digital);
 APISERVICE_STATE_FN("camera.anti_flicker", APISERVICE_VALUE_TYPE_BOOL, get_anti_flicker, set_anti_flicker);
 APISERVICE_STATE_FN("camera.mains_frequency", APISERVICE_VALUE_TYPE_U8, get_mains_frequency, set_mains_frequency);
 APISERVICE_STATE_FN("camera.anti_flicker_force_min", APISERVICE_VALUE_TYPE_BOOL, get_anti_flicker_force_min,

@@ -555,15 +555,15 @@ static void test_set_range(void) {
     expect_set_error_detail(0x70, "test.u8_range", APISERVICE_VALUE_TYPE_U8,
                      (const uint8_t[]){ 9 }, 1u,
                      APISERVICE_ERROR_INVALID_VALUE,
-                            "9 < min 10");
+                            "below min 10");
     expect_set_error_detail(0x71, "test.u8_range", APISERVICE_VALUE_TYPE_U8,
                      (const uint8_t[]){ 101 }, 1u,
                      APISERVICE_ERROR_INVALID_VALUE,
-                            "101 > max 100");
+                            "above max 100");
     expect_set_error_detail(0x72, "test.u8_range", APISERVICE_VALUE_TYPE_U8,
                      (const uint8_t[]){ 255 }, 1u,
                      APISERVICE_ERROR_INVALID_VALUE,
-                            "255 > max 100");
+                            "above max 100");
     TEST_ASSERT_EQ_INT(50, apiservice_test_u8_range);
     expect_set_ok(0x73, "test.u8_range", APISERVICE_VALUE_TYPE_U8,
                   (const uint8_t[]){ 10 }, 1u);
@@ -576,11 +576,11 @@ static void test_set_range(void) {
     expect_set_error_detail(0x75, "test.i16_range", APISERVICE_VALUE_TYPE_I16,
                      (const uint8_t[]){ 0x0b, 0xfe }, 2u,
                      APISERVICE_ERROR_INVALID_VALUE,
-                            "-501 < min -500");
+                            "below min -500");
     expect_set_error_detail(0x76, "test.i16_range", APISERVICE_VALUE_TYPE_I16,
                      (const uint8_t[]){ 0xf5, 0x01 }, 2u, /* 501 */
                      APISERVICE_ERROR_INVALID_VALUE,
-                            "501 > max 500");
+                            "above max 500");
     TEST_ASSERT_EQ_INT(0, apiservice_test_i16_range);
     expect_set_ok(0x77, "test.i16_range", APISERVICE_VALUE_TYPE_I16,
                   (const uint8_t[]){ 0x0c, 0xfe }, 2u); /* -500 */

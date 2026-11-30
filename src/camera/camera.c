@@ -275,12 +275,6 @@ static void camera_restart_pipeline(void)
     camera_start_pipeline();
 }
 
-static int32_t camera_not_started(void)
-{
-    apiservice_error_detail("camera not started yet, try again");
-    return -ENODEV;
-}
-
 /* Caller holds s_pipeline_lock. */
 static int32_t camera_apply_framing(const camera_framing_t *framing)
 {
@@ -293,7 +287,7 @@ static int32_t camera_apply_framing(const camera_framing_t *framing)
     int32_t  err;
 
     if (!s_pipeline_started) {
-        return camera_not_started();
+        return camera_sensor_check_not_started();
     }
     err = camera_sensor_check_framing(framing);
     if (err != 0) {
@@ -306,8 +300,7 @@ static int32_t camera_apply_framing(const camera_framing_t *framing)
 
     /* The encoder takes blocks of 16x8 pixels. */
     if (crop->width % (16 * div_x) != 0 || crop->height % (8 * div_y) != 0) {
-        apiservice_error_detail("crop size must be multiples of %ux%u (16x8*skip*bin*scale)", 16 * div_x,
-                                8 * div_y);
+        apiservice_error_detail("crop size must be multiples of 16x8*skip*bin*scale");
         return -EINVAL;
     }
 
@@ -364,7 +357,7 @@ int32_t camera_set_color(bool enable)
 
     xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
     if (!s_pipeline_started) {
-        err = camera_not_started();
+        err = camera_sensor_check_not_started();
     } else if (enable != (mjpeg_config.format != MJPEG_FORMAT_GRAY)) {
         cam_config.output_format  = enable ? CAM_OUTPUT_FORMAT_AUTO : CAM_OUTPUT_FORMAT_GRAY;
         cam_config.output_bufsize = mjpeg_config.resolution_x * (enable ? 2 : 1) * ROW_NUM;
@@ -377,14 +370,19 @@ int32_t camera_set_color(bool enable)
 
 int32_t camera_get_color(bool *enable)
 {
+    int32_t err = 0;
+
     if (enable == NULL) {
         return -EINVAL;
     }
+    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
     if (!s_pipeline_started) {
-        return camera_not_started();
+        err = camera_sensor_check_not_started();
+    } else {
+        *enable = mjpeg_config.format != MJPEG_FORMAT_GRAY;
     }
-    *enable = mjpeg_config.format != MJPEG_FORMAT_GRAY;
-    return 0;
+    xSemaphoreGive(s_pipeline_lock);
+    return err;
 }
 
 uint8_t camera_get_mjpeg_quality(void)

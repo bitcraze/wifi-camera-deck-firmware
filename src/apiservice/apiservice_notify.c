@@ -2,8 +2,9 @@
  * of this file. Make sure code and document are in sync. */
 
 #include "apiservice_notify.h"
-#include "apiservice.h"
+#include "apiservice_protocol.h"
 #include "apiservice_registry.h"
+#include "apiservice_value.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -37,28 +38,28 @@ static void set_flag(size_t index)
     taskEXIT_CRITICAL();
 }
 
-void apiservice_notify(const char *path)
+bool apiservice_notify_set(const char *path)
 {
     const apiservice_state_entry_t *entry;
     size_t index;
 
     if (path == NULL) {
         s_ignored++;
-        return;
+        return false;
     }
     entry = apiservice_find_state_entry((const uint8_t *)path, strlen(path));
     if (entry == NULL || entry->get_fn == NULL) {
         s_ignored++;
-        return;
+        return false;
     }
     index = apiservice_state_entry_index(entry);
     if (index >= APISERVICE_NOTIFY_MAX_ENTRIES) {
         s_ignored++;
-        return;
+        return false;
     }
 
     set_flag(index);
-    apiservice_wake_task();
+    return true;
 }
 
 void apiservice_notify_reset(void)

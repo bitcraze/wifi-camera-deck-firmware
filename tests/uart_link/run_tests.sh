@@ -9,7 +9,7 @@ COMMON_FLAGS="-Wall -Wextra -Werror -std=c11 -Isrc/uartlink -Isrc/apiservice -Is
 # built with the FreeRTOS fake headers and linked with working FreeRTOS fakes
 # and a response handler that saves the response.
 APISERVICE_FLAGS="-Itests/uart_link/fakes -Isrc"
-APISERVICE_SOURCES="src/apiservice/apiservice.c src/apiservice/apiservice_error.c src/apiservice/apiservice_notify.c src/apiservice/apiservice_registry.c src/apiservice/apiservice_helpers.c src/apiservice/apiservice_meta.c src/apiservice/apiservice_value.c tests/uart_link/apiservice_test_table.c tests/uart_link/apiservice_task_fake.c"
+APISERVICE_SOURCES="src/apiservice/apiservice.c src/apiservice/apiservice_error.c src/apiservice/apiservice_notify.c src/apiservice/apiservice_registry.c src/apiservice/apiservice_meta.c src/apiservice/apiservice_value.c tests/uart_link/apiservice_test_table.c tests/uart_link/apiservice_task_fake.c"
 APISERVICE_LINK_FLAGS="-no-pie -Wl,-T,tests/uart_link/apiservice_table.ld"
 # The UART runtime tests use a mock of the API Service instead.
 APISERVICE_MOCK_SOURCES="tests/uart_link/apiservice_mock.c"
@@ -22,11 +22,16 @@ cc $COMMON_FLAGS tests/uart_link/test_uart_link_callback.c src/uartlink/uartlink
 cc $COMMON_FLAGS tests/uart_link/test_uartlink_initiator_fixture.c tests/uart_link/uartlink_initiator_fixture.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c -o /tmp/uartlink_initiator_fixture_test
 cc $COMMON_FLAGS tests/uart_link/test_uart_link_sim.c tests/uart_link/uartlink_initiator_fixture.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c src/uartlink/uartlink.c -o /tmp/camera_deck_uart_link_sim_test
 cc $COMMON_FLAGS $APISERVICE_FLAGS tests/uart_link/test_apiservice.c $APISERVICE_SOURCES $APISERVICE_LINK_FLAGS -o /tmp/apiservice_test
-cc $COMMON_FLAGS $APISERVICE_FLAGS tests/uart_link/test_apiservice_var.c src/apiservice/apiservice_helpers.c src/apiservice/apiservice_error.c src/apiservice/apiservice_value.c -o /tmp/apiservice_var_test
+cc $COMMON_FLAGS $APISERVICE_FLAGS tests/uart_link/test_apiservice_var.c $APISERVICE_SOURCES $APISERVICE_LINK_FLAGS -o /tmp/apiservice_var_test
 cc $COMMON_FLAGS tests/uart_link/test_uarttransport_rx_ring.c src/uarttransport/uarttransport_rx_ring.c -o /tmp/uarttransport_rx_ring_test
 cc $COMMON_FLAGS tests/uart_link/test_uartruntime_core.c tests/uart_link/runtime_sim.c tests/uart_link/uartlink_initiator_fixture.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c src/uartlink/uartlink.c src/uartruntime/uartruntime_core.c $APISERVICE_MOCK_SOURCES src/consoleservice/consoleservice.c -o /tmp/uartruntime_core_test
 # The only test that uses the entry table of the linker.
 cc $COMMON_FLAGS $APISERVICE_FLAGS tests/uart_link/test_apiservice_macros.c $APISERVICE_SOURCES $APISERVICE_LINK_FLAGS -o /tmp/apiservice_macros_test
+# The camera paths of camera_api.c, from its registration lines, with the
+# camera functions stubbed.
+cc $COMMON_FLAGS $APISERVICE_FLAGS -Isrc/camera tests/uart_link/test_camera_api.c src/camera/camera_api.c $APISERVICE_SOURCES $APISERVICE_LINK_FLAGS -o /tmp/camera_api_test
+# The scan state that the camera paths answer from while the camera starts.
+cc $COMMON_FLAGS $APISERVICE_FLAGS -Isrc/camera tests/uart_link/test_camera_scan_state.c src/camera/camera_scan_state.c $APISERVICE_SOURCES $APISERVICE_LINK_FLAGS -o /tmp/camera_scan_state_test
 /tmp/camera_deck_uartlink_header_gnu99_test
 /tmp/app_config_priorities_test
 /tmp/camera_deck_uart_crc_test
@@ -40,6 +45,14 @@ cc $COMMON_FLAGS $APISERVICE_FLAGS tests/uart_link/test_apiservice_macros.c $API
 /tmp/uarttransport_rx_ring_test
 /tmp/uartruntime_core_test
 /tmp/apiservice_macros_test
+/tmp/camera_api_test
+/tmp/camera_scan_state_test
+# A sensor function checks the sensor with sensor_check_nt99141(), which also
+# answers busy while the camera starts. A direct comparison would skip that.
+if grep -nE "s_sensor *[!=]= *SENSOR_" src/camera/*.c; then
+    echo "camera_sensor.c: check the sensor with sensor_check_nt99141()" >&2
+    exit 1
+fi
 sh tests/uart_link/test_check_apiservice_paths.sh
 sh tests/uart_link/test_apiservice_macro_errors.sh
 sh tests/uart_link/test_uartruntime_config.sh

@@ -2,7 +2,6 @@
  * of this file. Make sure code and document are in sync. */
 
 #include "apiservice_error.h"
-#include "apiservice.h"
 #include "apiservice_value.h"
 
 #include <stdarg.h>
@@ -58,18 +57,15 @@ size_t apiservice_error_detail_get(const uint8_t **detail)
     return s_detail_len;
 }
 
-void apiservice_error_detail(const char *fmt, ...)
+void apiservice_error_detail_vset(const char *fmt, va_list args)
 {
-    va_list args;
     size_t len;
 
     if (!s_in_request || fmt == NULL) {
         return;
     }
 
-    va_start(args, fmt);
     (void)vsnprintf(s_detail, sizeof(s_detail), fmt, args);
-    va_end(args);
 
     len = strlen(s_detail);
     s_detail_len = apiservice_utf8_prefix_len(

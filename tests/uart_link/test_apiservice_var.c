@@ -1,6 +1,8 @@
 #include "test_support.h"
 #include "apiservice.h"
+#include "apiservice_error.h"
 
+#include <stdio.h>
 #include <string.h>
 
 /* Compare char and uint8_t data with the uint8_t helper. */
@@ -328,6 +330,43 @@ static void test_var_bool(void)
     TEST_ASSERT_TRUE(var);
 }
 
+/* Set value with the range function and check that the detail is expected
+ * and does not contain the value, which may be secret. */
+static void expect_range_detail(const apiservice_range_t *range, int32_t value,
+                                const char *expected)
+{
+    const uint8_t *detail;
+    size_t len;
+    char value_text[16];
+    char text[APISERVICE_ERROR_DETAIL_MAX_BYTES + 1u];
+
+    apiservice_error_detail_begin();
+    TEST_ASSERT_EQ_INT(APISERVICE_ERROR_INVALID_VALUE,
+                       apiservice_set_range_i32((void *)range,
+                                                &(apiservice_value_t){ .i32 = value }));
+    len = apiservice_error_detail_get(&detail);
+    TEST_ASSERT_EQ_INT(strlen(expected), len);
+    ASSERT_MEM_EQ(expected, detail, len);
+    memcpy(text, detail, len);
+    text[len] = '\0';
+    (void)snprintf(value_text, sizeof(value_text), "%ld", (long)value);
+    TEST_ASSERT_TRUE(strstr(text, value_text) == NULL);
+    apiservice_error_detail_end();
+}
+
+/* The detail of a value out of range gives the limit but not the value. */
+static void test_range_detail_hides_value(void)
+{
+    int32_t var = 50;
+    const apiservice_range_t range = { .var = &var, .min = 10, .max = 100 };
+
+    expect_range_detail(&range, 987654, "above max 100");
+    expect_range_detail(&range, 101, "above max 100");
+    expect_range_detail(&range, -987654, "below min 10");
+    expect_range_detail(&range, 9, "below min 10");
+    TEST_ASSERT_EQ_INT(50, var);
+}
+
 int main(void)
 {
     test_var_bool();
@@ -342,5 +381,6 @@ int main(void)
     test_string();
     test_string_largest();
     test_bytes();
+    test_range_detail_hides_value();
     return 0;
 }
