@@ -52,6 +52,9 @@ int32_t                       camera_sensor_get_auto_exposure_zone_weights(uint8
  * frequency, also while anti-flicker is off. */
 int32_t                       camera_sensor_set_auto_exposure_max_periods(uint8_t periods);
 int32_t                       camera_sensor_get_auto_exposure_max_periods(uint8_t *periods);
+/* The brightness the sensor measures, on the scale of the target and weighted by the zones. It
+ * keeps measuring while auto exposure is off. */
+int32_t                       camera_sensor_get_auto_exposure_brightness(uint8_t *brightness);
 int32_t                       camera_sensor_set_anti_flicker(bool enable);
 int32_t                       camera_sensor_get_anti_flicker(bool *enable);
 /* 50 or 60 Hz, -EINVAL otherwise. Only anti-flicker uses it; it can be set while that is off. */

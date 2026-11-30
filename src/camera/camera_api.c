@@ -199,6 +199,12 @@ static uint8_t set_auto_exposure_max_periods(void *ctx, const apiservice_value_t
     return set_result(camera_sensor_set_auto_exposure_max_periods(in->u8));
 }
 
+static uint8_t get_auto_exposure_brightness(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_auto_exposure_brightness(&out->u8));
+}
+
 static uint8_t get_exposure(const void *ctx, apiservice_value_t *out)
 {
     (void)ctx;
@@ -340,6 +346,7 @@ APISERVICE_STATE_FN("camera.auto_exposure_zone_weights", APISERVICE_VALUE_TYPE_B
                     set_auto_exposure_zone_weights);
 APISERVICE_STATE_FN("camera.auto_exposure_max_periods", APISERVICE_VALUE_TYPE_U8, get_auto_exposure_max_periods,
                     set_auto_exposure_max_periods);
+APISERVICE_STATE_FN("camera.auto_exposure_brightness", APISERVICE_VALUE_TYPE_U8, get_auto_exposure_brightness, NULL);
 APISERVICE_STATE_FN("camera.exposure", APISERVICE_VALUE_TYPE_U32, get_exposure, set_exposure);
 APISERVICE_STATE_FN("camera.gain_analog", APISERVICE_VALUE_TYPE_U16, get_gain_analog, set_gain_analog);
 APISERVICE_STATE_FN("camera.gain_digital", APISERVICE_VALUE_TYPE_U8, get_gain_digital, set_gain_digital);

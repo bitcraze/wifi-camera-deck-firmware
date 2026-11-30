@@ -39,6 +39,7 @@
 #define NT99141_AE_ZONE_WEIGHT_MAX  3
 /* Each range is an upper brightness, then a lower one in the next register. */
 #define NT99141_REG_AE_DETECT      0x32B8
+#define NT99141_REG_AE_BRIGHTNESS  0x32BA
 #define NT99141_REG_AE_CONTROL_0   0x32BB
 #define NT99141_ANTI_FLICKER_EN    0x04
 #define NT99141_ANTI_FLICKER_MIN   0x08
@@ -896,6 +897,18 @@ int32_t camera_sensor_get_auto_exposure_max_periods(uint8_t *periods)
         *periods = nt99141_max_periods_from_reg(reg);
     }
     return err;
+}
+
+int32_t camera_sensor_get_auto_exposure_brightness(uint8_t *brightness)
+{
+    if (brightness == NULL) {
+        return -EINVAL;
+    }
+    const int32_t err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    return sensor_read_masked(NT99141_REG_AE_BRIGHTNESS, 0xFF, brightness);
 }
 
 int32_t camera_sensor_set_anti_flicker(bool enable)
