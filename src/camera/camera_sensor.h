@@ -7,6 +7,8 @@
 
 struct image_sensor_config_s;
 
+#define CAMERA_SENSOR_ZONE_COUNT 16
+
 void                          camera_sensor_init(void);
 struct image_sensor_config_s *camera_sensor_scan(void);
 /* The answer of a path that needs the video, asked while the video does not run yet, with the
@@ -41,6 +43,11 @@ int32_t                       camera_sensor_get_auto_exposure_converge_range(uin
 /* The sensor's own scale; a higher value adjusts faster. */
 int32_t                       camera_sensor_set_auto_exposure_speed(uint8_t speed);
 int32_t                       camera_sensor_get_auto_exposure_speed(uint8_t *speed);
+/* CAMERA_SENSOR_ZONE_COUNT weights, one per zone of a 4 x 4 grid, row by row from the top left.
+ * The grid lies over the lines the sensor sends, so it is wider than the picture for a crop that
+ * is narrower than those lines. Only the ratio between the weights counts. */
+int32_t                       camera_sensor_set_auto_exposure_zone_weights(const uint8_t *weights);
+int32_t                       camera_sensor_get_auto_exposure_zone_weights(uint8_t *weights);
 int32_t                       camera_sensor_set_anti_flicker(bool enable);
 int32_t                       camera_sensor_get_anti_flicker(bool *enable);
 /* 50 or 60 Hz, -EINVAL otherwise. Only anti-flicker uses it; it can be set while that is off. */

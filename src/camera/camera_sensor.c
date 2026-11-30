@@ -35,6 +35,8 @@
 #define NT99141_REG_ACTIVATE       0x3060
 #define NT99141_ACTIVATE_LOAD      0x01
 
+#define NT99141_REG_AE_ZONE_WEIGHTS 0x32B0
+#define NT99141_AE_ZONE_WEIGHT_MAX  3
 /* Each range is an upper brightness, then a lower one in the next register. */
 #define NT99141_REG_AE_DETECT      0x32B8
 #define NT99141_REG_AE_CONTROL_0   0x32BB
@@ -766,6 +768,64 @@ int32_t camera_sensor_get_auto_exposure_speed(uint8_t *speed)
     err = sensor_read_masked(NT99141_REG_AE_CONTROL_0, NT99141_AE_SPEED, speed);
     if (err == 0) {
         *speed >>= NT99141_AE_SPEED_SHIFT;
+    }
+    return err;
+}
+
+int32_t camera_sensor_set_auto_exposure_zone_weights(const uint8_t *weights)
+{
+    uint8_t regs[CAMERA_SENSOR_ZONE_COUNT / 4] = { 0 };
+    bool    any                                = false;
+    int32_t err                                = 0;
+
+    if (weights == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    for (size_t zone = 0; zone < CAMERA_SENSOR_ZONE_COUNT; zone++) {
+        if (weights[zone] > NT99141_AE_ZONE_WEIGHT_MAX) {
+            apiservice_error_detail("zone weight max %u", NT99141_AE_ZONE_WEIGHT_MAX);
+            return -EINVAL;
+        }
+        /* Four zones per register, the first in the top two bits. */
+        regs[zone / 4] |= weights[zone] << (6 - 2 * (zone % 4));
+        any = any || weights[zone] != 0;
+    }
+    /* With every weight at 0 the sensor measures the highest brightness there is. */
+    if (!any) {
+        apiservice_error_detail("at least one zone needs a weight above 0");
+        return -EINVAL;
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    for (size_t i = 0; i < sizeof(regs) && err == 0; i++) {
+        err = sensor_write_reg(NT99141_REG_AE_ZONE_WEIGHTS + i, regs[i]);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
+int32_t camera_sensor_get_auto_exposure_zone_weights(uint8_t *weights)
+{
+    uint8_t regs[CAMERA_SENSOR_ZONE_COUNT / 4];
+    int32_t err = 0;
+
+    if (weights == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    for (size_t i = 0; i < sizeof(regs) && err == 0; i++) {
+        err = sensor_read_reg(NT99141_REG_AE_ZONE_WEIGHTS + i, &regs[i]);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    for (size_t zone = 0; zone < CAMERA_SENSOR_ZONE_COUNT && err == 0; zone++) {
+        weights[zone] = (regs[zone / 4] >> (6 - 2 * (zone % 4))) & NT99141_AE_ZONE_WEIGHT_MAX;
     }
     return err;
 }
