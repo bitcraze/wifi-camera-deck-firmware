@@ -10,8 +10,10 @@ cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -Itests/wifi/fakes \
     -Isrc/wifi \
     -Isrc/apiservice \
+    -Isrc/consoleservice \
     tests/wifi/test_wifi_scan.c \
     src/wifi/wifi_scan.c \
+    src/consoleservice/consoleservice.c \
     -o "$workspace/test_wifi_scan"
 
 "$workspace/test_wifi_scan"
@@ -20,8 +22,10 @@ cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -Itests/wifi/fakes \
     -Isrc/wifi \
     -Isrc/apiservice \
+    -Isrc/consoleservice \
     tests/wifi/test_wifi_conn.c \
     src/wifi/wifi_conn.c \
+    src/consoleservice/consoleservice.c \
     -o "$workspace/test_wifi_conn"
 
 "$workspace/test_wifi_conn"

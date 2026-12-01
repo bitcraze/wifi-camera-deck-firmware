@@ -3,6 +3,8 @@
 #include "wifi.h"
 #include "camera.h"
 #include "udp_registration.h"
+#include "consoleservice.h"
+#include "mem.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include <lwip/api.h>
@@ -32,6 +34,46 @@ static uint8_t current_fps_divider   = 1;
 
 extern struct stats_ lwip_stats;
 
+/* How often the STATS line and the problem summary are printed. */
+#define MJPEGSTREAMER_REPORT_INTERVAL_MS 60000u
+
+/* Problems that can repeat at a high rate: counted and printed in one line
+ * every MJPEGSTREAMER_REPORT_INTERVAL_MS, only when one is non-zero. */
+typedef struct {
+    uint32_t invalid_frames;
+    uint32_t skipped_frames;
+    uint32_t no_memory;     /* no buffer for a packet */
+    uint32_t too_slow;      /* no buffer for a packet in time */
+    uint32_t send_failures;
+} stream_problems_t;
+
+static void report_problems(stream_problems_t *problems)
+{
+    const uint32_t not_sent = problems->no_memory + problems->too_slow + problems->send_failures;
+    if (problems->invalid_frames == 0u && problems->skipped_frames == 0u && not_sent == 0u) {
+        return;
+    }
+    CONSOLE_WARN(STREAM, "Last %u s: %lu frames not sent (%lu out of memory, %lu too slow, "
+                 "%lu send errors), %lu skipped, %lu invalid",
+                 (unsigned)(MJPEGSTREAMER_REPORT_INTERVAL_MS / 1000u), (unsigned long)not_sent,
+                 (unsigned long)problems->no_memory, (unsigned long)problems->too_slow,
+                 (unsigned long)problems->send_failures, (unsigned long)problems->skipped_frames,
+                 (unsigned long)problems->invalid_frames);
+    memset(problems, 0, sizeof(*problems));
+}
+
+static void report_stats(uint32_t frames_sent, uint32_t elapsed_ms)
+{
+    int rssi = 0;
+    const uint32_t fps_x10 = elapsed_ms > 0u ? (uint32_t)((uint64_t)frames_sent * 10000u / elapsed_ms) : 0u;
+
+    if (wifi_get_rssi(&rssi) != 0) {
+        rssi = 0;
+    }
+    CONSOLE_INFO(STATS, "%lu.%lu fps, signal %d dBm, %lu KB memory free", (unsigned long)(fps_x10 / 10u),
+                 (unsigned long)(fps_x10 % 10u), rssi, (unsigned long)(kfree_size() / 1024u));
+}
+
 static void mjpegstreamer_task(void *arg)
 {
     struct netconn *conn;
@@ -47,7 +89,7 @@ static void mjpegstreamer_task(void *arg)
 
     conn = netconn_new(NETCONN_UDP);
     if (conn == NULL) {
-        printf("[UDP] Failed to create netconn\r\n");
+        CONSOLE_ERROR(STREAM, "Not started, out of memory");
         s_state = MJPEGSTREAMER_STATE_FAILED;
         vTaskDelete(NULL);
         return;
@@ -55,28 +97,27 @@ static void mjpegstreamer_task(void *arg)
 
     err = netconn_bind(conn, IP_ADDR_ANY, MJPEGSTREAMER_UDP_PORT);
     if (err != ERR_OK) {
-        printf("[UDP] Failed to bind to port %d: %d\r\n", MJPEGSTREAMER_UDP_PORT, err);
+        CONSOLE_ERROR(STREAM, "Not started, port %d not available (%d)", MJPEGSTREAMER_UDP_PORT, err);
         netconn_delete(conn);
         s_state = MJPEGSTREAMER_STATE_FAILED;
         vTaskDelete(NULL);
         return;
     }
 
-    printf("[UDP] Waiting for client on port %d...\r\n", MJPEGSTREAMER_UDP_PORT);
+    CONSOLE_INFO(STREAM, "Waiting for a client on port %d", MJPEGSTREAMER_UDP_PORT);
     s_state = MJPEGSTREAMER_STATE_WAITING_FOR_CLIENT;
 
     /* Block until a client sends a packet - used only to discover the destination */
     udp_registration_result_t registration_result = udp_registration_receive(conn, &client, &err);
     if (registration_result != UDP_REGISTRATION_RECEIVED) {
-        printf("[UDP] Failed to receive client registration: %d\r\n", err);
+        CONSOLE_ERROR(STREAM, "Stopped, client registration failed (%d)", err);
         s_state = MJPEGSTREAMER_STATE_FAILED;
         netconn_delete(conn);
         vTaskDelete(NULL);
         return;
     }
 
-    printf("[UDP] Client registered: %s:%d - streaming started\r\n",
-           ipaddr_ntoa(&client.addr), client.port);
+    CONSOLE_INFO(STREAM, "Streaming to %s:%d", ipaddr_ntoa(&client.addr), client.port);
     camera_set_client_connected(true);
     s_state = MJPEGSTREAMER_STATE_STREAMING;
     udp_registration_enable_polling(conn);
@@ -88,6 +129,9 @@ static void mjpegstreamer_task(void *arg)
     uint32_t      last_captured_count = camera_get_total_frames();
     uint32_t      last_sent_count    = 0;
     uint64_t      last_fps_time      = qcc74x_mtimer_get_time_ms();
+    uint32_t      report_sent_count  = 0;
+    uint64_t      last_report_time   = last_fps_time;
+    stream_problems_t problems       = { 0 };
 
     uint8_t skip_next_frame = 0;
     uint32_t num_consecutive_successful_sends = 0;
@@ -98,13 +142,13 @@ static void mjpegstreamer_task(void *arg)
     while (1) {
         total_frames_captured++;
         if (!wifi_get_network_ready() || !wifi_get_connected()) {
-            printf("[UDP] Lost WiFi - pausing stream\r\n");
+            CONSOLE_INFO(STREAM, "Paused, WiFi disconnected");
             camera_set_client_connected(false);
             s_state = MJPEGSTREAMER_STATE_WAITING_FOR_NETWORK;
             while (!wifi_get_network_ready() || !wifi_get_connected()) {
                 vTaskDelay(pdMS_TO_TICKS(100));
             }
-            printf("[UDP] WiFi back - resuming stream\r\n");
+            CONSOLE_INFO(STREAM, "Resumed");
             camera_discard_pending_frames();
             camera_set_client_connected(true);
             s_state = MJPEGSTREAMER_STATE_STREAMING;
@@ -118,13 +162,19 @@ static void mjpegstreamer_task(void *arg)
                 printf("[UDP] Client registration refreshed: %s:%d\r\n",
                        ipaddr_ntoa(&client.addr), client.port);
             } else {
-                printf("[UDP] Client re-registered: old %s:%d",
-                       ipaddr_ntoa(&previous_client.addr), previous_client.port);
-                printf(" new %s:%d\r\n", ipaddr_ntoa(&client.addr), client.port);
+                CONSOLE_INFO(STREAM, "Streaming to %s:%d", ipaddr_ntoa(&client.addr), client.port);
             }
             camera_discard_pending_frames();
         } else if (registration_result == UDP_REGISTRATION_ERROR) {
             printf("[UDP] Failed to poll client registration: %d\r\n", err);
+        }
+
+        uint64_t now = qcc74x_mtimer_get_time_ms();
+        if (now - last_report_time >= MJPEGSTREAMER_REPORT_INTERVAL_MS) {
+            report_stats(frames_sent - report_sent_count, (uint32_t)(now - last_report_time));
+            report_problems(&problems);
+            report_sent_count = frames_sent;
+            last_report_time  = now;
         }
 
         frame_info_t frame_info;
@@ -135,6 +185,7 @@ static void mjpegstreamer_task(void *arg)
         uint32_t frame_len = frame_info.len;
         if (frame_len == 0 || frame_len > MAX_JPEG_FRAME_SIZE) {
             printf("[UDP] Invalid frame length: %u\r\n", frame_len);
+            problems.invalid_frames++;
             camera_release_frame(&frame_info);
             continue;
         }
@@ -151,6 +202,7 @@ static void mjpegstreamer_task(void *arg)
 
         if (skip_next_frame) {
             printf("[UDP] Skipping frame %u to adjust quality\r\n", frame_info.frame_number);
+            problems.skipped_frames++;
             skip_next_frame = 0;
             continue;
         }
@@ -171,6 +223,7 @@ static void mjpegstreamer_task(void *arg)
             struct netbuf *outbuf = netbuf_new();
             if (outbuf == NULL) {
                 printf("[UDP] netbuf alloc failed at packet %u\r\n", i);
+                problems.no_memory++;
                 send_ok = false;
                 break;
             }
@@ -193,6 +246,7 @@ static void mjpegstreamer_task(void *arg)
 
             if (!successful_alloc) {
                 printf("[UDP] Deadline exceeded at packet %u.\r\n", i);
+                problems.too_slow++;
                 netbuf_delete(outbuf);
                 send_ok = false;
                 break;
@@ -217,6 +271,7 @@ static void mjpegstreamer_task(void *arg)
 
             if (err != ERR_OK) {
                 printf("[UDP] Send failed at packet %u/%u: %d\r\n", i, total_pkts, err);
+                problems.send_failures++;
                 send_ok = false;
             }
 
@@ -301,7 +356,7 @@ void mjpegstreamer_start(void)
 {
     if (xTaskCreate(mjpegstreamer_task, "mjpegstreamer", MJPEG_SERVER_STACK_SIZE,
                     NULL, TASK_PRIORITY_MJPEGSTREAMER, &mjpegstreamer_task_handle) != pdPASS) {
-        printf("Failed to create UDP server task!\r\n");
+        CONSOLE_ERROR(STREAM, "Out of memory, stopped");
         while (1) {
         }
     }

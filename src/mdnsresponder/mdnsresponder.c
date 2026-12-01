@@ -12,6 +12,7 @@
 #include <lwip/netif.h>
 
 #include "app_config.h"
+#include "consoleservice.h"
 #include "mdnsmessage.h"
 #include "mjpegstreamer.h"
 #include "wifi.h"
@@ -181,7 +182,7 @@ static void mdnsresponder_task(void *arg)
 
     const struct netif *netif = wifi_get_netif();
     if (netif == NULL) {
-        printf("[MDNSRESPONDER] No WiFi interface\r\n");
+        CONSOLE_ERROR(NET, "Name not announced, no WiFi interface");
         vTaskDelete(NULL);
         return;
     }
@@ -190,13 +191,13 @@ static void mdnsresponder_task(void *arg)
 
     struct netconn *conn = netconn_new(NETCONN_UDP);
     if (conn == NULL) {
-        printf("[MDNSRESPONDER] Failed to create netconn\r\n");
+        CONSOLE_ERROR(NET, "Name not announced, out of memory");
         vTaskDelete(NULL);
         return;
     }
     err_t err = netconn_bind(conn, IP_ADDR_ANY, MDNSMESSAGE_PORT);
     if (err != ERR_OK) {
-        printf("[MDNSRESPONDER] Failed to bind to port %u: %d\r\n", MDNSMESSAGE_PORT, err);
+        CONSOLE_ERROR(NET, "Name not announced, port %u not available (%d)", MDNSMESSAGE_PORT, err);
         netconn_delete(conn);
         vTaskDelete(NULL);
         return;
@@ -218,13 +219,11 @@ static void mdnsresponder_task(void *arg)
             announcements_left = 0U;
         } else if (!ip4_addr_isany(netif_ip4_addr(netif)) &&
                    !ip4_addr_eq(netif_ip4_addr(netif), &s_address)) {
-            char address_text[IP4ADDR_STRLEN_MAX];
-
             ip4_addr_copy(s_address, *netif_ip4_addr(netif));
             memcpy(s_host.address, &s_address.addr, sizeof(s_host.address));
             announcements_left = MDNSRESPONDER_ANNOUNCE_COUNT;
-            printf("[MDNSRESPONDER] Answering as %s at %s\r\n", s_host.host_name,
-                   ip4addr_ntoa_r(&s_address, address_text, sizeof(address_text)));
+            /* host_name ends with ".local". */
+            CONSOLE_INFO(NET, "Reachable as %s", s_host.host_name);
         }
 
         const TickType_t now = xTaskGetTickCount();
@@ -264,7 +263,7 @@ void mdnsresponder_start(void)
 {
     if (xTaskCreate(mdnsresponder_task, "mdnsresponder", MDNSRESPONDER_STACK_SIZE, NULL,
                     TASK_PRIORITY_MDNSRESPONDER, NULL) != pdPASS) {
-        printf("Failed to create mdnsresponder task!\r\n");
+        CONSOLE_ERROR(NET, "Out of memory, stopped");
         while (1) {
         }
     }

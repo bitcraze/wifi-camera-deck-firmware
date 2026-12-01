@@ -9,10 +9,7 @@
 
 #include "apiservice.h"
 #include "camera_scan_state.h"
-
-#ifdef CONFIG_DISABLE_CONSOLE
-#define printf(...) ((void)0)
-#endif
+#include "consoleservice.h"
 
 #define SENSOR_TRANSFER_MSG_COUNT 2  /* register address, then data */
 #define SENSOR_REG_ADDR_MAX_SIZE  2  /* bytes */
@@ -279,7 +276,7 @@ void camera_sensor_init(void)
     camera_scan_state_init(&s_scan_state);
     s_sensor_lock = xSemaphoreCreateMutexStatic(&s_sensor_lock_storage);
     if (s_sensor_lock == NULL) {
-        printf("Failed to create sensor lock!\r\n");
+        CONSOLE_ERROR(CAM, "Internal error, stopped");
         while (1) {
         }
     }

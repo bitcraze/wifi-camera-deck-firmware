@@ -173,6 +173,9 @@ static void expect_console(uint8_t console, const char *expected)
     TEST_ASSERT_BYTES_EQ((const uint8_t *)expected, payload, length);
 }
 
+/* The runtime reports the established link as a console line. */
+#define BOOT_OUTPUT "boot[   0.000] UART   Connected to the Crazyflie\r\n"
+
 int main(void)
 {
     consoleservice_init();
@@ -203,13 +206,14 @@ int main(void)
     TEST_ASSERT_EQ_INT(UARTLINK_OK, uartlink_initiator_fixture_make_credit_update(
         &s_peer, console, 1u, frame, sizeof(frame), &length));
     receive_frame(frame, length);
-    expect_console(console, "boot");
+    expect_console(console, BOOT_OUTPUT);
 
     TEST_ASSERT_EQ_INT(UARTLINK_OK, uartlink_initiator_fixture_make_credit_update(
         &s_peer, console, 1u, frame, sizeof(frame), &length));
     receive_frame(frame, length);
+    const uint32_t task_notifications = s_task_notifications;
     qcc74x_console_write((const uint8_t *)"task", 4u);
-    TEST_ASSERT_EQ_INT(2u, s_task_notifications);
+    TEST_ASSERT_EQ_INT(task_notifications + 1u, s_task_notifications);
     /* No RX or transport callback: new output alone must wake and drain. */
     run_console_until_blocked();
     expect_console(console, "task");

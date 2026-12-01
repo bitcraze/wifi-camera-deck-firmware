@@ -13,13 +13,10 @@
 #include "queue.h"
 #include "semphr.h"
 #include "apiservice.h"
+#include "consoleservice.h"
 #include <string.h>
 #include <stdbool.h>
 #include <errno.h>
-
-#ifdef CONFIG_DISABLE_CONSOLE
-#define printf(...) ((void)0)
-#endif
 
 /* BLOCK_NUM sets how much slack the pipeline has. qcc74x_mjpeg_init()
  * writes rows / 8 as the encoder's input block count, so BLOCK_NUM is exactly
@@ -156,12 +153,12 @@ static void camera_task(void *pvParameters)
 
     sensor_config = camera_sensor_scan();
     if (sensor_config != NULL) {
-        printf("\r\nSensor name: %s\r\n", sensor_config->name);
+        printf("[DEBUG] Sensor name: %s\r\n", sensor_config->name);
         printf("[DEBUG] Resolution: %dx%d\r\n", sensor_config->resolution_x, sensor_config->resolution_y);
         printf("[DEBUG] Pixel clock: %d Hz\r\n", sensor_config->pixel_clock);
         printf("[DEBUG] Output format: %d\r\n", sensor_config->output_format);
     } else {
-        printf("\r\nError! Can't identify sensor!\r\n");
+        CONSOLE_ERROR(CAM, "Camera sensor not detected");
         while (1) {
             vTaskDelay(pdMS_TO_TICKS(1000));
         }
@@ -198,6 +195,9 @@ static void camera_task(void *pvParameters)
 
     printf("[DEBUG] MJPEG config: %dx%d, quality=%d, format=%d\r\n",
            mjpeg_config.resolution_x, mjpeg_config.resolution_y, mjpeg_config.quality, mjpeg_config.format);
+    CONSOLE_INFO(CAM, "Camera sensor %s, %ux%u, quality %u", sensor_config->name,
+                 (unsigned)mjpeg_config.resolution_x, (unsigned)mjpeg_config.resolution_y,
+                 (unsigned)mjpeg_config.quality);
 
     camera_start_mjpeg(&mjpeg_config);
 
@@ -403,10 +403,11 @@ void camera_set_mjpeg_quality(uint8_t quality)
     }
 
     xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    const uint8_t old_quality = mjpeg_config.quality;
     mjpeg_config.quality = quality;
     camera_restart_mjpeg(&mjpeg_config);
     xSemaphoreGive(s_pipeline_lock);
-    printf("[CAM] MJPEG quality set to %d\r\n", quality);
+    CONSOLE_INFO(CAM, "Quality changed from %u to %u", (unsigned)old_quality, (unsigned)quality);
 }
 
 void camera_init(void)
@@ -417,17 +418,16 @@ void camera_init(void)
     frame_queue = xQueueCreateStatic(FRAME_QUEUE_SIZE, sizeof(frame_info_t),
                                      frame_queue_buffer, &frame_queue_storage);
     if (frame_queue == NULL) {
-        printf("Failed to create frame queue!\r\n");
+        CONSOLE_ERROR(CAM, "Internal error, stopped");
         while (1) {
         }
     }
-    printf("[INIT] Frame queue created (size: %d frames)\r\n", FRAME_QUEUE_SIZE);
 
     camera_sensor_init();
 
     s_pipeline_lock = xSemaphoreCreateMutexStatic(&s_pipeline_lock_storage);
     if (s_pipeline_lock == NULL) {
-        printf("Failed to create pipeline lock!\r\n");
+        CONSOLE_ERROR(CAM, "Internal error, stopped");
         while (1) {
         }
     }
@@ -436,7 +436,7 @@ void camera_init(void)
 void camera_start(void)
 {
     if (xTaskCreate(camera_task, "camera", 2048, NULL, TASK_PRIORITY_CAMERA, NULL) != pdPASS) {
-        printf("Failed to create camera task!\r\n");
+        CONSOLE_ERROR(CAM, "Out of memory, stopped");
         while (1) {
         }
     }

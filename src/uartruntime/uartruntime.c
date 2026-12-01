@@ -9,13 +9,10 @@
 
 #include "app_config.h"
 #include "board.h"
+#include "consoleservice.h"
 #include "uartlink.h"
 #include "uartruntime_core.h"
 #include "uarttransport.h"
-
-#ifdef CONFIG_DISABLE_CONSOLE
-#define printf(...) ((void)0)
-#endif
 
 #define UART_BAUDRATE 1000000u
 #define UART_CONSOLE_TASK_STACK_WORDS 1024u
@@ -41,8 +38,7 @@ _Static_assert(UARTTRANSPORT_TX_QUEUE_SLOTS >=
 
 _Noreturn static void runtime_halt(const char *message)
 {
-    (void)message;
-    printf("[UART] %s\r\n", message);
+    CONSOLE_ERROR(UART, "Internal error, stopped: %s", message);
     while (1) {}
 }
 
@@ -64,7 +60,17 @@ static void runtime_report_state_change(void)
     const uartlink_link_state_t state =
         uartruntime_core_get_state(&s_runtime_core);
     if (state != s_last_state) {
-        printf("[UART] link state %d\r\n", state);
+        switch (state) {
+        case UARTLINK_LINK_ACTIVE:
+            CONSOLE_INFO(UART, "Connected to the Crazyflie");
+            break;
+        case UARTLINK_LINK_FAULT:
+            CONSOLE_WARN(UART, "Link to the Crazyflie failed");
+            break;
+        default:
+            CONSOLE_INFO(UART, "Not connected to the Crazyflie");
+            break;
+        }
         s_last_state = state;
     }
 }

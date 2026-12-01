@@ -52,6 +52,9 @@ int32_t wifi_get_scan_count(uint8_t *count);
 int32_t wifi_get_scan_result(size_t index, uint8_t *buf, size_t size, size_t *len);
 /* The station interface, NULL until the WiFi firmware has created it */
 struct netif *wifi_get_netif(void);
+/* The signal strength of the last beacon from the access point, in dBm.
+ * Non-zero return if it is not known. */
+int32_t wifi_get_rssi(int *rssi);
 
 /* SDK callout, called by the WiFi firmware on network events.*/
 void wifi_event_handler(uint32_t code);

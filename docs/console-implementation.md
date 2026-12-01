@@ -16,8 +16,10 @@ stdout -> spool -> copy a chunk -> UART send queue -> release spool bytes
                        peek                               commit
 ```
 
-1. The SDK calls `qcc74x_console_write()` to append stdout bytes and wake the
-   console task.
+1. The console lines (`CONSOLE_INFO()`, `CONSOLE_WARN()`, `CONSOLE_ERROR()`)
+   append one formatted line each and wake the console task. The SDK calls
+   `qcc74x_console_write()` with stdout (`printf`) bytes, which do the same in
+   debug builds and are dropped in release builds.
 2. The task waits for an active Link connection and **credit**: permission from
    the receiver to send a frame. Only one console frame can wait for queue space.
 3. `consoleservice_peek_spool()` copies a chunk without removing it. The runtime

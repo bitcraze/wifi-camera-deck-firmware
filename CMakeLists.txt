@@ -26,6 +26,28 @@ if(CONFIG_DISABLE_CONSOLE)
     sdk_add_compile_definitions(-DCONFIG_DISABLE_CONSOLE=1)
 endif()
 
+# Debug build, set by `just build-debug`. An environment variable is used
+# because the SDK's project.build passes only a fixed list of -D options from
+# make to CMake. CMake is configured on every make, so it is read on every
+# build.
+if("$ENV{CAMERA_DECK_DEBUG}" STREQUAL "1")
+    message(STATUS "Camera Deck debug build")
+    sdk_add_compile_definitions(-DCONFIG_CAMERA_DECK_DEBUG=1)
+endif()
+
+# The firmware version header, regenerated on every build.
+set(CAMERA_DECK_VERSION_DIR ${CMAKE_BINARY_DIR}/camera_deck_version)
+add_custom_target(camera_deck_version
+    COMMAND ${CMAKE_COMMAND}
+            -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+            -DOUTPUT=${CAMERA_DECK_VERSION_DIR}/camera_deck_version.h
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/scripts/generate-version-header.cmake
+    BYPRODUCTS ${CAMERA_DECK_VERSION_DIR}/camera_deck_version.h
+    COMMENT "Generating the firmware version header"
+    VERBATIM)
+add_dependencies(app camera_deck_version)
+sdk_add_include_directories(${CAMERA_DECK_VERSION_DIR})
+
 sdk_set_main_file(src/main.c)
 
 project(camera_deck_firmware)

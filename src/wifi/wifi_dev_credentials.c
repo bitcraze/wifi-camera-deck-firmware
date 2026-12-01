@@ -17,6 +17,7 @@
 #endif
 
 #if defined(CAMERA_DECK_WIFI_SSID) && defined(CAMERA_DECK_WIFI_PASSWORD)
+#include "consoleservice.h"
 #include "wifi_conn.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -28,7 +29,7 @@ void wifi_dev_credentials_connect(void)
     static const char password[] = CAMERA_DECK_WIFI_PASSWORD;
     int32_t           err;
 
-    printf("[WIFI] Joining built-in dev network \"%s\"\r\n", ssid);
+    CONSOLE_INFO(WIFI, "Using the built-in development network");
     err = wifi_conn_set_ssid((const uint8_t *)ssid, strlen(ssid));
     if (err == 0) {
         err = wifi_conn_set_password(password, strlen(password));
@@ -37,7 +38,7 @@ void wifi_dev_credentials_connect(void)
         err = wifi_conn_connect();
     }
     if (err != 0) {
-        printf("[WIFI] Built-in dev network join failed: %ld\r\n", (long)err);
+        CONSOLE_ERROR(WIFI, "Joining the built-in development network failed (%ld)", (long)err);
     }
 }
 #else

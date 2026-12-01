@@ -13,6 +13,9 @@
 
 #include "mem.h"
 
+#include "camera_deck_version.h"
+#include "consoleservice.h"
+
 #ifdef CONFIG_BSP_SDH_SDCARD
 #include "sdh_sdcard.h"
 #endif
@@ -231,10 +234,10 @@ static void psram_winbond_default_init(uint8_t psram_info)
             c_val = ((left_flag + right_flag) >> 0x1);
             default_psram_ctrl_cfg.dqs_delay = dqs_val[c_val];
         } else {
-            printf("\r\nPSRAM trim is corrupted\r\n");
+            CONSOLE_WARN(SYS, "PSRAM calibration data is corrupted, default used");
         }
     } else {
-        printf("\r\n!!!!!!PSRAM INIT WITHOUT PSRAM TRIM!!!!!!!!!!!!!!!!!!\r\n");
+        CONSOLE_WARN(SYS, "PSRAM calibration data is missing, default used");
     }
 
     switch (psram_info) {
@@ -274,11 +277,19 @@ uint32_t board_psram_x8_init(uint8_t psram_info)
 }
 #endif
 
+/* The first console line: the firmware identity. */
 void qcc74x_show_log(void)
 {
-    printf("\r\n");
-    printf("\r\n");
-    printf("Build:%s,%s\r\n", __TIME__, __DATE__);
+#ifdef CONFIG_CAMERA_DECK_DEBUG
+    const char *const build_type = ", debug build";
+#else
+    const char *const build_type = "";
+#endif
+    consoleservice_log(CONSOLESERVICE_LEVEL_INFO, CONSOLESERVICE_TAG_NONE,
+                       "Camera Deck firmware %s%s%s, built %s",
+                       CAMERA_DECK_VERSION,
+                       CAMERA_DECK_LOCAL_CHANGES ? " (local changes)" : "",
+                       build_type, CAMERA_DECK_BUILD_DATE);
 }
 
 const char* qcc74x_sys_version(const char ***ctx)
@@ -479,14 +490,13 @@ void board_init(void)
     qcc74x_show_log();
     qcc74x_show_component_version();
     qcc74x_efuse_get_device_info(&device_info);
-    printf("Current chip device version: %d \r\n", device_info.version);
 
 #ifdef CONFIG_PSRAM
     static qcc74x_efuse_device_info_type device_info;
 
     qcc74x_efuse_get_device_info(&device_info);
     if (device_info.psram_info == 0) {
-        printf("This chip has no psram, please disable CONFIG_PSRAM\r\n");
+        CONSOLE_ERROR(SYS, "No PSRAM found");
         while (1) {}
     }
 
@@ -506,15 +516,16 @@ void board_init(void)
     kmem_init((void *)&__HeapBase, heap_len);
 
     if (ret != 0) {
-        printf("flash init fail!!!\r\n");
+        CONSOLE_ERROR(SYS, "Flash initialization failed (%d)", ret);
     }
     qcc74x_show_flashinfo();
 #ifdef CONFIG_PSRAM
-    printf("dynamic memory init success, ocram heap size = %d Kbyte, psram heap size = %d Kbyte\r\n",
-           ((size_t)&__HeapLimit - (size_t)&__HeapBase) / 1024,
-           ((size_t)&__psram_limit - (size_t)&__psram_heap_base) / 1024);
+    CONSOLE_INFO(SYS, "QCC743 rev %d, RAM %u KB, PSRAM %u KB", device_info.version,
+                 (unsigned)(((size_t)&__HeapLimit - (size_t)&__HeapBase) / 1024),
+                 (unsigned)(((size_t)&__psram_limit - (size_t)&__psram_heap_base) / 1024));
 #else
-    printf("dynamic memory init success, ocram heap size = %d Kbyte \r\n", ((size_t)&__HeapLimit - (size_t)&__HeapBase) / 1024);
+    CONSOLE_INFO(SYS, "QCC743 rev %d, RAM %u KB", device_info.version,
+                 (unsigned)(((size_t)&__HeapLimit - (size_t)&__HeapBase) / 1024));
 #endif
 
     printf("sig1:%08x\r\n", QCC74x_RD_REG(GLB_BASE, GLB_UART_CFG1));

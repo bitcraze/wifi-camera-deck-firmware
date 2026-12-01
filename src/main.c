@@ -18,15 +18,12 @@ int main(void)
     /* Initialize board */
     board_init();
     if (!consoleservice_promote_spool_to_psram()) {
-        printf("[CONSOLE] PSRAM allocation failed; using 4 KiB console buffer\r\n");
+        CONSOLE_WARN(SYS, "Console history limited to 4 KB, PSRAM allocation failed");
     }
     board_dvp_gpio_init();
 
     /* Initialize modules */
-    printf("\r\nInitializing all modules...\r\n");
     led_init();
-    printf("\r\n[CONSOLE] Stdout capture active\r\n");
-    printf("\r\nStarting MJPEG Camera Stream with FreeRTOS and WiFi...\r\n");
 
     camera_init();
     wifi_init();
@@ -35,7 +32,6 @@ int main(void)
     mdnsresponder_init();
 
     /* Start modules */
-    printf("\r\nStarting all modules...\r\n");
     led_start();
     wifi_start();
     camera_start();
@@ -45,7 +41,7 @@ int main(void)
 
 #ifdef CONFIG_ENABLE_UART_RUNTIME
     if (uartruntime_init() != 0) {
-        printf("[UART] Invalid static UART Link configuration; stopping\r\n");
+        CONSOLE_ERROR(UART, "Invalid link configuration, stopped");
         while (1) {
         }
     }
@@ -55,7 +51,7 @@ int main(void)
     apiservice_set_notify_handler(uartruntime_submit_apiservice_notify);
     uartruntime_start();
 #else
-    printf("[UART] Camera Deck Control Link runtime disabled\r\n");
+    CONSOLE_WARN(UART, "Link to the Crazyflie disabled in this build");
 #endif
 
     /* Start FreeRTOS scheduler - this enables interrupts properly */

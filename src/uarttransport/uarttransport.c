@@ -11,6 +11,7 @@
 #include "task.h"
 
 #include "app_config.h"
+#include "consoleservice.h"
 #include "uarttransport_rx_ring.h"
 
 #define UARTTRANSPORT_RX_RING_BYTES 1024u
@@ -18,10 +19,6 @@
 #define UARTTRANSPORT_TASK_STACK_WORDS 1024u
 #define UARTTRANSPORT_TX_FIFO_THRESHOLD 7u
 #define UARTTRANSPORT_RX_FIFO_THRESHOLD 7u
-
-#ifdef CONFIG_DISABLE_CONSOLE
-#define printf(...) ((void)0)
-#endif
 
 typedef struct uarttransport_packet_t {
     uint16_t length;
@@ -52,8 +49,7 @@ static volatile uint32_t s_rx_framing_faults;
 
 _Noreturn static void uarttransport_halt(const char *message)
 {
-    (void)message;
-    printf("[UART] %s\r\n", message);
+    CONSOLE_ERROR(UART, "Internal error, stopped: %s", message);
     while (1) {}
 }
 

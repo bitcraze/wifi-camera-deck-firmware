@@ -140,6 +140,11 @@ uint8_t wifi_conn_check_dhcp_timeout(wifi_conn_t *conn, uint32_t now_ms);
 wifi_conn_fail_reason_t wifi_conn_fail_reason_of(uint16_t status_code, bool joined);
 
 /**
+ * @brief The SDK status code of a disconnect in plain text, for the console.
+ */
+const char *wifi_conn_status_text(uint16_t status_code);
+
+/**
  * @brief Called in the timer task when the DHCP timeout runs out. It must not
  * block: it hands the timeout to the WiFi event task, which then calls
  * wifi_conn_handle_dhcp_timeout().

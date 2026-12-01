@@ -12,6 +12,7 @@
 #include "fhost_wpa.h"
 
 #include "apiservice.h"
+#include "consoleservice.h"
 
 /* The WiFi manager is initialized and can join a network. */
 static volatile bool s_ready;
@@ -182,6 +183,41 @@ wifi_conn_fail_reason_t wifi_conn_fail_reason_of(uint16_t status_code, bool join
     }
 }
 
+const char *wifi_conn_status_text(uint16_t status_code)
+{
+    /* WLAN_FW_* in qcc74x_macsw/include/export/qcc74x_fw_api.h */
+    switch (status_code) {
+    case 2:
+    case 3:
+        return "authentication failed";
+    case 5:
+        return "access point refused the connection";
+    case 6:
+    case 7:
+        return "disconnected by the access point";
+    case 8:
+        return "authentication timed out";
+    case 11:
+        return "no answer from the access point";
+    case 12:
+        return "access point not found";
+    case 16:
+        return "access point lost";
+    case 17:
+        return "security type does not match";
+    case 18:
+        return "wrong key length";
+    case 19:
+    case 20:
+        return "disconnected on request";
+    case 21:
+    case 22:
+        return "connection lost";
+    default:
+        return "connection failed";
+    }
+}
+
 static uint32_t now_ms(void)
 {
     return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
@@ -210,7 +246,7 @@ void wifi_conn_handle_dhcp_timeout(void)
     uint8_t changed = wifi_conn_check_dhcp_timeout(&s_conn, now_ms());
     xSemaphoreGive(s_conn_lock);
     if (changed) {
-        printf("[WIFI] No IP address\r\n");
+        CONSOLE_ERROR(WIFI, "No IP address received");
     }
     notify_changes(changed);
 }
@@ -305,7 +341,7 @@ int32_t wifi_conn_connect(void)
     /* Full scan so the best AP is picked, not the first SSID match */
     conn_param.scan_mode = 1;
 
-    printf("[WIFI] Connecting to %.*s...\r\n", (int)conn_param.ssid_len, (const char *)conn_param.ssid);
+    CONSOLE_INFO(WIFI, "Connecting to \"%.*s\"", (int)conn_param.ssid_len, (const char *)conn_param.ssid);
     if (wifi_mgmr_sta_connect(&conn_param) != 0) {
         err = -EIO;
     } else if (wifi_mgmr_sta_autoconnect_enable() != 0) {
@@ -349,7 +385,7 @@ int32_t wifi_conn_disconnect(void)
     }
     xSemaphoreGive(s_network_lock);
 
-    printf("[WIFI] Disconnect\r\n");
+    CONSOLE_INFO(WIFI, "Disconnected on request");
     notify_changes(changed);
     return err;
 }
@@ -379,8 +415,14 @@ int32_t wifi_conn_get_fail_reason(uint8_t *reason)
 void wifi_conn_handle_event(uint32_t code, uint16_t status_code)
 {
     uint8_t changed = 0;
+    bool was_joined;
+    uint8_t ssid[WIFI_CONN_SSID_MAX_LEN];
+    uint8_t ssid_len;
 
     xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+    was_joined = s_conn.joined;
+    memcpy(ssid, s_conn.ssid, s_conn.ssid_len);
+    ssid_len = s_conn.ssid_len;
     switch (code) {
     case CODE_WIFI_ON_CONNECTING:
         changed = wifi_conn_on_connecting(&s_conn);
@@ -411,6 +453,17 @@ void wifi_conn_handle_event(uint32_t code, uint16_t status_code)
     }
     if (code == CODE_WIFI_ON_DISCONNECT) {
         printf("[WIFI] Status code %u, state %u, fail reason %u\r\n", status_code, state, reason);
+        if (state == WIFI_CONN_STATE_FAILED && (changed & WIFI_CONN_CHANGED_STATE) != 0) {
+            if (was_joined) {
+                CONSOLE_WARN(WIFI, "Disconnected, %s (%u)", wifi_conn_status_text(status_code),
+                             (unsigned)status_code);
+            } else {
+                CONSOLE_ERROR(WIFI, "Connecting to \"%.*s\" failed, %s (%u)", (int)ssid_len,
+                              (const char *)ssid, wifi_conn_status_text(status_code), (unsigned)status_code);
+            }
+        }
+    } else if (code == CODE_WIFI_ON_LOST_IP && (changed & WIFI_CONN_CHANGED_STATE) != 0) {
+        CONSOLE_WARN(WIFI, "IP address lost");
     }
     notify_changes(changed);
 }

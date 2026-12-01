@@ -10,6 +10,7 @@
 #include "wifi_mgmr_ext.h"
 
 #include "apiservice.h"
+#include "consoleservice.h"
 
 /* Guards the scan list and the scan start tick. */
 static SemaphoreHandle_t s_scan_lock;
@@ -133,9 +134,9 @@ int32_t wifi_scan_start(void)
     xSemaphoreGive(s_scan_lock);
 
     if (err == 0) {
-        printf("[WIFI] Scan started\r\n");
+        CONSOLE_INFO(WIFI, "Scanning for networks");
     } else if (err == -EAGAIN) {
-        printf("[WIFI] Scan could not be started, the WiFi is busy\r\n");
+        CONSOLE_WARN(WIFI, "Scan not started, the WiFi is busy");
     }
     if (err != -EBUSY) {
         apiservice_notify("wifi.scan_state");
@@ -171,7 +172,7 @@ void wifi_scan_collect(void)
     xSemaphoreGive(s_scan_lock);
 
     if (changed) {
-        printf("[WIFI] Scan done, %u AP(s)\r\n", (unsigned)count);
+        CONSOLE_INFO(WIFI, "Scan done, %u networks found", (unsigned)count);
         apiservice_notify("wifi.scan_state");
     }
 }

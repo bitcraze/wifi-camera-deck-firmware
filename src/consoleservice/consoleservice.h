@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -123,5 +124,73 @@ consoleservice_spool_t *consoleservice_get_spool(void);
 void consoleservice_set_output_callback(consoleservice_output_ready_fn callback,
                                         void *context);
 
-/* Replaces the SDK stdout hook; locks internally for task and interrupt writers. */
+/*
+ * Replaces the SDK stdout hook; locks internally for task and interrupt writers.
+ * This is where printf() output arrives. It reaches the console only in debug
+ * builds (CONFIG_CAMERA_DECK_DEBUG); release builds drop it.
+ */
 void qcc74x_console_write(const uint8_t *bytes, size_t length);
+
+/*
+ * Console lines, printed in all builds. The line format is described in
+ * docs/console-prints.md:
+ *
+ *   [  uptime] TAG    [SEVERITY] Message
+ *
+ * Use the CONSOLE_INFO(), CONSOLE_WARN() and CONSOLE_ERROR() macros, e.g.
+ * CONSOLE_ERROR(CAM, "Camera sensor not detected"). The message has no line
+ * ending. printf() is the debug print.
+ */
+typedef enum {
+    CONSOLESERVICE_TAG_SYS,
+    CONSOLESERVICE_TAG_CAM,
+    CONSOLESERVICE_TAG_WIFI,
+    CONSOLESERVICE_TAG_NET,
+    CONSOLESERVICE_TAG_STREAM,
+    CONSOLESERVICE_TAG_API,
+    CONSOLESERVICE_TAG_UART,
+    CONSOLESERVICE_TAG_STATS,
+    /* The firmware identity line, which has no tag. */
+    CONSOLESERVICE_TAG_NONE,
+} consoleservice_tag_t;
+
+typedef enum {
+    CONSOLESERVICE_LEVEL_INFO,
+    CONSOLESERVICE_LEVEL_WARN,
+    CONSOLESERVICE_LEVEL_ERROR,
+} consoleservice_level_t;
+
+/* Longest line, including the line ending. Longer messages are cut. */
+#define CONSOLESERVICE_LINE_MAX 160u
+
+#define CONSOLE_INFO(tag, ...)                                                 \
+    consoleservice_log(CONSOLESERVICE_LEVEL_INFO, CONSOLESERVICE_TAG_##tag,     \
+                       __VA_ARGS__)
+#define CONSOLE_WARN(tag, ...)                                                 \
+    consoleservice_log(CONSOLESERVICE_LEVEL_WARN, CONSOLESERVICE_TAG_##tag,     \
+                       __VA_ARGS__)
+#define CONSOLE_ERROR(tag, ...)                                                \
+    consoleservice_log(CONSOLESERVICE_LEVEL_ERROR, CONSOLESERVICE_TAG_##tag,    \
+                       __VA_ARGS__)
+
+/*
+ * Formats one console line and writes it to the stdout spool in one piece, so
+ * lines from different tasks are not mixed. Does not use printf(). Can be
+ * called before the scheduler starts, after consoleservice_init().
+ */
+void consoleservice_log(consoleservice_level_t level,
+                        consoleservice_tag_t tag,
+                        const char *fmt,
+                        ...) __attribute__((format(printf, 3, 4)));
+
+/*
+ * Formats one console line into line, at most CONSOLESERVICE_LINE_MAX bytes
+ * including "\r\n". Returns the line length, without a terminating NUL.
+ * consoleservice_log() uses it; it is separate so host tests can check it.
+ */
+size_t consoleservice_format_line(char *line,
+                                  uint64_t uptime_us,
+                                  consoleservice_level_t level,
+                                  consoleservice_tag_t tag,
+                                  const char *fmt,
+                                  va_list args);

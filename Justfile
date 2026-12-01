@@ -64,14 +64,23 @@ test-led:
 # Build firmware and the API Service table of contents
 build: build-firmware build-toc
 
+# Build a debug image (printf output reaches the console) and the API Service table of contents
+build-debug: build-firmware-debug build-toc
+
+# Build debug firmware only
+build-firmware-debug: (_build-firmware "1")
+
 # Build firmware only
-build-firmware: fetch-sdk patch-sdk check-sdk
+build-firmware: (_build-firmware "0")
+
+# CAMERA_DECK_DEBUG selects a release (0) or debug (1) build, see CMakeLists.txt
+_build-firmware debug: fetch-sdk patch-sdk check-sdk
     @board_dir_path="{{board_dir}}"; \
     case "$board_dir_path" in \
         /*) ;; \
         *) board_dir_path="$PWD/$board_dir_path" ;; \
     esac; \
-    PATH="$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin:$PATH" QCC74x_SDK_BASE="$PWD/{{sdk_dir}}" BOARD_DIR="$board_dir_path" make CHIP={{chip}} BOARD={{board}} BOARD_DIR="$board_dir_path"
+    CAMERA_DECK_DEBUG={{debug}} PATH="$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin:$PATH" QCC74x_SDK_BASE="$PWD/{{sdk_dir}}" BOARD_DIR="$board_dir_path" make CHIP={{chip}} BOARD={{board}} BOARD_DIR="$board_dir_path"
 
 # Create the API Service table of contents from the built firmware ELF
 build-toc:

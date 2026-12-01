@@ -1,10 +1,12 @@
 #include "consoleservice.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #if defined(__riscv)
 #include "qcc74x_irq.h"
+#include "qcc74x_mtimer.h"
 #endif
 
 static const uint8_t s_loss_marker[] = "\r\n[console data lost]\r\n";
@@ -218,8 +220,8 @@ void consoleservice_set_output_callback(consoleservice_output_ready_fn callback,
     }
 }
 
-/* Strong override for the weak SDK console sink added by our SDK patch. */
-void qcc74x_console_write(const uint8_t *bytes, size_t length)
+/* Writes bytes to the stdout spool and signals the consumer. */
+static void write_console(const uint8_t *bytes, size_t length)
 {
     const uintptr_t lock_state = consoleservice_lock_spool();
     consoleservice_write_spool(&s_spool, bytes, length);
@@ -229,4 +231,97 @@ void qcc74x_console_write(const uint8_t *bytes, size_t length)
     if (callback != NULL && bytes != NULL && length > 0u) {
         callback(context);
     }
+}
+
+/*
+ * Strong override for the weak SDK console sink added by our SDK patch.
+ * printf() is the debug print: release builds drop its output.
+ */
+void qcc74x_console_write(const uint8_t *bytes, size_t length)
+{
+#ifdef CONFIG_CAMERA_DECK_DEBUG
+    write_console(bytes, length);
+#else
+    (void)bytes;
+    (void)length;
+#endif
+}
+
+static const char *const s_tag_names[] = {
+    [CONSOLESERVICE_TAG_SYS] = "SYS",
+    [CONSOLESERVICE_TAG_CAM] = "CAM",
+    [CONSOLESERVICE_TAG_WIFI] = "WIFI",
+    [CONSOLESERVICE_TAG_NET] = "NET",
+    [CONSOLESERVICE_TAG_STREAM] = "STREAM",
+    [CONSOLESERVICE_TAG_API] = "API",
+    [CONSOLESERVICE_TAG_UART] = "UART",
+    [CONSOLESERVICE_TAG_STATS] = "STATS",
+};
+
+/* Appends the result of snprintf() at *length, keeping room for "\r\n". */
+static void append_result(size_t *length, int written)
+{
+    const size_t limit = CONSOLESERVICE_LINE_MAX - 2u;
+    if (written > 0) {
+        *length += (size_t)written;
+    }
+    if (*length > limit) {
+        *length = limit;
+    }
+}
+
+size_t consoleservice_format_line(char *line,
+                                  uint64_t uptime_us,
+                                  consoleservice_level_t level,
+                                  consoleservice_tag_t tag,
+                                  const char *fmt,
+                                  va_list args)
+{
+    /* One byte more than the line, for the NUL that snprintf() writes. */
+    const size_t room = CONSOLESERVICE_LINE_MAX - 2u + 1u;
+    const uint64_t uptime_ms = uptime_us / 1000u;
+    size_t length = 0u;
+
+    append_result(&length, snprintf(line, room, "[%4lu.%03lu] ",
+                                    (unsigned long)(uptime_ms / 1000u),
+                                    (unsigned long)(uptime_ms % 1000u)));
+    if (tag < CONSOLESERVICE_TAG_NONE) {
+        append_result(&length, snprintf(line + length, room - length, "%-6s ",
+                                        s_tag_names[tag]));
+    }
+    if (level == CONSOLESERVICE_LEVEL_WARN) {
+        append_result(&length, snprintf(line + length, room - length, "WARN  "));
+    } else if (level == CONSOLESERVICE_LEVEL_ERROR) {
+        append_result(&length, snprintf(line + length, room - length, "ERROR "));
+    }
+    append_result(&length, vsnprintf(line + length, room - length, fmt, args));
+
+    line[length++] = '\r';
+    line[length++] = '\n';
+    return length;
+}
+
+static uint64_t uptime_us(void)
+{
+#if defined(__riscv)
+    /* The machine timer runs before the scheduler starts. */
+    return qcc74x_mtimer_get_time_us();
+#else
+    return 0u;
+#endif
+}
+
+void consoleservice_log(consoleservice_level_t level,
+                        consoleservice_tag_t tag,
+                        const char *fmt,
+                        ...)
+{
+    char line[CONSOLESERVICE_LINE_MAX + 1u];
+    va_list args;
+
+    va_start(args, fmt);
+    const size_t length =
+        consoleservice_format_line(line, uptime_us(), level, tag, fmt, args);
+    va_end(args);
+    write_console((const uint8_t *)line, length);
 }

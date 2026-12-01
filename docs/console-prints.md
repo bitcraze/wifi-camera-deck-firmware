@@ -107,18 +107,19 @@ user opens the console.
   60 s, and only when non-zero.
 - The periodic `STATS` line is printed at a low rate, e.g. every 60 s.
 
-## Developer output
+## printf
+
+printf lines only writes to the console in debug builds (`just build-debug`).
+With debug build these are added:
+
+### Developer output
 
 Low-level output that only helps firmware developers, such as register and
 flash configuration dumps, SDK component versions and debug traces, is not
 printed in release builds. It is available in debug builds.
 
-## SDK and WiFi stack output
+### SDK and WiFi stack output
 
 The SDK and the WiFi stack print their own lines, e.g. RF parameters at
-start-up and each step of a WiFi connection. These lines reach the console
-unchanged and are mixed with the deck's own lines. They do not follow the line
+start-up and each step of a WiFi connection. They do not follow the line
 format above: they have no uptime, tag or severity.
-
-This output is currently kept. Part of it comes from prebuilt libraries that
-print directly, without a log level, so it cannot be turned off by a setting.

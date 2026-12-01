@@ -12,6 +12,7 @@
 #include "qcc743_glb.h"
 #include "rfparam_adapter.h"
 #include "qcc74x_mtimer.h"
+#include "consoleservice.h"
 #include "wifi_conn.h"
 #include "wifi_scan.h"
 #include "wifi_dev_credentials.h" /* TEMPORARY: dev credentials */
@@ -22,8 +23,10 @@
 #define WIFI_STACK_SIZE (1536)
 
 /* The stack of the WiFi event task, in words. Measured on hardware at most
- * 163 words used, by a disconnect event and by scan collection. */
-#define WIFI_EVENT_STACK_WORDS  (384)
+ * 163 words used, by a disconnect event and by scan collection, before the
+ * console lines were added: a console line formats into a buffer of
+ * CONSOLESERVICE_LINE_MAX bytes on the stack. */
+#define WIFI_EVENT_STACK_WORDS  (512)
 #define WIFI_EVENT_QUEUE_LENGTH (8)
 
 typedef enum {
@@ -135,6 +138,29 @@ static bool post_event(uint8_t kind, uint32_t code, uint16_t status_code)
     return xQueueSendToBack(s_event_queue, &event, 0) == pdTRUE;
 }
 
+/* The connected line. Runs in the WiFi event task, not in the SDK's event
+ * handler, which must not block. */
+static void report_connected(void)
+{
+    int channel = 0;
+    int rssi = 0;
+    struct netif *netif = wifi_get_netif();
+
+    if (netif == NULL || ip4_addr_isany(netif_ip4_addr(netif))) {
+        return;
+    }
+    if (wifi_mgmr_sta_channel_get(&channel) != 0) {
+        channel = 0;
+    }
+    if (wifi_get_rssi(&rssi) != 0) {
+        rssi = 0;
+    }
+    CONSOLE_INFO(WIFI, "Connected, channel %d, signal %d dBm, IP %s", channel, rssi,
+                 ip4addr_ntoa(netif_ip4_addr(netif)));
+    printf("[WIFI] Gateway: %s\r\n", ip4addr_ntoa(netif_ip4_gw(netif)));
+    printf("[WIFI] Netmask: %s\r\n", ip4addr_ntoa(netif_ip4_netmask(netif)));
+}
+
 static void wifi_event_task(void *arg)
 {
     wifi_event_t event;
@@ -147,6 +173,9 @@ static void wifi_event_task(void *arg)
         switch (event.kind) {
         case WIFI_EVENT_CONN:
             wifi_conn_handle_event(event.code, event.status_code);
+            if (event.code == CODE_WIFI_ON_GOT_IP) {
+                report_connected();
+            }
             break;
         case WIFI_EVENT_SCAN_DONE:
             wifi_scan_collect();
@@ -167,7 +196,7 @@ static void wifi_event_task(void *arg)
 static void wifi_dhcp_timeout(void)
 {
     if (!post_event(WIFI_EVENT_DHCP_TIMEOUT, 0, 0)) {
-        printf("[WIFI] DHCP timeout lost, the connection state may be stale\r\n");
+        CONSOLE_WARN(WIFI, "Internal event lost, the connection state may be wrong");
     }
 }
 
@@ -196,10 +225,16 @@ struct netif *wifi_get_netif(void)
     return (struct netif *)fhost_to_net_if(0);
 }
 
+int32_t wifi_get_rssi(int *rssi)
+{
+    if (rssi == NULL) {
+        return -EINVAL;
+    }
+    return wifi_mgmr_sta_rssi_get(rssi) == 0 ? 0 : -EIO;
+}
+
 static int wifi_start_firmware_task(void)
 {
-    printf("Starting wifi...\r\n");
-
     GLB_PER_Clock_UnGate(GLB_AHB_CLOCK_IP_WIFI_PHY | GLB_AHB_CLOCK_IP_WIFI_MAC_PHY | GLB_AHB_CLOCK_IP_WIFI_PLATFORM);
     GLB_AHB_MCU_Software_Reset(GLB_AHB_MCU_SW_WIFI);
 
@@ -222,54 +257,41 @@ void wifi_event_handler(uint32_t code)
         /* Read now: the code belongs to this disconnect. */
         uint16_t status_code = code == CODE_WIFI_ON_DISCONNECT ? wifi_mgmr_sta_info_status_code_get() : 0;
         if (!post_event(WIFI_EVENT_CONN, code, status_code)) {
-            printf("[WIFI] Event %u lost, the connection state may be stale\r\n", code);
+            CONSOLE_WARN(WIFI, "Internal event %u lost, the connection state may be wrong", (unsigned)code);
         }
     }
     switch (code) {
         case CODE_WIFI_ON_INIT_DONE: {
-            printf("[WIFI] Init done\r\n");
             wifi_mgmr_init();
         } break;
         case CODE_WIFI_ON_MGMR_DONE: {
             /* No network is joined until a client invokes wifi.connect. */
-            printf("[WIFI] Manager done\r\n");
             wifi_conn_set_ready();
             post_event(WIFI_EVENT_DEV_CONNECT, 0, 0); /* TEMPORARY: dev credentials */
         } break;
         case CODE_WIFI_ON_CONNECTED: {
-            printf("[WIFI] Connected\r\n");
             wifi_connected = true;
         } break;
         case CODE_WIFI_ON_GOT_IP: {
-            printf("[WIFI] Got IP address\r\n");
-
-            struct netif *netif = (struct netif *)fhost_to_net_if(0);
-            if (netif && !ip4_addr_isany(netif_ip4_addr(netif))) {
-                printf("[WIFI] IP address: %s\r\n", ip4addr_ntoa(netif_ip4_addr(netif)));
-                printf("[WIFI] Gateway: %s\r\n", ip4addr_ntoa(netif_ip4_gw(netif)));
-                printf("[WIFI] Netmask: %s\r\n", ip4addr_ntoa(netif_ip4_netmask(netif)));
-            }
+            /* The connected line is printed by the WiFi event task. */
             got_ip = true;
         } break;
         case CODE_WIFI_ON_DISCONNECT: {
-            printf("[WIFI] Disconnected\r\n");
             wifi_connected = false;
             got_ip         = false;
         } break;
         case CODE_WIFI_ON_SCAN_DONE: {
             /* Collect outside the WiFi manager, which reports the event. */
             if (!post_event(WIFI_EVENT_SCAN_DONE, 0, 0)) {
-                printf("[WIFI] Scan done, but the results could not be collected\r\n");
+                CONSOLE_WARN(WIFI, "Scan done, but the results could not be collected");
             }
         } break;
         case CODE_WIFI_ON_CONNECTING: {
-            printf("[WIFI] Connecting\r\n");
         } break;
         case CODE_WIFI_ON_SCAN_DONE_ONJOIN: {
             /* The scan of a join, not of wifi_start_scan(). */
         } break;
         case CODE_WIFI_ON_LOST_IP: {
-            printf("[WIFI] Lost IP\r\n");
             got_ip = false;
         } break;
         default: {
@@ -286,13 +308,11 @@ void wifi_init(void)
                       s_event_task_stack, &s_event_task_storage);
     wifi_conn_init(wifi_dhcp_timeout);
     wifi_scan_init();
-    printf("[INIT] Initializing PHY RF...\r\n");
     if (0 != rfparam_init(0, NULL, 0)) {
-        printf("PHY RF init failed!\r\n");
+        CONSOLE_ERROR(WIFI, "Radio initialization failed, stopped");
         while (1) {
         }
     }
-    printf("[INIT] PHY RF init success!\r\n");
 
     for (int i = 0; i < 100; i++) {
         qcc74x_mtimer_delay_ms(10);
@@ -302,9 +322,7 @@ void wifi_init(void)
 
 void wifi_start(void)
 {
-    printf("[INIT] Initializing TCP/IP stack...\r\n");
     tcpip_init(NULL, NULL);
 
-    printf("[INIT] Starting WiFi firmware...\r\n");
     wifi_start_firmware_task(); /* Seems like this be called directly after tcpip_init */
 }
