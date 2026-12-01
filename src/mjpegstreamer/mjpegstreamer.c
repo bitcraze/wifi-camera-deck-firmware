@@ -9,7 +9,6 @@
 #include <lwip/stats.h>
 #include "qcc74x_core.h"
 #include "qcc74x_mtimer.h"
-#include "led.h"
 #include <string.h>
 #include <stdbool.h>
 
@@ -25,6 +24,7 @@ typedef struct __attribute__((packed)) {
 } camera_deck_packet_t;
 
 static TaskHandle_t mjpegstreamer_task_handle;
+static volatile mjpegstreamer_state_t s_state = MJPEGSTREAMER_STATE_WAITING_FOR_NETWORK;
 
 static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t http_frame_buf[MAX_JPEG_FRAME_SIZE];
 
@@ -39,17 +39,16 @@ static void mjpegstreamer_task(void *arg)
     err_t           err;
 
     printf("[UDP] Waiting for WiFi to be ready...\r\n");
-    led_set_blink(LED_AP, 500);
+    s_state = MJPEGSTREAMER_STATE_WAITING_FOR_NETWORK;
     while (!wifi_get_network_ready()) {
         vTaskDelay(pdMS_TO_TICKS(100));
     }
-    led_set_on(LED_AP);
     printf("[UDP] Starting UDP server on port %d\r\n", MJPEGSTREAMER_UDP_PORT);
 
     conn = netconn_new(NETCONN_UDP);
     if (conn == NULL) {
         printf("[UDP] Failed to create netconn\r\n");
-        led_set_blink(LED_SRV, 500);
+        s_state = MJPEGSTREAMER_STATE_FAILED;
         vTaskDelete(NULL);
         return;
     }
@@ -58,18 +57,19 @@ static void mjpegstreamer_task(void *arg)
     if (err != ERR_OK) {
         printf("[UDP] Failed to bind to port %d: %d\r\n", MJPEGSTREAMER_UDP_PORT, err);
         netconn_delete(conn);
-        led_set_blink(LED_SRV, 500);
+        s_state = MJPEGSTREAMER_STATE_FAILED;
         vTaskDelete(NULL);
         return;
     }
 
     printf("[UDP] Waiting for client on port %d...\r\n", MJPEGSTREAMER_UDP_PORT);
+    s_state = MJPEGSTREAMER_STATE_WAITING_FOR_CLIENT;
 
     /* Block until a client sends a packet - used only to discover the destination */
     udp_registration_result_t registration_result = udp_registration_receive(conn, &client, &err);
     if (registration_result != UDP_REGISTRATION_RECEIVED) {
         printf("[UDP] Failed to receive client registration: %d\r\n", err);
-        led_set_blink(LED_SRV, 500);
+        s_state = MJPEGSTREAMER_STATE_FAILED;
         netconn_delete(conn);
         vTaskDelete(NULL);
         return;
@@ -78,7 +78,7 @@ static void mjpegstreamer_task(void *arg)
     printf("[UDP] Client registered: %s:%d - streaming started\r\n",
            ipaddr_ntoa(&client.addr), client.port);
     camera_set_client_connected(true);
-    led_set_on(LED_SRV);
+    s_state = MJPEGSTREAMER_STATE_STREAMING;
     udp_registration_enable_polling(conn);
 
     /* Drain any stale frames accumulated before the client arrived */
@@ -100,14 +100,14 @@ static void mjpegstreamer_task(void *arg)
         if (!wifi_get_network_ready() || !wifi_get_connected()) {
             printf("[UDP] Lost WiFi - pausing stream\r\n");
             camera_set_client_connected(false);
-            led_set_blink(LED_SRV, 500);
+            s_state = MJPEGSTREAMER_STATE_WAITING_FOR_NETWORK;
             while (!wifi_get_network_ready() || !wifi_get_connected()) {
                 vTaskDelay(pdMS_TO_TICKS(100));
             }
             printf("[UDP] WiFi back - resuming stream\r\n");
             camera_discard_pending_frames();
             camera_set_client_connected(true);
-            led_set_on(LED_SRV);
+            s_state = MJPEGSTREAMER_STATE_STREAMING;
             continue;
         }
 
@@ -211,9 +211,7 @@ static void mjpegstreamer_task(void *arg)
             memset(pkt->payload, 0, CAMERA_DECK_PACKET_PAYLOAD_SIZE);
             memcpy(pkt->payload, http_frame_buf + offset, copy_len);
 
-            led_set_off(LED_SRV);
             err = netconn_sendto(conn, outbuf, &client.addr, client.port);
-            led_set_on(LED_SRV);
 
             netbuf_delete(outbuf);
 
@@ -292,6 +290,11 @@ static void mjpegstreamer_task(void *arg)
 
 void mjpegstreamer_init(void)
 {
+}
+
+mjpegstreamer_state_t mjpegstreamer_get_state(void)
+{
+    return s_state;
 }
 
 void mjpegstreamer_start(void)

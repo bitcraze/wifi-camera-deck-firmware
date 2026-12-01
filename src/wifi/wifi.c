@@ -15,7 +15,6 @@
 #include "wifi_conn.h"
 #include "wifi_scan.h"
 #include "wifi_dev_credentials.h" /* TEMPORARY: dev credentials */
-#include "led.h"
 #include <string.h>
 #include <stdbool.h>
 #include <errno.h>
@@ -87,9 +86,19 @@ int32_t wifi_disconnect(void)
     return wifi_conn_disconnect();
 }
 
-int32_t wifi_get_state(uint8_t *state)
+int32_t wifi_get_state(wifi_conn_state_t *state)
 {
-    return wifi_conn_get_state(state);
+    uint8_t value;
+    int32_t err;
+
+    if (state == NULL) {
+        return -EINVAL;
+    }
+    err = wifi_conn_get_state(&value);
+    if (err == 0) {
+        *state = (wifi_conn_state_t)value;
+    }
+    return err;
 }
 
 int32_t wifi_get_fail_reason(uint8_t *reason)
@@ -246,7 +255,6 @@ void wifi_event_handler(uint32_t code)
             printf("[WIFI] Disconnected\r\n");
             wifi_connected = false;
             got_ip         = false;
-            led_set_blink(LED_SRV, 500);
         } break;
         case CODE_WIFI_ON_SCAN_DONE: {
             /* Collect outside the WiFi manager, which reports the event. */
@@ -262,7 +270,6 @@ void wifi_event_handler(uint32_t code)
         } break;
         case CODE_WIFI_ON_LOST_IP: {
             printf("[WIFI] Lost IP\r\n");
-            led_set_blink(LED_SRV, 500);
             got_ip = false;
         } break;
         default: {

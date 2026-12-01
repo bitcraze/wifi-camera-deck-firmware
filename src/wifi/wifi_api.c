@@ -128,8 +128,14 @@ static uint8_t cmd_disconnect(const apiservice_value_t *arg, apiservice_value_t 
 
 static uint8_t get_state(const void *ctx, apiservice_value_t *out)
 {
+    wifi_conn_state_t state;
+
     (void)ctx;
-    return wifi_get_state(&out->u8) == 0 ? 0 : APISERVICE_ERROR_INTERNAL_ERROR;
+    if (wifi_get_state(&state) != 0) {
+        return APISERVICE_ERROR_INTERNAL_ERROR;
+    }
+    out->u8 = (uint8_t)state;
+    return 0;
 }
 
 static uint8_t get_fail_reason(const void *ctx, apiservice_value_t *out)

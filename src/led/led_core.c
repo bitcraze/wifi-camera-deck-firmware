@@ -3,41 +3,110 @@
 #include <limits.h>
 #include <stddef.h>
 
-static bool valid_id(led_id_t id)
-{
-    return id >= LED_AP && id < LED_COUNT;
-}
+static const led_core_pattern_t pattern_off = { LED_CORE_EFFECT_OFF, 0u, 0u };
+static const led_core_pattern_t pattern_on = { LED_CORE_EFFECT_ON, 0u, 0u };
+/* Waiting for something to happen */
+static const led_core_pattern_t pattern_slow_blink = { LED_CORE_EFFECT_BLINK, 100u, 900u };
+/* Progressing, or ready */
+static const led_core_pattern_t pattern_blink = { LED_CORE_EFFECT_BLINK, 500u, 500u };
 
 static bool time_reached(uint32_t now_ms, uint32_t deadline_ms)
 {
     return (int32_t)(now_ms - deadline_ms) >= 0;
 }
 
-static uint32_t clamp_period(uint32_t period_ms)
+static bool pattern_equal(const led_core_pattern_t *left, const led_core_pattern_t *right)
 {
-    if (period_ms < LED_CORE_BLINK_PERIOD_MS_MIN) {
-        return LED_CORE_BLINK_PERIOD_MS_MIN;
-    }
-    if (period_ms > LED_CORE_BLINK_PERIOD_MS_MAX) {
-        return LED_CORE_BLINK_PERIOD_MS_MAX;
-    }
-    return period_ms;
+    return left->effect == right->effect && left->on_ms == right->on_ms &&
+           left->off_ms == right->off_ms;
+}
+
+static uint32_t blink_period_ms(const led_core_pattern_t *pattern)
+{
+    return pattern->on_ms + pattern->off_ms;
 }
 
 static bool channel_active(const led_core_channel_t *channel, uint32_t now_ms)
 {
-    switch (channel->effect) {
+    switch (channel->pattern.effect) {
         case LED_CORE_EFFECT_ON:
             return true;
         case LED_CORE_EFFECT_BLINK: {
-            uint32_t half_period_ms = channel->period_ms / 2u;
-            uint32_t elapsed_ms = now_ms - channel->phase_started_ms;
-            return ((elapsed_ms / half_period_ms) % 2u) == 0u;
+            uint32_t period_ms = blink_period_ms(&channel->pattern);
+            if (period_ms == 0u) {
+                return false;
+            }
+            return (now_ms - channel->phase_started_ms) % period_ms < channel->pattern.on_ms;
         }
         case LED_CORE_EFFECT_OFF:
         default:
             return false;
     }
+}
+
+static uint32_t channel_next_transition_delay_ms(const led_core_channel_t *channel,
+                                                 uint32_t now_ms)
+{
+    uint32_t period_ms;
+    uint32_t position_ms;
+
+    if (channel->pattern.effect != LED_CORE_EFFECT_BLINK) {
+        return UINT32_MAX;
+    }
+    period_ms = blink_period_ms(&channel->pattern);
+    if (channel->pattern.on_ms == 0u || channel->pattern.off_ms == 0u) {
+        return UINT32_MAX;
+    }
+    position_ms = (now_ms - channel->phase_started_ms) % period_ms;
+    if (position_ms < channel->pattern.on_ms) {
+        return channel->pattern.on_ms - position_ms;
+    }
+    return period_ms - position_ms;
+}
+
+static void channel_set(led_core_channel_t *channel, const led_core_pattern_t *pattern,
+                        uint32_t now_ms)
+{
+    if (pattern_equal(&channel->pattern, pattern)) {
+        return;
+    }
+    channel->pattern = *pattern;
+    channel->phase_started_ms = now_ms;
+}
+
+static const led_core_pattern_t *red_green_pattern(wifi_conn_state_t wifi_state,
+                                                   led_core_red_green_t *color)
+{
+    *color = LED_CORE_GREEN;
+    switch (wifi_state) {
+        case WIFI_CONN_STATE_DISCONNECTED:
+            return &pattern_slow_blink;
+        case WIFI_CONN_STATE_CONNECTING:
+        case WIFI_CONN_STATE_CONNECTED:
+            return &pattern_blink;
+        case WIFI_CONN_STATE_GOT_IP:
+            return &pattern_on;
+        case WIFI_CONN_STATE_FAILED:
+            *color = LED_CORE_RED;
+            return &pattern_on;
+        default:
+            return &pattern_off;
+    }
+}
+
+static const led_core_pattern_t *orange_pattern(const led_core_snapshot_t *snapshot)
+{
+    if (snapshot->streamer_state == MJPEGSTREAMER_STATE_FAILED) {
+        return &pattern_off;
+    }
+    if (snapshot->streamer_state == MJPEGSTREAMER_STATE_STREAMING) {
+        return &pattern_on;
+    }
+    if (snapshot->camera_capturing &&
+        snapshot->streamer_state == MJPEGSTREAMER_STATE_WAITING_FOR_CLIENT) {
+        return &pattern_blink;
+    }
+    return &pattern_slow_blink;
 }
 
 static led_core_output_t startup_output(uint32_t step)
@@ -60,11 +129,11 @@ void led_core_init(led_core_t *core, uint32_t now_ms)
         return;
     }
 
-    for (led_id_t id = LED_AP; id < LED_COUNT; id++) {
-        core->channels[id].effect = LED_CORE_EFFECT_OFF;
-        core->channels[id].period_ms = 0u;
-        core->channels[id].phase_started_ms = now_ms;
-    }
+    core->red_green.pattern = pattern_off;
+    core->red_green.phase_started_ms = now_ms;
+    core->red_green_color = LED_CORE_GREEN;
+    core->orange.pattern = pattern_off;
+    core->orange.phase_started_ms = now_ms;
     core->startup_active = false;
     core->startup_step = 0u;
     core->startup_next_transition_ms = now_ms;
@@ -95,34 +164,23 @@ void led_core_advance(led_core_t *core, uint32_t now_ms)
     }
 }
 
-void led_core_set_on(led_core_t *core, led_id_t id, uint32_t now_ms)
+void led_core_update(led_core_t *core, const led_core_snapshot_t *snapshot, uint32_t now_ms)
 {
-    if (core == NULL || !valid_id(id)) {
-        return;
-    }
-    core->channels[id].effect = LED_CORE_EFFECT_ON;
-    core->channels[id].period_ms = 0u;
-    core->channels[id].phase_started_ms = now_ms;
-}
+    const led_core_pattern_t *pattern;
+    led_core_red_green_t color;
 
-void led_core_set_off(led_core_t *core, led_id_t id, uint32_t now_ms)
-{
-    if (core == NULL || !valid_id(id)) {
+    if (core == NULL || snapshot == NULL) {
         return;
     }
-    core->channels[id].effect = LED_CORE_EFFECT_OFF;
-    core->channels[id].period_ms = 0u;
-    core->channels[id].phase_started_ms = now_ms;
-}
 
-void led_core_set_blink(led_core_t *core, led_id_t id, uint32_t period_ms, uint32_t now_ms)
-{
-    if (core == NULL || !valid_id(id)) {
-        return;
+    pattern = red_green_pattern(snapshot->wifi_state, &color);
+    if (color != core->red_green_color) {
+        /* Another color is another effect: restart the phase. */
+        core->red_green_color = color;
+        core->red_green.pattern = pattern_off;
     }
-    core->channels[id].effect = LED_CORE_EFFECT_BLINK;
-    core->channels[id].period_ms = clamp_period(period_ms);
-    core->channels[id].phase_started_ms = now_ms;
+    channel_set(&core->red_green, pattern, now_ms);
+    channel_set(&core->orange, orange_pattern(snapshot), now_ms);
 }
 
 led_core_output_t led_core_get_output(const led_core_t *core, uint32_t now_ms)
@@ -137,18 +195,17 @@ led_core_output_t led_core_get_output(const led_core_t *core, uint32_t now_ms)
         return startup_output(core->startup_step);
     }
 
-    if (channel_active(&core->channels[LED_SRV], now_ms)) {
-        output.red_green = LED_CORE_RED;
-    } else if (channel_active(&core->channels[LED_AP], now_ms)) {
-        output.red_green = LED_CORE_GREEN;
+    if (channel_active(&core->red_green, now_ms)) {
+        output.red_green = core->red_green_color;
     }
-    output.blue_on = channel_active(&core->channels[LED_SYS], now_ms);
+    output.orange_on = channel_active(&core->orange, now_ms);
     return output;
 }
 
 uint32_t led_core_next_transition_delay_ms(const led_core_t *core, uint32_t now_ms)
 {
-    uint32_t next_delay_ms = UINT32_MAX;
+    uint32_t red_green_delay_ms;
+    uint32_t orange_delay_ms;
 
     if (core == NULL) {
         return UINT32_MAX;
@@ -161,16 +218,7 @@ uint32_t led_core_next_transition_delay_ms(const led_core_t *core, uint32_t now_
         return core->startup_next_transition_ms - now_ms;
     }
 
-    for (led_id_t id = LED_AP; id < LED_COUNT; id++) {
-        const led_core_channel_t *channel = &core->channels[id];
-        if (channel->effect == LED_CORE_EFFECT_BLINK) {
-            uint32_t half_period_ms = channel->period_ms / 2u;
-            uint32_t elapsed_ms = now_ms - channel->phase_started_ms;
-            uint32_t delay_ms = half_period_ms - (elapsed_ms % half_period_ms);
-            if (delay_ms < next_delay_ms) {
-                next_delay_ms = delay_ms;
-            }
-        }
-    }
-    return next_delay_ms;
+    red_green_delay_ms = channel_next_transition_delay_ms(&core->red_green, now_ms);
+    orange_delay_ms = channel_next_transition_delay_ms(&core->orange, now_ms);
+    return red_green_delay_ms < orange_delay_ms ? red_green_delay_ms : orange_delay_ms;
 }

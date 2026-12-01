@@ -12,7 +12,6 @@
 #include "task.h"
 #include "queue.h"
 #include "semphr.h"
-#include "led.h"
 #include "apiservice.h"
 #include <string.h>
 #include <stdbool.h>
@@ -53,6 +52,7 @@ static struct qcc74x_device_s *mjpeg;
 
 static volatile uint32_t total_frame_count = 0;
 static volatile bool     client_connected  = false;
+static volatile bool     s_capturing       = false;
 
 static QueueHandle_t frame_queue = NULL;
 
@@ -111,6 +111,11 @@ void camera_set_client_connected(bool connected)
     client_connected = connected;
 }
 
+bool camera_get_capturing(void)
+{
+    return s_capturing;
+}
+
 static void mjpeg_isr(int irq, void *arg)
 {
     uint8_t *pic;
@@ -142,7 +147,6 @@ static void mjpeg_isr(int irq, void *arg)
 
 static void camera_task(void *pvParameters)
 {
-    led_set_off(LED_SYS);
     struct image_sensor_config_s *sensor_config;
 
 
@@ -207,10 +211,18 @@ static void camera_task(void *pvParameters)
     }
 
     printf("Camera started, now capturing continuously...\r\n");
-    led_set_on(LED_SYS);
+    s_capturing = true;
 
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(1000));
+        /* TEMPORARY: LED task stack measurement */
+        TaskHandle_t led_handle = xTaskGetHandle("led_manager");
+        if (led_handle != NULL) {
+            TaskStatus_t status;
+            vTaskGetInfo(led_handle, &status, pdTRUE, eInvalid);
+            printf("[STACKCHECK] led_manager min free %u words of %u\r\n",
+                   (unsigned)status.usStackHighWaterMark, (unsigned)configMINIMAL_STACK_SIZE);
+        }
     }
 }
 

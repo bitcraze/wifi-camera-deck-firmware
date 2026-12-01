@@ -25,3 +25,5 @@ cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -o "$workspace/test_wifi_conn"
 
 "$workspace/test_wifi_conn"
+
+tests/wifi/test_wifi_state_contract.sh

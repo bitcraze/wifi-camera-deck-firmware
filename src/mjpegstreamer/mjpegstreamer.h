@@ -13,5 +13,15 @@
 #define MULTIPLICATIVE_INCREASE_ON_SUCCESS       (1.1f)
 #define MAX_FPS_DIVIDER                          (5)
 
+typedef enum {
+    MJPEGSTREAMER_STATE_WAITING_FOR_NETWORK,
+    MJPEGSTREAMER_STATE_WAITING_FOR_CLIENT,
+    MJPEGSTREAMER_STATE_STREAMING,
+    /* Creating or binding the UDP socket, or receiving the client
+     * registration, failed. The streamer has stopped. */
+    MJPEGSTREAMER_STATE_FAILED,
+} mjpegstreamer_state_t;
+
 void mjpegstreamer_init(void);
 void mjpegstreamer_start(void);
+mjpegstreamer_state_t mjpegstreamer_get_state(void);

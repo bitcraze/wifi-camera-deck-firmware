@@ -12,6 +12,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "wifi.h" /* wifi_conn_state_t */
+
 #define WIFI_CONN_SSID_MAX_LEN 32
 #define WIFI_CONN_PASSWORD_MIN_LEN 8
 #define WIFI_CONN_PASSWORD_MAX_LEN 63
@@ -19,15 +21,6 @@
 /* A join that is connected but has no IP address after this long is
  * reported as failed, with the reason no IP address. */
 #define WIFI_CONN_DHCP_TIMEOUT_MS 15000u
-
-/* The values of the path wifi.state. */
-typedef enum {
-    WIFI_CONN_STATE_DISCONNECTED = 0,
-    WIFI_CONN_STATE_CONNECTING = 1,
-    WIFI_CONN_STATE_CONNECTED = 2,
-    WIFI_CONN_STATE_GOT_IP = 3,
-    WIFI_CONN_STATE_FAILED = 4,
-} wifi_conn_state_t;
 
 /* The values of the path wifi.fail_reason. */
 typedef enum {

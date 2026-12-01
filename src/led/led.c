@@ -7,19 +7,37 @@
 #include "FreeRTOS.h"
 #include "app_config.h"
 #include "board_pins.h"
+#include "camera.h"
 #include "led_core.h"
+#include "mjpegstreamer.h"
 #include "qcc74x_gpio.h"
 #include "task.h"
+#include "wifi.h"
+
+/* How often the states shown by the LEDs are read when no blink transition
+ * comes sooner. */
+#define LED_POLL_PERIOD_MS 100u
 
 static struct qcc74x_device_s *gpio;
-static TaskHandle_t led_task_handle;
 static led_core_t led_core;
 static led_core_red_green_t applied_red_green;
-static bool applied_blue;
+static bool applied_orange;
 
 static uint32_t led_now_ms(void)
 {
     return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+}
+
+static void read_snapshot(led_core_snapshot_t *snapshot)
+{
+    wifi_conn_state_t wifi_state;
+
+    if (wifi_get_state(&wifi_state) != 0) {
+        wifi_state = WIFI_CONN_STATE_DISCONNECTED;
+    }
+    snapshot->wifi_state = wifi_state;
+    snapshot->camera_capturing = camera_get_capturing();
+    snapshot->streamer_state = mjpegstreamer_get_state();
 }
 
 static void apply_red_green(led_core_red_green_t state)
@@ -49,68 +67,66 @@ static void apply_red_green(led_core_red_green_t state)
     applied_red_green = state;
 }
 
-static void apply_blue(bool blue_on)
+static void apply_orange(bool orange_on)
 {
-    if (blue_on == applied_blue) {
+    if (orange_on == applied_orange) {
         return;
     }
 
-    if (blue_on) {
-        qcc74x_gpio_set(gpio, CAMERA_DECK_LED_BLUE_PIN);
+    if (orange_on) {
+        qcc74x_gpio_set(gpio, CAMERA_DECK_LED_ORANGE_PIN);
     } else {
-        qcc74x_gpio_reset(gpio, CAMERA_DECK_LED_BLUE_PIN);
+        qcc74x_gpio_reset(gpio, CAMERA_DECK_LED_ORANGE_PIN);
     }
-    applied_blue = blue_on;
+    applied_orange = orange_on;
 }
 
 static void led_task(void *context)
 {
     (void)context;
 
-    taskENTER_CRITICAL();
     led_core_start_startup(&led_core, led_now_ms());
-    taskEXIT_CRITICAL();
 
     while (1) {
+        led_core_snapshot_t snapshot;
         led_core_output_t output;
         uint32_t delay_ms;
         TickType_t delay_ticks;
-        uint32_t now_ms = led_now_ms();
+        uint32_t now_ms;
 
-        taskENTER_CRITICAL();
+        read_snapshot(&snapshot);
+        now_ms = led_now_ms();
         led_core_advance(&led_core, now_ms);
+        led_core_update(&led_core, &snapshot, now_ms);
         output = led_core_get_output(&led_core, now_ms);
         delay_ms = led_core_next_transition_delay_ms(&led_core, now_ms);
-        taskEXIT_CRITICAL();
 
         apply_red_green(output.red_green);
-        apply_blue(output.blue_on);
+        apply_orange(output.orange_on);
 
-        if (delay_ms == UINT32_MAX) {
-            delay_ticks = portMAX_DELAY;
-        } else {
-            delay_ticks = pdMS_TO_TICKS(delay_ms);
-            if (delay_ticks == 0) {
-                delay_ticks = 1;
-            }
+        if (delay_ms > LED_POLL_PERIOD_MS) {
+            delay_ms = LED_POLL_PERIOD_MS;
         }
-        (void)xTaskNotifyWait(0, UINT32_MAX, NULL, delay_ticks);
+        delay_ticks = pdMS_TO_TICKS(delay_ms);
+        if (delay_ticks == 0) {
+            delay_ticks = 1;
+        }
+        vTaskDelay(delay_ticks);
     }
 }
 
 void led_init(void)
 {
     gpio = qcc74x_device_get_by_name("gpio");
-    led_task_handle = NULL;
     led_core_init(&led_core, 0u);
 
     qcc74x_gpio_deinit(gpio, CAMERA_DECK_LED_RED_GREEN_PIN);
     qcc74x_gpio_init(gpio,
-                     CAMERA_DECK_LED_BLUE_PIN,
+                     CAMERA_DECK_LED_ORANGE_PIN,
                      GPIO_OUTPUT | GPIO_PULLDOWN | GPIO_SMT_EN | GPIO_DRV_0);
-    qcc74x_gpio_reset(gpio, CAMERA_DECK_LED_BLUE_PIN);
+    qcc74x_gpio_reset(gpio, CAMERA_DECK_LED_ORANGE_PIN);
     applied_red_green = LED_CORE_RED_GREEN_OFF;
-    applied_blue = false;
+    applied_orange = false;
 }
 
 void led_start(void)
@@ -120,47 +136,8 @@ void led_start(void)
                     configMINIMAL_STACK_SIZE,
                     NULL,
                     TASK_PRIORITY_LED,
-                    &led_task_handle) != pdPASS) {
+                    NULL) != pdPASS) {
         while (1) {
         }
-    }
-}
-
-void led_set_on(led_id_t id)
-{
-    TaskHandle_t task;
-
-    taskENTER_CRITICAL();
-    led_core_set_on(&led_core, id, led_now_ms());
-    task = led_task_handle;
-    taskEXIT_CRITICAL();
-    if (task != NULL) {
-        xTaskNotify(task, 0, eNoAction);
-    }
-}
-
-void led_set_off(led_id_t id)
-{
-    TaskHandle_t task;
-
-    taskENTER_CRITICAL();
-    led_core_set_off(&led_core, id, led_now_ms());
-    task = led_task_handle;
-    taskEXIT_CRITICAL();
-    if (task != NULL) {
-        xTaskNotify(task, 0, eNoAction);
-    }
-}
-
-void led_set_blink(led_id_t id, uint32_t period_ms)
-{
-    TaskHandle_t task;
-
-    taskENTER_CRITICAL();
-    led_core_set_blink(&led_core, id, period_ms, led_now_ms());
-    task = led_task_handle;
-    taskEXIT_CRITICAL();
-    if (task != NULL) {
-        xTaskNotify(task, 0, eNoAction);
     }
 }

@@ -233,6 +233,17 @@ static void init_with_network(void)
     CHECK(wifi_conn_store_password(&s_conn, "password", 8) == 0);
 }
 
+/* wifi_conn_state_t is public in wifi.h. Its values are the protocol values
+ * of wifi.state and must not change. */
+static void test_state_values_are_the_protocol_values(void)
+{
+    CHECK(WIFI_CONN_STATE_DISCONNECTED == 0);
+    CHECK(WIFI_CONN_STATE_CONNECTING == 1);
+    CHECK(WIFI_CONN_STATE_CONNECTED == 2);
+    CHECK(WIFI_CONN_STATE_GOT_IP == 3);
+    CHECK(WIFI_CONN_STATE_FAILED == 4);
+}
+
 static void test_init_is_disconnected_without_network(void)
 {
     wifi_conn_reset(&s_conn);
@@ -688,6 +699,7 @@ static void test_runtime_get_rejects_null(void)
 
 int main(void)
 {
+    test_state_values_are_the_protocol_values();
     test_init_is_disconnected_without_network();
     test_ssid_length();
     test_ssid_is_bytes();

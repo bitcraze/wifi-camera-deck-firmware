@@ -6,6 +6,15 @@
 
 struct netif;
 
+/* The values of the path wifi.state. */
+typedef enum {
+    WIFI_CONN_STATE_DISCONNECTED = 0,
+    WIFI_CONN_STATE_CONNECTING = 1,
+    WIFI_CONN_STATE_CONNECTED = 2,
+    WIFI_CONN_STATE_GOT_IP = 3,
+    WIFI_CONN_STATE_FAILED = 4,
+} wifi_conn_state_t;
+
 void wifi_init(void);
 void wifi_start(void);
 bool wifi_get_connected(void);
@@ -24,8 +33,7 @@ int32_t wifi_set_password(const char *password, size_t len);
 int32_t wifi_connect(void);
 /* Leaves the network and stops rejoining. */
 int32_t wifi_disconnect(void);
-/* A wifi_conn_state_t value from wifi_conn.h. */
-int32_t wifi_get_state(uint8_t *state);
+int32_t wifi_get_state(wifi_conn_state_t *state);
 /* A wifi_conn_fail_reason_t value from wifi_conn.h. */
 int32_t wifi_get_fail_reason(uint8_t *reason);
 /* The IPv4 address, netmask, gateway and DNS server, 4 bytes each in network

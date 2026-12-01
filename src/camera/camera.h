@@ -21,6 +21,8 @@ bool     camera_receive_frame(frame_info_t *frame_info, uint32_t timeout_ms);
 void     camera_discard_pending_frames(void);
 bool     camera_release_frame(const frame_info_t *frame_info);
 void     camera_set_client_connected(bool connected);
+/* True once the camera has started capturing continuously. */
+bool     camera_get_capturing(void);
 uint8_t  camera_get_mjpeg_quality(void);
 void     camera_set_mjpeg_quality(uint8_t quality);
 int32_t  camera_set_color(bool enable);
