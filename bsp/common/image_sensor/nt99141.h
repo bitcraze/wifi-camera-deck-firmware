@@ -5,7 +5,7 @@
 
 /* Novatek NT99141 default configuration: 1280x720 YUV422 YUYV at ~30 fps,
  * full array at 1:1, from a 24 MHz XCLK. Image tuning is at reset values
- * except AE/AWB, which are enabled.
+ * except AE/AWB, which are enabled, and the colour matrix.
  */
 static struct image_sensor_command_s nt99141_init_list[] = {
     /* I/O drive: data 6 mA, PCLK 8 mA, needed at the 74 MHz DVP clock. */
@@ -33,6 +33,12 @@ static struct image_sensor_command_s nt99141_init_list[] = {
     /* ISP: gamma, colour gain and the AE/AWB statistics; lens shading off.
      * Hold AE/AWB off while the timing changes. */
     {0x3200, 0x1E}, {0x3201, 0x0F},
+
+    /* Colour matrix: the two colour rows at 3x their reset values, because
+     * the picture is too pale at reset. */
+    {0x3308, 0x07}, {0x3309, 0x7F}, {0x330A, 0x07}, {0x330B, 0x01},
+    {0x330C, 0x01}, {0x330D, 0x80}, {0x330E, 0x01}, {0x330F, 0x80},
+    {0x3310, 0x06}, {0x3311, 0xBF}, {0x3312, 0x07}, {0x3313, 0xC1},
 
     /* PLL: 37 Mpixel/s */
     {0x3028, 0x24}, {0x3029, 0x20}, {0x302A, 0x04},
