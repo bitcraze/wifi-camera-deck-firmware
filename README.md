@@ -84,6 +84,16 @@ Replace the URI with the address of your Crazyflie. This flashes via radio, whic
 The red/green LED shows the WiFi connection and the orange LED shows streaming.
 See [LEDs](docs/leds.md) for the patterns.
 
+## Trouble shooting
+
+The LEDs give you some indication of the status of the camera deck. However,
+this only takes you so far if you have issues. Here is the recommended trouble
+shooting process:
+
+1. Connect the Crazyflie to the client and read the console of the camera deck.
+1. When normal console output is insufficient, flash a debug build (`just
+   build-debug`) and read the console again, as it gives you more information.
+
 ## Rev G UART connections
 
 The deck controller selects which connector UART carries Camera Deck control
