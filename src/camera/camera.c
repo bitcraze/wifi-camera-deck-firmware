@@ -215,14 +215,6 @@ static void camera_task(void *pvParameters)
 
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(1000));
-        /* TEMPORARY: LED task stack measurement */
-        TaskHandle_t led_handle = xTaskGetHandle("led_manager");
-        if (led_handle != NULL) {
-            TaskStatus_t status;
-            vTaskGetInfo(led_handle, &status, pdTRUE, eInvalid);
-            printf("[STACKCHECK] led_manager min free %u words of %u\r\n",
-                   (unsigned)status.usStackHighWaterMark, (unsigned)configMINIMAL_STACK_SIZE);
-        }
     }
 }
 
