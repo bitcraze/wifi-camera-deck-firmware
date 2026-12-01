@@ -73,6 +73,8 @@
 /* The init table's 1x value. Every skip mode run on the deck uses 0x24 instead. */
 #define NT99141_READ_MODE_0_1X     0x28
 #define NT99141_READ_MODE_0_SKIP   0x24
+#define NT99141_MIRROR             0x02
+#define NT99141_FLIP               0x01
 #define NT99141_Y_ODD_INC_SHIFT    5
 #define NT99141_X_ODD_INC_SHIFT    2
 #define NT99141_ODD_INC_MASK       0x07
@@ -120,10 +122,9 @@ static struct qcc74x_device_s *i2c0;
 static struct image_sensor_config_s *s_sensor_config = NULL;
 static camera_scan_state_t s_scan_state;
 
-/* Columns and rows the sensor reads left, right and below the crop. */
+/* Columns the sensor reads left and right of the crop. */
 static uint16_t s_pad_left;
 static uint16_t s_pad_right;
-static uint16_t s_pad_bottom;
 
 /* The manual exposure as it was last set. */
 static uint32_t s_exposure_us;
@@ -1268,25 +1269,22 @@ int32_t camera_sensor_set_framing(const camera_framing_t *framing, uint16_t *lin
     const uint16_t pad_left = crop->x + window_x > NT99141_VIEW_WIDTH
                                   ? (crop->x + window_x - NT99141_VIEW_WIDTH + step - 1) / step * step
                                   : 0;
-    const uint16_t x_start  = NT99141_VIEW_X0 + crop->x - pad_left + (binning ? 1 : 0);
+    /* The sensor is mirrored, so the left of the view is its last column. */
+    const uint16_t x_start  = NT99141_VIEW_X0 + NT99141_VIEW_WIDTH - (crop->x - pad_left) - window_x +
+                             (binning ? 1 : 0);
     const uint16_t x_end    = x_start + window_x - 1 + (binning ? 1 : 0);
-    /* The sensor sends its highest row first, so the top of the view is the last row. */
-    const uint16_t y_end    = NT99141_VIEW_Y0 + NT99141_VIEW_HEIGHT - crop->y - 1;
-    /* With binning the sensor sends one line fewer than its output height, and an odd height
-     * gave wrong colours. So it gets two lines more, read from below the crop where there
-     * are rows left. At the bottom of the view fewer rows are left at skip y 3 and 4, and the
-     * picture then sits higher by the rows that are missing. */
-    const uint16_t bin_rows   = 2 * skip->y;
-    const uint16_t crop_start = y_end + 1 - crop->height;
-    const uint16_t pad_bottom = !binning ? 0 : crop_start < bin_rows ? crop_start : bin_rows;
-    const uint16_t y_start    = crop_start - pad_bottom;
+    const uint16_t y_start  = NT99141_VIEW_Y0 + crop->y;
+    const uint16_t y_end    = y_start + crop->height - 1;
     /* Odd increments 1, 3, 5, 7 read every 1st to 4th row or column. */
     const uint8_t read_mode_1 = (2 * skip->y - 1) << NT99141_Y_ODD_INC_SHIFT |
                                 (2 * cols_in - 1) << NT99141_X_ODD_INC_SHIFT | (binning ? NT99141_X_BINNING : 0);
-    const uint8_t read_mode_0 = (cols_in == 1 && skip->y == 1) ? NT99141_READ_MODE_0_1X : NT99141_READ_MODE_0_SKIP;
+    const uint8_t read_mode_0 = ((cols_in == 1 && skip->y == 1) ? NT99141_READ_MODE_0_1X : NT99141_READ_MODE_0_SKIP) |
+                                NT99141_MIRROR | NT99141_FLIP;
     /* With binning the sensor sends twice the pixels per line. With binning or the scaler the
      * picture is the last part of the line. */
     const uint16_t sent_x     = in_x * framing->binning.x;
+    /* With binning the sensor sends one line fewer than its output height, and an odd height
+     * gave wrong colours. So it gets two lines more. */
     const uint16_t sent_y     = in_y + (binning ? 2 : 0);
     const uint16_t scaled_x   = in_x / scale->x;
     const uint16_t total      = nt99141_line_total(sent_x);
@@ -1321,7 +1319,6 @@ int32_t camera_sensor_set_framing(const camera_framing_t *framing, uint16_t *lin
     if (err == 0) {
         s_pad_left   = pad_left;
         s_pad_right  = window_x - crop->width - pad_left;
-        s_pad_bottom = pad_bottom;
         *line_width  = sent_x;
         *line_offset = sent_x - scaled_x + pad_left / cols_out;
         /* With the scaler dividing the lines, binning's extra line didn't show up. */
@@ -1379,10 +1376,10 @@ int32_t camera_sensor_get_framing(camera_framing_t *framing)
     const bool    binning = read_mode_1 & NT99141_X_BINNING;
     const uint8_t x_inc   = (((read_mode_1 >> NT99141_X_ODD_INC_SHIFT) & NT99141_ODD_INC_MASK) + 1) / 2;
 
-    framing->crop.x      = x_start - NT99141_VIEW_X0 - (binning ? 1 : 0) + s_pad_left;
+    framing->crop.x      = NT99141_VIEW_X0 + NT99141_VIEW_WIDTH - 1 - x_end + (binning ? 2 : 0) + s_pad_left;
     framing->crop.width  = x_end - x_start + 1 - (binning ? 1 : 0) - s_pad_left - s_pad_right;
-    framing->crop.height = y_end - y_start + 1 - s_pad_bottom;
-    framing->crop.y      = NT99141_VIEW_Y0 + NT99141_VIEW_HEIGHT - 1 - y_end;
+    framing->crop.height = y_end - y_start + 1;
+    framing->crop.y      = y_start - NT99141_VIEW_Y0;
     framing->skip.x      = binning ? 1 : x_inc;
     framing->skip.y      = (((read_mode_1 >> NT99141_Y_ODD_INC_SHIFT) & NT99141_ODD_INC_MASK) + 1) / 2;
     framing->binning.x   = binning ? 2 : 1;
