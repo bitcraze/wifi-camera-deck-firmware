@@ -79,6 +79,11 @@ cfloader flash build/build_out/camera_deck_firmware_qcc743.bin deck-bcCam:qcc-fw
 
 Replace the URI with the address of your Crazyflie. This flashes via radio, which is slower than flashing via USB.
 
+## LEDs
+
+The red/green LED shows the WiFi connection and the orange LED shows streaming.
+See [LEDs](docs/leds.md) for the patterns.
+
 ## Rev G UART connections
 
 The deck controller selects which connector UART carries Camera Deck control
