@@ -280,7 +280,7 @@ static void camera_restart_pipeline(void)
 }
 
 /* Caller holds s_pipeline_lock. */
-static int32_t camera_apply_framing(const camera_framing_t *framing)
+static int32_t camera_apply_framing(const camera_framing_t *framing, const camera_orientation_t *orientation)
 {
     uint16_t line_total;
     uint16_t line_width;
@@ -318,7 +318,7 @@ static int32_t camera_apply_framing(const camera_framing_t *framing)
     }
 
     camera_stop_pipeline();
-    err = camera_sensor_set_framing(framing, &line_width, &line_offset, &line_count, &line_total);
+    err = camera_sensor_set_framing(framing, orientation, &line_width, &line_offset, &line_count, &line_total);
     if (err == 0) {
         mjpeg_config.resolution_x = crop->width / div_x;
         mjpeg_config.resolution_y = crop->height / div_y;
@@ -337,10 +337,14 @@ static int32_t camera_apply_framing(const camera_framing_t *framing)
 
 int32_t camera_set_framing(const camera_framing_t *framing)
 {
-    int32_t err;
+    camera_orientation_t orientation;
+    int32_t              err;
 
     xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
-    err = camera_apply_framing(framing);
+    err = camera_sensor_get_orientation(&orientation);
+    if (err == 0) {
+        err = camera_apply_framing(framing, &orientation);
+    }
     xSemaphoreGive(s_pipeline_lock);
     return err;
 }
@@ -352,6 +356,69 @@ int32_t camera_get_framing(camera_framing_t *framing)
     xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
     err = camera_sensor_get_framing(framing);
     xSemaphoreGive(s_pipeline_lock);
+    return err;
+}
+
+/* NULL leaves that one as it is. */
+static int32_t camera_set_orientation(const bool *mirror, const bool *flip)
+{
+    camera_framing_t     framing;
+    camera_orientation_t orientation;
+    int32_t              err;
+
+    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    err = camera_sensor_get_framing(&framing);
+    if (err == 0) {
+        err = camera_sensor_get_orientation(&orientation);
+    }
+    if (err == 0) {
+        if (mirror != NULL) {
+            orientation.mirror = *mirror;
+        }
+        if (flip != NULL) {
+            orientation.flip = *flip;
+        }
+        err = camera_apply_framing(&framing, &orientation);
+    }
+    xSemaphoreGive(s_pipeline_lock);
+    return err;
+}
+
+int32_t camera_set_mirror(bool enable)
+{
+    return camera_set_orientation(&enable, NULL);
+}
+
+int32_t camera_get_mirror(bool *enable)
+{
+    camera_orientation_t orientation;
+
+    if (enable == NULL) {
+        return -EINVAL;
+    }
+    const int32_t err = camera_sensor_get_orientation(&orientation);
+    if (err == 0) {
+        *enable = orientation.mirror;
+    }
+    return err;
+}
+
+int32_t camera_set_flip(bool enable)
+{
+    return camera_set_orientation(NULL, &enable);
+}
+
+int32_t camera_get_flip(bool *enable)
+{
+    camera_orientation_t orientation;
+
+    if (enable == NULL) {
+        return -EINVAL;
+    }
+    const int32_t err = camera_sensor_get_orientation(&orientation);
+    if (err == 0) {
+        *enable = orientation.flip;
+    }
     return err;
 }
 

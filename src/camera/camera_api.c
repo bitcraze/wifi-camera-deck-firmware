@@ -103,6 +103,30 @@ static uint8_t set_framing(void *ctx, const apiservice_value_t *in)
     return set_result(camera_set_framing(&framing));
 }
 
+static uint8_t get_mirror(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_get_mirror(&out->b));
+}
+
+static uint8_t set_mirror(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_set_mirror(in->b));
+}
+
+static uint8_t get_flip(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_get_flip(&out->b));
+}
+
+static uint8_t set_flip(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_set_flip(in->b));
+}
+
 static uint8_t get_auto_exposure(const void *ctx, apiservice_value_t *out)
 {
     (void)ctx;
@@ -333,6 +357,8 @@ static uint8_t set_blue_gain(void *ctx, const apiservice_value_t *in)
 
 APISERVICE_STATE_FN("camera.color", APISERVICE_VALUE_TYPE_BOOL, get_color, set_color);
 APISERVICE_STATE_FN("camera.framing", APISERVICE_VALUE_TYPE_BYTES, get_framing, set_framing);
+APISERVICE_STATE_FN("camera.mirror", APISERVICE_VALUE_TYPE_BOOL, get_mirror, set_mirror);
+APISERVICE_STATE_FN("camera.flip", APISERVICE_VALUE_TYPE_BOOL, get_flip, set_flip);
 APISERVICE_STATE_FN("camera.auto_exposure", APISERVICE_VALUE_TYPE_BOOL, get_auto_exposure, set_auto_exposure);
 APISERVICE_STATE_FN("camera.auto_exposure_target", APISERVICE_VALUE_TYPE_U8, get_auto_exposure_target,
                     set_auto_exposure_target);
