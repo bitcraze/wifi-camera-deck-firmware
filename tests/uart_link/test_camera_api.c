@@ -45,6 +45,10 @@ int32_t camera_set_framing(const camera_framing_t *framing)
     s_set_framing = *framing;
     return stub("set_framing");
 }
+int32_t camera_get_mirror(bool *enable) { *enable = true; return stub("get_mirror"); }
+int32_t camera_set_mirror(bool enable) { s_set_arg = enable; return stub("set_mirror"); }
+int32_t camera_get_flip(bool *enable) { *enable = true; return stub("get_flip"); }
+int32_t camera_set_flip(bool enable) { s_set_arg = enable; return stub("set_flip"); }
 int32_t camera_sensor_get_auto_exposure(bool *enable) { *enable = true; return stub("get_auto_exposure"); }
 int32_t camera_sensor_set_auto_exposure(bool enable) { s_set_arg = enable; return stub("set_auto_exposure"); }
 int32_t camera_sensor_get_auto_exposure_target(uint8_t *target)
@@ -168,6 +172,8 @@ static const camera_path_t k_paths[] = {
     { "camera.color", APISERVICE_VALUE_TYPE_BOOL, k_bool, sizeof(k_bool), 1u, "get_color", "set_color" },
     { "camera.framing", APISERVICE_VALUE_TYPE_BYTES, k_framing, sizeof(k_framing), 0u, "get_framing",
       "set_framing" },
+    { "camera.mirror", APISERVICE_VALUE_TYPE_BOOL, k_bool, sizeof(k_bool), 1u, "get_mirror", "set_mirror" },
+    { "camera.flip", APISERVICE_VALUE_TYPE_BOOL, k_bool, sizeof(k_bool), 1u, "get_flip", "set_flip" },
     { "camera.auto_exposure", APISERVICE_VALUE_TYPE_BOOL, k_bool, sizeof(k_bool), 1u, "get_auto_exposure",
       "set_auto_exposure" },
     { "camera.auto_exposure_target", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au, "get_auto_exposure_target",

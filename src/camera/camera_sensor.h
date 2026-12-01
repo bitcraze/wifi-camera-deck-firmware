@@ -9,6 +9,12 @@ struct image_sensor_config_s;
 
 #define CAMERA_SENSOR_ZONE_COUNT 16
 
+/* Relative to the upright picture. */
+typedef struct {
+    bool mirror;
+    bool flip;
+} camera_orientation_t;
+
 void                          camera_sensor_init(void);
 struct image_sensor_config_s *camera_sensor_scan(void);
 /* The answer of a path that needs the video, asked while the video does not run yet, with the
@@ -87,9 +93,11 @@ int32_t                       camera_sensor_get_blue_gain(uint16_t *gain);
  * (HTS). The picture starts at pixel line_offset of each line and is the first lines of the
  * frame. */
 int32_t                       camera_sensor_check_framing(const camera_framing_t *framing);
-int32_t                       camera_sensor_set_framing(const camera_framing_t *framing, uint16_t *line_width,
-                                                        uint16_t *line_offset, uint16_t *line_count,
-                                                        uint16_t *line_total);
+int32_t                       camera_sensor_set_framing(const camera_framing_t *framing,
+                                                        const camera_orientation_t *orientation,
+                                                        uint16_t *line_width, uint16_t *line_offset,
+                                                        uint16_t *line_count, uint16_t *line_total);
 int32_t                       camera_sensor_get_framing(camera_framing_t *framing);
+int32_t                       camera_sensor_get_orientation(camera_orientation_t *orientation);
 /* Lines per frame (VTS), or the exposure when that is longer, since it stretches the frame. */
 int32_t                       camera_sensor_get_frame_lines(uint16_t *lines);

@@ -73,6 +73,7 @@
 /* The init table's 1x value. Every skip mode run on the deck uses 0x24 instead. */
 #define NT99141_READ_MODE_0_1X     0x28
 #define NT99141_READ_MODE_0_SKIP   0x24
+/* With both bits on the picture is upright, so a setting is the opposite of its bit. */
 #define NT99141_MIRROR             0x02
 #define NT99141_FLIP               0x01
 #define NT99141_Y_ODD_INC_SHIFT    5
@@ -122,9 +123,10 @@ static struct qcc74x_device_s *i2c0;
 static struct image_sensor_config_s *s_sensor_config = NULL;
 static camera_scan_state_t s_scan_state;
 
-/* Columns the sensor reads left and right of the crop. */
+/* Columns and rows the sensor reads left, right and below the crop. */
 static uint16_t s_pad_left;
 static uint16_t s_pad_right;
+static uint16_t s_pad_bottom;
 
 /* The manual exposure as it was last set. */
 static uint32_t s_exposure_us;
@@ -1226,8 +1228,9 @@ int32_t camera_sensor_check_framing(const camera_framing_t *framing)
     return 0;
 }
 
-int32_t camera_sensor_set_framing(const camera_framing_t *framing, uint16_t *line_width, uint16_t *line_offset,
-                                  uint16_t *line_count, uint16_t *line_total)
+int32_t camera_sensor_set_framing(const camera_framing_t *framing, const camera_orientation_t *orientation,
+                                  uint16_t *line_width, uint16_t *line_offset, uint16_t *line_count,
+                                  uint16_t *line_total)
 {
     bool     auto_exposure;
     uint16_t old_exposure = 0;
@@ -1237,7 +1240,8 @@ int32_t camera_sensor_set_framing(const camera_framing_t *framing, uint16_t *lin
     if (err != 0) {
         return err;
     }
-    if (line_width == NULL || line_offset == NULL || line_count == NULL || line_total == NULL) {
+    if (orientation == NULL || line_width == NULL || line_offset == NULL || line_count == NULL ||
+        line_total == NULL) {
         return -EINVAL;
     }
     err = camera_sensor_get_auto_exposure(&auto_exposure);
@@ -1269,17 +1273,26 @@ int32_t camera_sensor_set_framing(const camera_framing_t *framing, uint16_t *lin
     const uint16_t pad_left = crop->x + window_x > NT99141_VIEW_WIDTH
                                   ? (crop->x + window_x - NT99141_VIEW_WIDTH + step - 1) / step * step
                                   : 0;
-    /* The sensor is mirrored, so the left of the view is its last column. */
-    const uint16_t x_start  = NT99141_VIEW_X0 + NT99141_VIEW_WIDTH - (crop->x - pad_left) - window_x +
+    /* The sensor's columns run against the picture unless it is mirrored, its rows only when it is
+     * flipped. */
+    const uint16_t view_x   = crop->x - pad_left;
+    const uint16_t x_start  = NT99141_VIEW_X0 + (orientation->mirror ? view_x : NT99141_VIEW_WIDTH - view_x - window_x) +
                              (binning ? 1 : 0);
     const uint16_t x_end    = x_start + window_x - 1 + (binning ? 1 : 0);
-    const uint16_t y_start  = NT99141_VIEW_Y0 + crop->y;
-    const uint16_t y_end    = y_start + crop->height - 1;
+    const uint16_t crop_start = NT99141_VIEW_Y0 + (orientation->flip ? NT99141_VIEW_HEIGHT - crop->y - crop->height
+                                                                     : crop->y);
+    /* When flipped, the two extra lines of binning come first, so the window takes in the rows
+     * below the crop for them. At the bottom of the view fewer rows are left at skip y 3 and 4,
+     * and the picture then sits higher by the rows that are missing. */
+    const uint16_t bin_rows   = 2 * skip->y;
+    const uint16_t pad_bottom = !(binning && orientation->flip) ? 0 : crop_start < bin_rows ? crop_start : bin_rows;
+    const uint16_t y_start    = crop_start - pad_bottom;
+    const uint16_t y_end      = crop_start + crop->height - 1;
     /* Odd increments 1, 3, 5, 7 read every 1st to 4th row or column. */
     const uint8_t read_mode_1 = (2 * skip->y - 1) << NT99141_Y_ODD_INC_SHIFT |
                                 (2 * cols_in - 1) << NT99141_X_ODD_INC_SHIFT | (binning ? NT99141_X_BINNING : 0);
     const uint8_t read_mode_0 = ((cols_in == 1 && skip->y == 1) ? NT99141_READ_MODE_0_1X : NT99141_READ_MODE_0_SKIP) |
-                                NT99141_MIRROR | NT99141_FLIP;
+                                (orientation->mirror ? 0 : NT99141_MIRROR) | (orientation->flip ? 0 : NT99141_FLIP);
     /* With binning the sensor sends twice the pixels per line. With binning or the scaler the
      * picture is the last part of the line. */
     const uint16_t sent_x     = in_x * framing->binning.x;
@@ -1319,6 +1332,7 @@ int32_t camera_sensor_set_framing(const camera_framing_t *framing, uint16_t *lin
     if (err == 0) {
         s_pad_left   = pad_left;
         s_pad_right  = window_x - crop->width - pad_left;
+        s_pad_bottom = pad_bottom;
         *line_width  = sent_x;
         *line_offset = sent_x - scaled_x + pad_left / cols_out;
         /* With the scaler dividing the lines, binning's extra line didn't show up. */
@@ -1334,6 +1348,7 @@ int32_t camera_sensor_get_framing(camera_framing_t *framing)
     uint16_t y_start;
     uint16_t x_end;
     uint16_t y_end;
+    uint8_t  read_mode_0;
     uint8_t  read_mode_1;
     uint8_t  scaling;
     uint8_t  factor_x;
@@ -1358,6 +1373,9 @@ int32_t camera_sensor_get_framing(camera_framing_t *framing)
         err = sensor_read_pair(NT99141_REG_Y_END_H, &y_end);
     }
     if (err == 0) {
+        err = sensor_read_masked(NT99141_REG_READ_MODE_0, NT99141_MIRROR | NT99141_FLIP, &read_mode_0);
+    }
+    if (err == 0) {
         err = sensor_read_masked(NT99141_REG_READ_MODE_1, 0xFF, &read_mode_1);
     }
     if (err == 0) {
@@ -1376,10 +1394,17 @@ int32_t camera_sensor_get_framing(camera_framing_t *framing)
     const bool    binning = read_mode_1 & NT99141_X_BINNING;
     const uint8_t x_inc   = (((read_mode_1 >> NT99141_X_ODD_INC_SHIFT) & NT99141_ODD_INC_MASK) + 1) / 2;
 
-    framing->crop.x      = NT99141_VIEW_X0 + NT99141_VIEW_WIDTH - 1 - x_end + (binning ? 2 : 0) + s_pad_left;
-    framing->crop.width  = x_end - x_start + 1 - (binning ? 1 : 0) - s_pad_left - s_pad_right;
-    framing->crop.height = y_end - y_start + 1;
-    framing->crop.y      = y_start - NT99141_VIEW_Y0;
+    const bool     mirror   = !(read_mode_0 & NT99141_MIRROR);
+    const bool     flip     = !(read_mode_0 & NT99141_FLIP);
+    const uint16_t window_x = x_end - x_start + 1 - (binning ? 1 : 0);
+    const uint16_t sensor_x = x_start - NT99141_VIEW_X0 - (binning ? 1 : 0);
+    const uint16_t height   = y_end - y_start + 1 - s_pad_bottom;
+    const uint16_t sensor_y = y_start - NT99141_VIEW_Y0 + s_pad_bottom;
+
+    framing->crop.x      = (mirror ? sensor_x : NT99141_VIEW_WIDTH - sensor_x - window_x) + s_pad_left;
+    framing->crop.width  = window_x - s_pad_left - s_pad_right;
+    framing->crop.height = height;
+    framing->crop.y      = flip ? NT99141_VIEW_HEIGHT - sensor_y - height : sensor_y;
     framing->skip.x      = binning ? 1 : x_inc;
     framing->skip.y      = (((read_mode_1 >> NT99141_Y_ODD_INC_SHIFT) & NT99141_ODD_INC_MASK) + 1) / 2;
     framing->binning.x   = binning ? 2 : 1;
@@ -1387,6 +1412,25 @@ int32_t camera_sensor_get_framing(camera_framing_t *framing)
     framing->scale.x     = scaling ? factor_x + 1 : 1;
     framing->scale.y     = scaling ? factor_y + 1 : 1;
     return 0;
+}
+
+int32_t camera_sensor_get_orientation(camera_orientation_t *orientation)
+{
+    uint8_t read_mode_0;
+    int32_t err;
+
+    if (orientation == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err == 0) {
+        err = sensor_read_masked(NT99141_REG_READ_MODE_0, NT99141_MIRROR | NT99141_FLIP, &read_mode_0);
+    }
+    if (err == 0) {
+        orientation->mirror = !(read_mode_0 & NT99141_MIRROR);
+        orientation->flip   = !(read_mode_0 & NT99141_FLIP);
+    }
+    return err;
 }
 
 int32_t camera_sensor_get_frame_lines(uint16_t *lines)
