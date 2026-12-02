@@ -10,6 +10,7 @@ struct image_sensor_config_s;
 #define CAMERA_SENSOR_ZONE_COUNT 16
 #define CAMERA_SENSOR_COLOR_COUNT 3
 #define CAMERA_SENSOR_COLOR_MATRIX_COUNT 9
+#define CAMERA_SENSOR_GAMMA_COUNT 15
 
 /* Relative to the upright picture. */
 typedef struct {
@@ -119,6 +120,11 @@ int32_t                       camera_sensor_set_noise_reduction(bool enable);
 int32_t                       camera_sensor_get_noise_reduction(bool *enable);
 int32_t                       camera_sensor_set_noise_reduction_strength(uint8_t strength);
 int32_t                       camera_sensor_get_noise_reduction_strength(uint8_t *strength);
+/* The outputs for the sensor values 0, 16, 32, 64, 96, 128, 192, 256, 320, 384, 512, 640, 768, 896
+ * and 1023. A straight line gives the same picture as no curve. Auto exposure measures the
+ * brightness before the curve, so a curve changes the brightness of the picture. */
+int32_t                       camera_sensor_set_gamma(const uint8_t *curve);
+int32_t                       camera_sensor_get_gamma(uint8_t *curve);
 
 /* Crop, skipping, binning and scaling are set together. -EINVAL if the sensor can't do it.
  * A manual exposure keeps its time, rounded to the rows of the new framing, so the exposure that

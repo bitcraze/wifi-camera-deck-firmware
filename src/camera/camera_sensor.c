@@ -142,6 +142,7 @@
 #define NT99141_NOISE_STRENGTH     0x3F
 #define NT99141_REG_SHARPNESS_L    0x3301
 #define NT99141_SHARPNESS_MAX      0x3FF
+#define NT99141_REG_GAMMA          0x3270
 
 static struct qcc74x_device_s *i2c0;
 static struct image_sensor_config_s *s_sensor_config = NULL;
@@ -1396,6 +1397,44 @@ int32_t camera_sensor_set_noise_reduction_strength(uint8_t strength)
 int32_t camera_sensor_get_noise_reduction_strength(uint8_t *strength)
 {
     return nt99141_get_field(NT99141_REG_NOISE_SHARPNESS, NT99141_NOISE_STRENGTH, 0, strength);
+}
+
+int32_t camera_sensor_set_gamma(const uint8_t *curve)
+{
+    struct image_sensor_command_s regs[CAMERA_SENSOR_GAMMA_COUNT];
+    int32_t                       err;
+
+    if (curve == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    for (size_t i = 0; i < CAMERA_SENSOR_GAMMA_COUNT; i++) {
+        regs[i].address  = NT99141_REG_GAMMA + i;
+        regs[i].paramete = curve[i];
+    }
+    return sensor_write_latched(regs, CAMERA_SENSOR_GAMMA_COUNT);
+}
+
+int32_t camera_sensor_get_gamma(uint8_t *curve)
+{
+    int32_t err;
+
+    if (curve == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    for (size_t i = 0; i < CAMERA_SENSOR_GAMMA_COUNT && err == 0; i++) {
+        err = sensor_read_reg(NT99141_REG_GAMMA + i, &curve[i]);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
 }
 
 int32_t camera_sensor_set_max_frame_rate(uint16_t fps)

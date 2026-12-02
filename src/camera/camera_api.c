@@ -511,6 +511,30 @@ static uint8_t set_noise_reduction_strength(void *ctx, const apiservice_value_t 
     return set_result(camera_sensor_set_noise_reduction_strength(in->u8));
 }
 
+static uint8_t get_gamma(const void *ctx, apiservice_value_t *out)
+{
+    /* Static: the handler copies the bytes after this function returns. */
+    static uint8_t s_curve[CAMERA_SENSOR_GAMMA_COUNT];
+
+    (void)ctx;
+    int32_t err = camera_sensor_get_gamma(s_curve);
+    if (err == 0) {
+        out->data = s_curve;
+        out->len  = CAMERA_SENSOR_GAMMA_COUNT;
+    }
+    return get_result(err);
+}
+
+static uint8_t set_gamma(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    if (in->len != CAMERA_SENSOR_GAMMA_COUNT) {
+        apiservice_error_detail("gamma takes %u bytes, got %u", CAMERA_SENSOR_GAMMA_COUNT, (unsigned)in->len);
+        return APISERVICE_ERROR_INVALID_VALUE;
+    }
+    return set_result(camera_sensor_set_gamma(in->data));
+}
+
 APISERVICE_STATE_FN("camera.color", APISERVICE_VALUE_TYPE_BOOL, get_color, set_color);
 APISERVICE_STATE_FN("camera.framing", APISERVICE_VALUE_TYPE_BYTES, get_framing, set_framing);
 APISERVICE_STATE_FN("camera.mirror", APISERVICE_VALUE_TYPE_BOOL, get_mirror, set_mirror);
@@ -562,3 +586,4 @@ APISERVICE_STATE_FN("camera.sharpness", APISERVICE_VALUE_TYPE_U16, get_sharpness
 APISERVICE_STATE_FN("camera.noise_reduction", APISERVICE_VALUE_TYPE_BOOL, get_noise_reduction, set_noise_reduction);
 APISERVICE_STATE_FN("camera.noise_reduction_strength", APISERVICE_VALUE_TYPE_U8, get_noise_reduction_strength,
                     set_noise_reduction_strength);
+APISERVICE_STATE_FN("camera.gamma", APISERVICE_VALUE_TYPE_BYTES, get_gamma, set_gamma);
