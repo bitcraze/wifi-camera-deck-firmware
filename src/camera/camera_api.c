@@ -355,6 +355,66 @@ static uint8_t set_white_balance_blue_gain(void *ctx, const apiservice_value_t *
     return set_result(camera_sensor_set_white_balance_blue_gain(in->u16));
 }
 
+static uint8_t get_auto_white_balance_speed(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_auto_white_balance_speed(&out->u8));
+}
+
+static uint8_t set_auto_white_balance_speed(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_auto_white_balance_speed(in->u8));
+}
+
+static uint8_t get_auto_white_balance_fine_speed(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_auto_white_balance_fine_speed(&out->u8));
+}
+
+static uint8_t set_auto_white_balance_fine_speed(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_auto_white_balance_fine_speed(in->u8));
+}
+
+static uint8_t get_auto_white_balance_tolerance(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_auto_white_balance_tolerance(&out->u8));
+}
+
+static uint8_t set_auto_white_balance_tolerance(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_auto_white_balance_tolerance(in->u8));
+}
+
+static uint8_t get_auto_white_balance_min_brightness(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_auto_white_balance_min_brightness(&out->u8));
+}
+
+static uint8_t set_auto_white_balance_min_brightness(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_auto_white_balance_min_brightness(in->u8));
+}
+
+static uint8_t get_auto_white_balance_max_brightness(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_auto_white_balance_max_brightness(&out->u8));
+}
+
+static uint8_t set_auto_white_balance_max_brightness(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_auto_white_balance_max_brightness(in->u8));
+}
+
 APISERVICE_STATE_FN("camera.color", APISERVICE_VALUE_TYPE_BOOL, get_color, set_color);
 APISERVICE_STATE_FN("camera.framing", APISERVICE_VALUE_TYPE_BYTES, get_framing, set_framing);
 APISERVICE_STATE_FN("camera.mirror", APISERVICE_VALUE_TYPE_BOOL, get_mirror, set_mirror);
@@ -388,3 +448,13 @@ APISERVICE_STATE_FN("camera.white_balance_red_gain", APISERVICE_VALUE_TYPE_U16, 
                     set_white_balance_red_gain);
 APISERVICE_STATE_FN("camera.white_balance_blue_gain", APISERVICE_VALUE_TYPE_U16, get_white_balance_blue_gain,
                     set_white_balance_blue_gain);
+APISERVICE_STATE_FN("camera.auto_white_balance_speed", APISERVICE_VALUE_TYPE_U8, get_auto_white_balance_speed,
+                    set_auto_white_balance_speed);
+APISERVICE_STATE_FN("camera.auto_white_balance_fine_speed", APISERVICE_VALUE_TYPE_U8,
+                    get_auto_white_balance_fine_speed, set_auto_white_balance_fine_speed);
+APISERVICE_STATE_FN("camera.auto_white_balance_tolerance", APISERVICE_VALUE_TYPE_U8, get_auto_white_balance_tolerance,
+                    set_auto_white_balance_tolerance);
+APISERVICE_STATE_FN("camera.auto_white_balance_min_brightness", APISERVICE_VALUE_TYPE_U8,
+                    get_auto_white_balance_min_brightness, set_auto_white_balance_min_brightness);
+APISERVICE_STATE_FN("camera.auto_white_balance_max_brightness", APISERVICE_VALUE_TYPE_U8,
+                    get_auto_white_balance_max_brightness, set_auto_white_balance_max_brightness);

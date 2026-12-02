@@ -85,6 +85,20 @@ int32_t                       camera_sensor_set_white_balance_red_gain(uint16_t 
 int32_t                       camera_sensor_get_white_balance_red_gain(uint16_t *gain);
 int32_t                       camera_sensor_set_white_balance_blue_gain(uint16_t gain);
 int32_t                       camera_sensor_get_white_balance_blue_gain(uint16_t *gain);
+/* How auto white balance moves the gains: in fast steps while red or blue is far from green, in
+ * fine steps close to it, and not at all once both are within the tolerance. The sensor's own
+ * scales; a higher step is faster. */
+int32_t                       camera_sensor_set_auto_white_balance_speed(uint8_t speed);
+int32_t                       camera_sensor_get_auto_white_balance_speed(uint8_t *speed);
+int32_t                       camera_sensor_set_auto_white_balance_fine_speed(uint8_t speed);
+int32_t                       camera_sensor_get_auto_white_balance_fine_speed(uint8_t *speed);
+int32_t                       camera_sensor_set_auto_white_balance_tolerance(uint8_t tolerance);
+int32_t                       camera_sensor_get_auto_white_balance_tolerance(uint8_t *tolerance);
+/* Only pixels between these brightnesses count for auto white balance and the scene color. */
+int32_t                       camera_sensor_set_auto_white_balance_min_brightness(uint8_t brightness);
+int32_t                       camera_sensor_get_auto_white_balance_min_brightness(uint8_t *brightness);
+int32_t                       camera_sensor_set_auto_white_balance_max_brightness(uint8_t brightness);
+int32_t                       camera_sensor_get_auto_white_balance_max_brightness(uint8_t *brightness);
 
 /* Crop, skipping, binning and scaling are set together. -EINVAL if the sensor can't do it.
  * A manual exposure keeps its time, rounded to the rows of the new framing, so the exposure that

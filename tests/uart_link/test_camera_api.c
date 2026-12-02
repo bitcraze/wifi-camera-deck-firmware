@@ -145,6 +145,16 @@ int32_t camera_sensor_get_white_balance_red_gain(uint16_t *gain) { *gain = 0x123
 int32_t camera_sensor_set_white_balance_red_gain(uint16_t gain) { s_set_arg = gain; return stub("set_white_balance_red_gain"); }
 int32_t camera_sensor_get_white_balance_blue_gain(uint16_t *gain) { *gain = 0x1234u; return stub("get_white_balance_blue_gain"); }
 int32_t camera_sensor_set_white_balance_blue_gain(uint16_t gain) { s_set_arg = gain; return stub("set_white_balance_blue_gain"); }
+int32_t camera_sensor_get_auto_white_balance_speed(uint8_t *value) { *value = 0x5Au; return stub("get_auto_white_balance_speed"); }
+int32_t camera_sensor_set_auto_white_balance_speed(uint8_t value) { s_set_arg = value; return stub("set_auto_white_balance_speed"); }
+int32_t camera_sensor_get_auto_white_balance_fine_speed(uint8_t *value) { *value = 0x5Au; return stub("get_auto_white_balance_fine_speed"); }
+int32_t camera_sensor_set_auto_white_balance_fine_speed(uint8_t value) { s_set_arg = value; return stub("set_auto_white_balance_fine_speed"); }
+int32_t camera_sensor_get_auto_white_balance_tolerance(uint8_t *value) { *value = 0x5Au; return stub("get_auto_white_balance_tolerance"); }
+int32_t camera_sensor_set_auto_white_balance_tolerance(uint8_t value) { s_set_arg = value; return stub("set_auto_white_balance_tolerance"); }
+int32_t camera_sensor_get_auto_white_balance_min_brightness(uint8_t *value) { *value = 0x5Au; return stub("get_auto_white_balance_min_brightness"); }
+int32_t camera_sensor_set_auto_white_balance_min_brightness(uint8_t value) { s_set_arg = value; return stub("set_auto_white_balance_min_brightness"); }
+int32_t camera_sensor_get_auto_white_balance_max_brightness(uint8_t *value) { *value = 0x5Au; return stub("get_auto_white_balance_max_brightness"); }
+int32_t camera_sensor_set_auto_white_balance_max_brightness(uint8_t value) { s_set_arg = value; return stub("set_auto_white_balance_max_brightness"); }
 
 /* The value each path is set to and read back: a bool true, the u8 0x5A, the u16
  * 0x1234, the u32 0x12345678, the 14 framing bytes or the 16 zone weights. The get
@@ -212,6 +222,16 @@ static const camera_path_t k_paths[] = {
       "get_white_balance_red_gain", "set_white_balance_red_gain" },
     { "camera.white_balance_blue_gain", APISERVICE_VALUE_TYPE_U16, k_u16, sizeof(k_u16), 0x1234u,
       "get_white_balance_blue_gain", "set_white_balance_blue_gain" },
+    { "camera.auto_white_balance_speed", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au,
+      "get_auto_white_balance_speed", "set_auto_white_balance_speed" },
+    { "camera.auto_white_balance_fine_speed", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au,
+      "get_auto_white_balance_fine_speed", "set_auto_white_balance_fine_speed" },
+    { "camera.auto_white_balance_tolerance", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au,
+      "get_auto_white_balance_tolerance", "set_auto_white_balance_tolerance" },
+    { "camera.auto_white_balance_min_brightness", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au,
+      "get_auto_white_balance_min_brightness", "set_auto_white_balance_min_brightness" },
+    { "camera.auto_white_balance_max_brightness", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au,
+      "get_auto_white_balance_max_brightness", "set_auto_white_balance_max_brightness" },
 };
 
 #define PATH_COUNT (sizeof(k_paths) / sizeof(k_paths[0]))

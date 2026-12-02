@@ -118,6 +118,15 @@
 #define NT99141_REG_WB_GAIN_R_H    0x3290
 #define NT99141_REG_WB_GAIN_B_H    0x3296
 #define NT99141_WB_GAIN_MAX        0x3FF
+#define NT99141_REG_AWB_CONTROL_0  0x329B
+#define NT99141_AWB_TOLERANCE      0xF0
+#define NT99141_AWB_TOLERANCE_SHIFT 4
+#define NT99141_REG_AWB_CONTROL_1  0x329C
+#define NT99141_AWB_FINE_SPEED     0x07
+#define NT99141_REG_AWB_SPEED      0x32A0
+#define NT99141_REG_AWB_MAX_BRIGHTNESS 0x3257
+#define NT99141_REG_AWB_MIN_BRIGHTNESS 0x3258
+#define NT99141_AWB_MIN_BRIGHTNESS 0x1F
 
 static struct qcc74x_device_s *i2c0;
 static struct image_sensor_config_s *s_sensor_config = NULL;
@@ -1111,6 +1120,92 @@ int32_t camera_sensor_get_white_balance_blue_gain(uint16_t *gain)
         return err;
     }
     return nt99141_get_wb_gain(NT99141_REG_WB_GAIN_B_H, gain);
+}
+
+/* A setting in the bits of mask, which start at bit shift. */
+static int32_t nt99141_set_field(uint16_t addr, uint8_t mask, unsigned shift, uint8_t value, const char *name)
+{
+    const int32_t err = sensor_check_nt99141();
+
+    if (err != 0) {
+        return err;
+    }
+    if (value > mask >> shift) {
+        apiservice_error_detail("%s max %u", name, (unsigned)(mask >> shift));
+        return -EINVAL;
+    }
+    return sensor_write_masked(addr, mask, value << shift);
+}
+
+static int32_t nt99141_get_field(uint16_t addr, uint8_t mask, unsigned shift, uint8_t *value)
+{
+    int32_t err;
+
+    if (value == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    err = sensor_read_masked(addr, mask, value);
+    if (err == 0) {
+        *value >>= shift;
+    }
+    return err;
+}
+
+int32_t camera_sensor_set_auto_white_balance_speed(uint8_t speed)
+{
+    return nt99141_set_field(NT99141_REG_AWB_SPEED, 0xFF, 0, speed, "speed");
+}
+
+int32_t camera_sensor_get_auto_white_balance_speed(uint8_t *speed)
+{
+    return nt99141_get_field(NT99141_REG_AWB_SPEED, 0xFF, 0, speed);
+}
+
+int32_t camera_sensor_set_auto_white_balance_fine_speed(uint8_t speed)
+{
+    return nt99141_set_field(NT99141_REG_AWB_CONTROL_1, NT99141_AWB_FINE_SPEED, 0, speed, "fine speed");
+}
+
+int32_t camera_sensor_get_auto_white_balance_fine_speed(uint8_t *speed)
+{
+    return nt99141_get_field(NT99141_REG_AWB_CONTROL_1, NT99141_AWB_FINE_SPEED, 0, speed);
+}
+
+int32_t camera_sensor_set_auto_white_balance_tolerance(uint8_t tolerance)
+{
+    return nt99141_set_field(NT99141_REG_AWB_CONTROL_0, NT99141_AWB_TOLERANCE, NT99141_AWB_TOLERANCE_SHIFT,
+                             tolerance, "tolerance");
+}
+
+int32_t camera_sensor_get_auto_white_balance_tolerance(uint8_t *tolerance)
+{
+    return nt99141_get_field(NT99141_REG_AWB_CONTROL_0, NT99141_AWB_TOLERANCE, NT99141_AWB_TOLERANCE_SHIFT,
+                             tolerance);
+}
+
+int32_t camera_sensor_set_auto_white_balance_min_brightness(uint8_t brightness)
+{
+    return nt99141_set_field(NT99141_REG_AWB_MIN_BRIGHTNESS, NT99141_AWB_MIN_BRIGHTNESS, 0, brightness,
+                             "min brightness");
+}
+
+int32_t camera_sensor_get_auto_white_balance_min_brightness(uint8_t *brightness)
+{
+    return nt99141_get_field(NT99141_REG_AWB_MIN_BRIGHTNESS, NT99141_AWB_MIN_BRIGHTNESS, 0, brightness);
+}
+
+int32_t camera_sensor_set_auto_white_balance_max_brightness(uint8_t brightness)
+{
+    return nt99141_set_field(NT99141_REG_AWB_MAX_BRIGHTNESS, 0xFF, 0, brightness, "max brightness");
+}
+
+int32_t camera_sensor_get_auto_white_balance_max_brightness(uint8_t *brightness)
+{
+    return nt99141_get_field(NT99141_REG_AWB_MAX_BRIGHTNESS, 0xFF, 0, brightness);
 }
 
 int32_t camera_sensor_set_max_frame_rate(uint16_t fps)
