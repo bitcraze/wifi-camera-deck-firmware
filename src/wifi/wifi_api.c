@@ -11,6 +11,10 @@
 #include "wifi_conn.h"
 #include "wifi_scan.h"
 
+/* Trusted-write: the Crazyflie serves SET and CMD under wifi over USB only,
+ * so that a radio client cannot move the deck to another network. */
+APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 0, 1, APISERVICE_TRUSTED_WRITE);
+
 static uint8_t cmd_scan(const apiservice_value_t *arg, apiservice_value_t *out)
 {
     (void)arg;

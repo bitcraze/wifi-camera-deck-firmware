@@ -12,6 +12,10 @@
 #include "network_config.h"
 #include "network_internal.h"
 
+/* Trusted-write, like bitcraze.wifi: wifi.connect applies these settings, so
+ * a radio client must not stage them for it. */
+APISERVICE_CONTRACT("network", "bitcraze.network", 0, 1, APISERVICE_TRUSTED_WRITE);
+
 /* The stored settings that are an IPv4 address */
 typedef enum {
     ADDRESS_STATIC_ADDRESS,

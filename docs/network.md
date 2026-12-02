@@ -10,6 +10,11 @@ the link up and down.
 This page covers what the contract leaves to the device, and how the firmware
 implements it.
 
+The deck declares the contract in `meta` with the trusted-write flag
+(`APISERVICE_CONTRACT` in `src/network/network_api.c`), like `bitcraze.wifi`:
+`SET` and `CMD` under `network` are served only over a trusted link (USB),
+since `wifi.connect` applies these settings. `GET` works over any link.
+
 [contract]: https://github.com/bitcraze/crazyflie-firmware/blob/master/docs/functional-areas/apiservice-contracts/network.md
 
 The endpoint's `max_request` is 85 bytes, above the 84 bytes the contract

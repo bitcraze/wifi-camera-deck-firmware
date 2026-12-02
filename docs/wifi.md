@@ -10,6 +10,11 @@ network belongs to [`bitcraze.network`](network.md).
 This page covers what the contract leaves to the device, and how the firmware
 implements it.
 
+The deck declares the contract in `meta` with the trusted-write flag
+(`APISERVICE_CONTRACT` in `src/wifi/wifi_api.c`): the Crazyflie serves `SET`
+and `CMD` under `wifi` only over a trusted link (USB), and refuses them over
+the radio with `access_denied`. `GET` works over any link.
+
 [contract]: https://github.com/bitcraze/crazyflie-firmware/blob/master/docs/functional-areas/apiservice-contracts/wifi.md
 
 ## Settings
