@@ -2,17 +2,15 @@
 #define CAMERA_DECK_LED_CORE_H
 
 /* The LED decision logic: turns a snapshot of the states shown by the LEDs
- * into the effect of each LED, and the effects into the LED output at a
+ * into the pattern of each LED, and the patterns into the LED output at a
  * given time. Independent of the hardware and of FreeRTOS. */
 
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "camera.h"
 #include "mjpegstreamer.h"
 #include "wifi.h"
-
-#define LED_CORE_STARTUP_STEP_MS 250u
-#define LED_CORE_STARTUP_STEP_COUNT 12u
 
 /* The red/green LED, one tri-state pin: red and green are never on at the
  * same time. */
@@ -29,8 +27,10 @@ typedef struct {
 
 /* The states shown by the LEDs. */
 typedef struct {
+    /* A module failed to initialize. Applies before all other states. */
+    bool system_init_failed;
     wifi_conn_state_t wifi_state;
-    bool camera_capturing;
+    camera_state_t camera_state;
     mjpegstreamer_state_t streamer_state;
 } led_core_snapshot_t;
 
@@ -40,6 +40,9 @@ typedef enum {
     LED_CORE_EFFECT_BLINK,
 } led_core_effect_t;
 
+/* A blink is on for the first on_ms of each period of on_ms + off_ms. All
+ * periods start at time 0, so blinks with the same period are in phase on
+ * both LEDs. */
 typedef struct {
     led_core_effect_t effect;
     uint32_t on_ms;  /* blink only */
@@ -47,25 +50,15 @@ typedef struct {
 } led_core_pattern_t;
 
 typedef struct {
-    led_core_pattern_t pattern;
-    uint32_t phase_started_ms;
-} led_core_channel_t;
-
-typedef struct {
-    led_core_channel_t red_green;
+    led_core_pattern_t red_green;
     led_core_red_green_t red_green_color; /* the color shown when lit */
-    led_core_channel_t orange;
-    bool startup_active;
-    uint8_t startup_step;
-    uint32_t startup_next_transition_ms;
+    led_core_pattern_t orange;
 } led_core_t;
 
-void led_core_init(led_core_t *core, uint32_t now_ms);
-void led_core_start_startup(led_core_t *core, uint32_t now_ms);
-void led_core_advance(led_core_t *core, uint32_t now_ms);
-/* Sets the effect of each LED from the snapshot. A blink keeps its phase as
- * long as the effect is unchanged. */
-void led_core_update(led_core_t *core, const led_core_snapshot_t *snapshot, uint32_t now_ms);
+/* Both LEDs off. */
+void led_core_init(led_core_t *core);
+/* Sets the pattern of each LED from the snapshot. */
+void led_core_update(led_core_t *core, const led_core_snapshot_t *snapshot);
 led_core_output_t led_core_get_output(const led_core_t *core, uint32_t now_ms);
 /* The time to the next change of the output, UINT32_MAX if there is none. */
 uint32_t led_core_next_transition_delay_ms(const led_core_t *core, uint32_t now_ms);

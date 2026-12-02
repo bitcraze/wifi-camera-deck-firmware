@@ -232,7 +232,24 @@ int32_t uartruntime_init(void)
     const int32_t link_result = uartruntime_core_init_with_console(
         &s_runtime_core, &io, consoleservice_get_spool());
     if (link_result != UARTLINK_OK) {
+        CONSOLE_ERROR(UART, "Invalid link configuration");
         return link_result;
+    }
+    s_last_state = uartruntime_core_get_state(&s_runtime_core);
+    s_rx_fault_pending = false;
+    s_tx_ready_pending = false;
+    s_reserved_tx_slot = NULL;
+
+    s_runtime_mutex = xSemaphoreCreateMutexStatic(&s_runtime_mutex_storage);
+    if (s_runtime_mutex == NULL) {
+        CONSOLE_ERROR(UART, "Failed to create the runtime mutex");
+        return -1;
+    }
+    s_blocking_tx_mutex = xSemaphoreCreateMutexStatic(
+        &s_blocking_tx_mutex_storage);
+    if (s_blocking_tx_mutex == NULL) {
+        CONSOLE_ERROR(UART, "Failed to create the blocking TX mutex");
+        return -1;
     }
 
     const uarttransport_config_t transport_config = {
@@ -248,43 +265,26 @@ int32_t uartruntime_init(void)
         return transport_result;
     }
 
-    s_last_state = uartruntime_core_get_state(&s_runtime_core);
-    s_rx_fault_pending = false;
-    s_tx_ready_pending = false;
-    s_reserved_tx_slot = NULL;
-    return 0;
-}
-
-void uartruntime_start(void)
-{
-    s_runtime_mutex = xSemaphoreCreateMutexStatic(&s_runtime_mutex_storage);
-    if (s_runtime_mutex == NULL) {
-        runtime_halt("Failed to create runtime mutex!");
-    }
-    s_blocking_tx_mutex = xSemaphoreCreateMutexStatic(
-        &s_blocking_tx_mutex_storage);
-    if (s_blocking_tx_mutex == NULL) {
-        runtime_halt("Failed to create blocking TX mutex!");
-    }
-    uarttransport_start();
     if (xTaskCreate(runtime_console_task,
                     "uart_console",
                     UART_CONSOLE_TASK_STACK_WORDS,
                     NULL,
                     TASK_PRIORITY_UART_CONSOLE,
                     &s_console_task) != pdPASS) {
-        runtime_halt("Failed to create console task!");
+        CONSOLE_ERROR(UART, "Failed to create the uart_console task");
+        return -1;
     }
     /* Registration also wakes the task for output captured before startup. */
     consoleservice_set_output_callback(runtime_console_output_ready,
                                        s_console_task);
+    return 0;
 }
 
 void uartruntime_submit_apiservice_response(const uint8_t *response,
                                          size_t response_len)
 {
     if (s_runtime_mutex == NULL || s_console_task == NULL) {
-        runtime_halt("API Service response submitted before runtime start!");
+        runtime_halt("API Service response submitted before runtime init!");
     }
 
     /* Only copy under the lock. The runtime task sends the response. */
@@ -302,7 +302,7 @@ bool uartruntime_submit_apiservice_notify(const uint8_t *message,
     bool taken;
 
     if (s_runtime_mutex == NULL || s_console_task == NULL) {
-        runtime_halt("API Service notification submitted before runtime start!");
+        runtime_halt("API Service notification submitted before runtime init!");
     }
 
     /* Only copy under the lock. The runtime task sends the message. */
@@ -333,7 +333,7 @@ uartruntime_tx_result_t uartruntime_send_wait(uint8_t service,
         runtime_halt("Invalid blocking TX arguments!");
     }
     if (s_runtime_mutex == NULL || s_blocking_tx_mutex == NULL) {
-        runtime_halt("Blocking TX used before runtime start!");
+        runtime_halt("Blocking TX used before runtime init!");
     }
     configASSERT(runtime_send_arguments_are_valid(service,
                                                   payload,
@@ -376,7 +376,7 @@ uartruntime_tx_result_t uartruntime_send_try(uint8_t service,
         runtime_halt("Invalid nonblocking TX arguments!");
     }
     if (s_runtime_mutex == NULL) {
-        runtime_halt("Nonblocking TX used before runtime start!");
+        runtime_halt("Nonblocking TX used before runtime init!");
     }
     configASSERT(runtime_send_arguments_are_valid(service,
                                                   payload,

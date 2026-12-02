@@ -298,25 +298,23 @@ int32_t uarttransport_init(const uarttransport_config_t *config)
     qcc74x_uart_txint_mask(s_uart, true);
     qcc74x_uart_rxint_mask(s_uart, true);
     qcc74x_uart_errint_mask(s_uart, true);
-    return 0;
-}
 
-void uarttransport_start(void)
-{
     s_tx_queue = xQueueCreateStatic(
         UARTTRANSPORT_TX_QUEUE_SLOTS,
         sizeof(uarttransport_packet_t),
         s_tx_queue_storage,
         &s_tx_queue_state);
     if (s_tx_queue == NULL) {
-        uarttransport_halt("Failed to create TX queue!");
+        CONSOLE_ERROR(UART, "Failed to create the TX queue");
+        return -1;
     }
     s_tx_slots = xSemaphoreCreateCountingStatic(
         UARTTRANSPORT_TX_QUEUE_SLOTS,
         UARTTRANSPORT_TX_QUEUE_SLOTS,
         &s_tx_slots_state);
     if (s_tx_slots == NULL) {
-        uarttransport_halt("Failed to create TX slot semaphore!");
+        CONSOLE_ERROR(UART, "Failed to create the TX slot semaphore");
+        return -1;
     }
     if (xTaskCreate(uarttransport_tx_task,
                     "uart-tx",
@@ -324,7 +322,8 @@ void uarttransport_start(void)
                     NULL,
                     TASK_PRIORITY_UART_TX,
                     &s_tx_task) != pdPASS) {
-        uarttransport_halt("Failed to create TX task!");
+        CONSOLE_ERROR(UART, "Failed to create the uart-tx task");
+        return -1;
     }
     if (xTaskCreate(uarttransport_rx_task,
                     "uart-rx",
@@ -332,8 +331,10 @@ void uarttransport_start(void)
                     NULL,
                     TASK_PRIORITY_UART_RX,
                     &s_rx_task) != pdPASS) {
-        uarttransport_halt("Failed to create RX task!");
+        CONSOLE_ERROR(UART, "Failed to create the uart-rx task");
+        return -1;
     }
+    return 0;
 }
 
 static void uarttransport_validate_packet(const uint8_t *packet,

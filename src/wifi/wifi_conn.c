@@ -259,15 +259,28 @@ void wifi_conn_handle_dhcp_timeout(void)
     notify_changes(changed);
 }
 
-void wifi_conn_init(wifi_conn_dhcp_timeout_fn_t on_dhcp_timeout)
+int32_t wifi_conn_init(wifi_conn_dhcp_timeout_fn_t on_dhcp_timeout)
 {
     s_ready = false;
     s_on_dhcp_timeout = on_dhcp_timeout;
     s_network_lock = xSemaphoreCreateMutexStatic(&s_network_lock_storage);
+    if (s_network_lock == NULL) {
+        CONSOLE_ERROR(WIFI, "Failed to create the network lock");
+        return -1;
+    }
     s_conn_lock = xSemaphoreCreateMutexStatic(&s_conn_lock_storage);
+    if (s_conn_lock == NULL) {
+        CONSOLE_ERROR(WIFI, "Failed to create the connection lock");
+        return -1;
+    }
     wifi_conn_reset(&s_conn);
     s_dhcp_timer = xTimerCreateStatic("dhcp", pdMS_TO_TICKS(WIFI_CONN_DHCP_TIMEOUT_MS), pdFALSE, NULL,
                                       dhcp_timer_expired, &s_dhcp_timer_storage);
+    if (s_dhcp_timer == NULL) {
+        CONSOLE_ERROR(WIFI, "Failed to create the DHCP timer");
+        return -1;
+    }
+    return 0;
 }
 
 void wifi_conn_set_ready(void)

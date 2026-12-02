@@ -22,6 +22,6 @@ typedef enum {
     MJPEGSTREAMER_STATE_FAILED,
 } mjpegstreamer_state_t;
 
-void mjpegstreamer_init(void);
-void mjpegstreamer_start(void);
+/* Creates the streamer task. 0 on success. */
+int32_t mjpegstreamer_init(void);
 mjpegstreamer_state_t mjpegstreamer_get_state(void);

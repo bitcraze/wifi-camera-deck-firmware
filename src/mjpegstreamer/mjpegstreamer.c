@@ -343,21 +343,17 @@ static void mjpegstreamer_task(void *arg)
     }
 }
 
-void mjpegstreamer_init(void)
+int32_t mjpegstreamer_init(void)
 {
+    if (xTaskCreate(mjpegstreamer_task, "mjpegstreamer", MJPEG_SERVER_STACK_SIZE,
+                    NULL, TASK_PRIORITY_MJPEGSTREAMER, &mjpegstreamer_task_handle) != pdPASS) {
+        CONSOLE_ERROR(STREAM, "Failed to create the streamer task");
+        return -1;
+    }
+    return 0;
 }
 
 mjpegstreamer_state_t mjpegstreamer_get_state(void)
 {
     return s_state;
-}
-
-void mjpegstreamer_start(void)
-{
-    if (xTaskCreate(mjpegstreamer_task, "mjpegstreamer", MJPEG_SERVER_STACK_SIZE,
-                    NULL, TASK_PRIORITY_MJPEGSTREAMER, &mjpegstreamer_task_handle) != pdPASS) {
-        CONSOLE_ERROR(STREAM, "Out of memory, stopped");
-        while (1) {
-        }
-    }
 }

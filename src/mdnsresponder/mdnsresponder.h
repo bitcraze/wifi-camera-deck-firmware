@@ -6,5 +6,7 @@
  * where XXXXXX is the end of the WiFi MAC address.
  */
 
-void mdnsresponder_init(void);
-void mdnsresponder_start(void);
+#include <stdint.h>
+
+/* Creates the responder task. 0 on success. */
+int32_t mdnsresponder_init(void);

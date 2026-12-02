@@ -104,8 +104,10 @@ int32_t wifi_scan_list_encode(const wifi_scan_list_t *list, size_t index, uint8_
 /**
  * @brief Create the lock and set the list to idle. Called once from
  * wifi_init().
+ *
+ * @return 0, or -1 if the lock could not be created.
  */
-void wifi_scan_init(void);
+int32_t wifi_scan_init(void);
 
 /**
  * @brief Start a scan of all channels. Body of wifi_start_scan().

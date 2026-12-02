@@ -6,6 +6,16 @@
 #define FRAME_QUEUE_SIZE    3
 #define MAX_JPEG_FRAME_SIZE (250 * 1024)
 
+typedef enum {
+    /* Scanning for the sensor and starting the pipeline. */
+    CAMERA_STATE_STARTING,
+    /* Capturing continuously. */
+    CAMERA_STATE_CAPTURING,
+    /* The camera stopped, for example no camera sensor was found. Lasts
+     * until restart. */
+    CAMERA_STATE_ERROR,
+} camera_state_t;
+
 /* Small struct passed through queue - pointer into MJPEG hardware buffer */
 typedef struct {
     uint8_t *data;
@@ -14,15 +24,14 @@ typedef struct {
     uint32_t restart;  /* pipeline restart the frame belongs to */
 } frame_info_t;
 
-void     camera_init(void);
-void     camera_start(void);
+/* Creates the frame queue, the locks and the camera task. 0 on success. */
+int32_t  camera_init(void);
 uint32_t camera_get_total_frames(void);
 bool     camera_receive_frame(frame_info_t *frame_info, uint32_t timeout_ms);
 void     camera_discard_pending_frames(void);
 bool     camera_release_frame(const frame_info_t *frame_info);
 void     camera_set_client_connected(bool connected);
-/* True once the camera has started capturing continuously. */
-bool     camera_get_capturing(void);
+camera_state_t camera_get_state(void);
 uint8_t  camera_get_mjpeg_quality(void);
 void     camera_set_mjpeg_quality(uint8_t quality);
 int32_t  camera_set_color(bool enable);

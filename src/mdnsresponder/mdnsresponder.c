@@ -253,18 +253,15 @@ static void mdnsresponder_task(void *arg)
     }
 }
 
-void mdnsresponder_init(void)
+int32_t mdnsresponder_init(void)
 {
     IP_ADDR4(&s_group, 224, 0, 0, 251);
     ip4_addr_set_zero(&s_address);
-}
 
-void mdnsresponder_start(void)
-{
     if (xTaskCreate(mdnsresponder_task, "mdnsresponder", MDNSRESPONDER_STACK_SIZE, NULL,
                     TASK_PRIORITY_MDNSRESPONDER, NULL) != pdPASS) {
-        CONSOLE_ERROR(NET, "Out of memory, stopped");
-        while (1) {
-        }
+        CONSOLE_ERROR(NET, "Failed to create the mDNS responder task");
+        return -1;
     }
+    return 0;
 }

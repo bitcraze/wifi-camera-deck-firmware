@@ -273,15 +273,15 @@ static int32_t sensor_check_nt99141(void)
     return camera_scan_state_check_nt99141(&s_scan_state);
 }
 
-void camera_sensor_init(void)
+int32_t camera_sensor_init(void)
 {
     camera_scan_state_init(&s_scan_state);
     s_sensor_lock = xSemaphoreCreateMutexStatic(&s_sensor_lock_storage);
     if (s_sensor_lock == NULL) {
-        CONSOLE_ERROR(CAM, "Internal error, stopped");
-        while (1) {
-        }
+        CONSOLE_ERROR(CAM, "Failed to create the sensor lock");
+        return -1;
     }
+    return 0;
 }
 
 struct image_sensor_config_s *camera_sensor_scan(void)

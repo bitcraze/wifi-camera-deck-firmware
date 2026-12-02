@@ -7,7 +7,7 @@ from pathlib import Path
 board = Path("bsp/camera_deck/board.c").read_text()
 board_h = Path("bsp/camera_deck/board.h").read_text()
 runtime = Path("src/uartruntime/uartruntime.c").read_text()
-transport = Path("src/uarttransport/uarttransport.c").read_text()
+transport = Path("src/uartruntime/uarttransport.c").read_text()
 cmake = Path("CMakeLists.txt").read_text()
 
 

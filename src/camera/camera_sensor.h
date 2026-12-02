@@ -15,7 +15,8 @@ typedef struct {
     bool flip;
 } camera_orientation_t;
 
-void                          camera_sensor_init(void);
+/* Creates the sensor lock. 0 on success. */
+int32_t                       camera_sensor_init(void);
 struct image_sensor_config_s *camera_sensor_scan(void);
 /* The answer of a path that needs the video, asked while the video does not run yet, with the
  * error detail: -EAGAIN while the camera is starting, -ENOTSUP when the scan found no sensor.

@@ -49,7 +49,7 @@ static struct qcc74x_device_s *mjpeg;
 
 static volatile uint32_t total_frame_count = 0;
 static volatile bool     client_connected  = false;
-static volatile bool     s_capturing       = false;
+static volatile camera_state_t s_state      = CAMERA_STATE_STARTING;
 
 static QueueHandle_t frame_queue = NULL;
 
@@ -108,9 +108,9 @@ void camera_set_client_connected(bool connected)
     client_connected = connected;
 }
 
-bool camera_get_capturing(void)
+camera_state_t camera_get_state(void)
 {
-    return s_capturing;
+    return s_state;
 }
 
 static void mjpeg_isr(int irq, void *arg)
@@ -159,6 +159,7 @@ static void camera_task(void *pvParameters)
         printf("[DEBUG] Output format: %d\r\n", sensor_config->output_format);
     } else {
         CONSOLE_ERROR(CAM, "Camera sensor not detected");
+        s_state = CAMERA_STATE_ERROR;
         while (1) {
             vTaskDelay(pdMS_TO_TICKS(1000));
         }
@@ -211,7 +212,7 @@ static void camera_task(void *pvParameters)
     }
 
     printf("Camera started, now capturing continuously...\r\n");
-    s_capturing = true;
+    s_state = CAMERA_STATE_CAPTURING;
 
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(1000));
@@ -477,7 +478,7 @@ void camera_set_mjpeg_quality(uint8_t quality)
     CONSOLE_INFO(CAM, "Quality changed from %u to %u", (unsigned)old_quality, (unsigned)quality);
 }
 
-void camera_init(void)
+int32_t camera_init(void)
 {
     static StaticQueue_t frame_queue_storage;
     static uint8_t       frame_queue_buffer[FRAME_QUEUE_SIZE * sizeof(frame_info_t)];
@@ -485,26 +486,23 @@ void camera_init(void)
     frame_queue = xQueueCreateStatic(FRAME_QUEUE_SIZE, sizeof(frame_info_t),
                                      frame_queue_buffer, &frame_queue_storage);
     if (frame_queue == NULL) {
-        CONSOLE_ERROR(CAM, "Internal error, stopped");
-        while (1) {
-        }
+        CONSOLE_ERROR(CAM, "Failed to create the frame queue");
+        return -1;
     }
 
-    camera_sensor_init();
+    if (camera_sensor_init() != 0) {
+        return -1;
+    }
 
     s_pipeline_lock = xSemaphoreCreateMutexStatic(&s_pipeline_lock_storage);
     if (s_pipeline_lock == NULL) {
-        CONSOLE_ERROR(CAM, "Internal error, stopped");
-        while (1) {
-        }
+        CONSOLE_ERROR(CAM, "Failed to create the pipeline lock");
+        return -1;
     }
-}
 
-void camera_start(void)
-{
     if (xTaskCreate(camera_task, "camera", 2048, NULL, TASK_PRIORITY_CAMERA, NULL) != pdPASS) {
-        CONSOLE_ERROR(CAM, "Out of memory, stopped");
-        while (1) {
-        }
+        CONSOLE_ERROR(CAM, "Failed to create the camera task");
+        return -1;
     }
+    return 0;
 }

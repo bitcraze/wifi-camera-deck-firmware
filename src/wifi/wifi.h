@@ -15,8 +15,9 @@ typedef enum {
     WIFI_CONN_STATE_FAILED = 4,
 } wifi_conn_state_t;
 
-void wifi_init(void);
-void wifi_start(void);
+/* Creates the WiFi event task, the locks, the TCP/IP stack and the WiFi
+ * firmware task. 0 on success. */
+int32_t wifi_init(void);
 bool wifi_get_connected(void);
 bool wifi_get_network_ready(void);
 /* Stores the SSID of the network to join, 1 to 32 bytes. -EINVAL otherwise. */

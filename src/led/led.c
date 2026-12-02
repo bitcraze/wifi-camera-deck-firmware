@@ -8,6 +8,7 @@
 #include "app_config.h"
 #include "board_pins.h"
 #include "camera.h"
+#include "consoleservice.h"
 #include "led_core.h"
 #include "mjpegstreamer.h"
 #include "qcc74x_gpio.h"
@@ -22,6 +23,7 @@ static struct qcc74x_device_s *gpio;
 static led_core_t led_core;
 static led_core_red_green_t applied_red_green;
 static bool applied_orange;
+static bool system_init_failed;
 
 static uint32_t led_now_ms(void)
 {
@@ -35,8 +37,9 @@ static void read_snapshot(led_core_snapshot_t *snapshot)
     if (wifi_get_state(&wifi_state) != 0) {
         wifi_state = WIFI_CONN_STATE_DISCONNECTED;
     }
+    snapshot->system_init_failed = system_init_failed;
     snapshot->wifi_state = wifi_state;
-    snapshot->camera_capturing = camera_get_capturing();
+    snapshot->camera_state = camera_get_state();
     snapshot->streamer_state = mjpegstreamer_get_state();
 }
 
@@ -85,8 +88,6 @@ static void led_task(void *context)
 {
     (void)context;
 
-    led_core_start_startup(&led_core, led_now_ms());
-
     while (1) {
         led_core_snapshot_t snapshot;
         led_core_output_t output;
@@ -96,8 +97,7 @@ static void led_task(void *context)
 
         read_snapshot(&snapshot);
         now_ms = led_now_ms();
-        led_core_advance(&led_core, now_ms);
-        led_core_update(&led_core, &snapshot, now_ms);
+        led_core_update(&led_core, &snapshot);
         output = led_core_get_output(&led_core, now_ms);
         delay_ms = led_core_next_transition_delay_ms(&led_core, now_ms);
 
@@ -115,10 +115,14 @@ static void led_task(void *context)
     }
 }
 
-void led_init(void)
+int32_t led_init(void)
 {
     gpio = qcc74x_device_get_by_name("gpio");
-    led_core_init(&led_core, 0u);
+    if (gpio == NULL) {
+        CONSOLE_ERROR(SYS, "LED GPIO device not found");
+        return -1;
+    }
+    led_core_init(&led_core);
 
     qcc74x_gpio_deinit(gpio, CAMERA_DECK_LED_RED_GREEN_PIN);
     qcc74x_gpio_init(gpio,
@@ -127,17 +131,20 @@ void led_init(void)
     qcc74x_gpio_reset(gpio, CAMERA_DECK_LED_ORANGE_PIN);
     applied_red_green = LED_CORE_RED_GREEN_OFF;
     applied_orange = false;
-}
 
-void led_start(void)
-{
     if (xTaskCreate(led_task,
                     "led_manager",
                     configMINIMAL_STACK_SIZE,
                     NULL,
                     TASK_PRIORITY_LED,
                     NULL) != pdPASS) {
-        while (1) {
-        }
+        CONSOLE_ERROR(SYS, "Failed to create led_manager task");
+        return -1;
     }
+    return 0;
+}
+
+void led_set_system_init_result(bool success)
+{
+    system_init_failed = !success;
 }

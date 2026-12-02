@@ -30,7 +30,9 @@ This document can also be used by coding agents.
    - `_init()` returns `int32_t`: `0` on success, non-zero on failure. See [Error handling](coding-standard.md#error-handling).
 
 A hardware module may own separate TX and RX tasks behind that lifecycle
-interface. Interrupt-driven tasks block on queues or notifications and must not
+interface. For example, the UART transport (`uarttransport`) is a unit of the
+`uartruntime` module: `uartruntime_init()` calls `uarttransport_init()`, which
+creates the TX and RX tasks, and passes its error on. Interrupt-driven tasks block on queues or notifications and must not
 use a shared periodic polling loop.
 
 The UART runtime serializes Link state internally. Other tasks submit complete
@@ -45,6 +47,7 @@ admission, leaving protocol packets pending until the TX task reports capacity.
 1. `main()` calls the init function of each module, in dependency order.
 1. `main()` checks the result of each init function. A failed init does not stop the startup: `main()` continues with the remaining modules and always starts the scheduler, so that the failure can be shown on the LEDs and reported on the console.
 1. For each failed init function, `main()` prints `CONSOLE_ERROR(SYS, "<Module> init failed")`. This is printed even if the module printed its own error message, so the console always tells which module failed.
+1. If any init function failed, `main()` prints `CONSOLE_ERROR(SYS, "System init failed")` after all init functions.
 1. After all init functions, and before starting the scheduler, `main()` calls `led_set_system_init_result()` with whether all of them succeeded. See [LEDs](leds.md#startup).
 1. Nothing runs until `vTaskStartScheduler()` is called. Tasks created by init functions start running then.
 1. Interrupts are masked from the first FreeRTOS call that enters a critical section (for example `xTaskCreate()` or `xQueueCreateStatic()`) until the scheduler starts. This is FreeRTOS behaviour: the critical nesting count starts at a non-zero value and is reset by `vTaskStartScheduler()`. An interrupt registered and enabled in an init function therefore does not fire before the scheduler has started.

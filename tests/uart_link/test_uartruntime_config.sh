@@ -7,7 +7,7 @@ python3 - <<'PY'
 from pathlib import Path
 
 runtime = Path("src/uartruntime/uartruntime.c").read_text()
-transport = Path("src/uarttransport/uarttransport.c").read_text()
+transport = Path("src/uartruntime/uarttransport.c").read_text()
 
 assert "uartruntime_core_step" not in runtime
 assert "vTaskDelay" not in runtime

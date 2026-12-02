@@ -1043,7 +1043,7 @@ extern const apiservice_state_entry_t g_apiservice_state_end[];
 extern const apiservice_cmd_entry_t g_apiservice_cmd_start[];
 extern const apiservice_cmd_entry_t g_apiservice_cmd_end[];
 
-void apiservice_init(void)
+int32_t apiservice_init(void)
 {
     apiservice_init_registry(
         g_apiservice_state_start,
@@ -1051,19 +1051,16 @@ void apiservice_init(void)
         g_apiservice_cmd_start,
         (size_t)(g_apiservice_cmd_end - g_apiservice_cmd_start));
     apiservice_notify_reset();
-}
 
-void apiservice_start(void)
-{
     if (xTaskCreate(apiservice_task,
                     "apiservice",
                     APISERVICE_TASK_STACK_WORDS,
                     NULL,
                     TASK_PRIORITY_APISERVICE,
                     &s_apiservice_task) != pdPASS) {
-        while (1) {
-        }
+        return -1;
     }
+    return 0;
 }
 
 void apiservice_set_response_handler(

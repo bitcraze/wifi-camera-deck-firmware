@@ -1071,7 +1071,7 @@ static void test_null_cmd_argument_and_result(void) {
  * negotiates. */
 #define TASK_TEST_CAPACITY 64u
 
-static void test_submit_before_start_is_refused(void) {
+static void test_submit_before_init_is_refused(void) {
     const uint8_t request[] = { APISERVICE_OP_GET, 0x01, 0x01, 'a' };
 
     TEST_ASSERT_TRUE(!apiservice_submit_request(request, sizeof(request),
@@ -1079,8 +1079,10 @@ static void test_submit_before_start_is_refused(void) {
     TEST_ASSERT_EQ_INT(0u, g_apiservice_task_fake.notifications);
 }
 
-static void test_start_creates_the_apiservice_task(void) {
-    apiservice_start();
+static void test_init_creates_the_apiservice_task(void) {
+    TEST_ASSERT_EQ_INT(0, apiservice_init());
+    /* apiservice_init() gives the registry the tables of the linker script. */
+    apiservice_test_use_table();
     TEST_ASSERT_EQ_INT(1u, g_apiservice_task_fake.tasks_created);
     TEST_ASSERT_EQ_INT(TASK_PRIORITY_APISERVICE, g_apiservice_task_fake.priority);
     /* The task waits for the first request. */
@@ -1862,8 +1864,8 @@ int main(void) {
     test_detail_is_never_cut_inside_a_utf8_character();
     test_detail_is_cut_to_the_response_capacity();
 
-    test_submit_before_start_is_refused();
-    test_start_creates_the_apiservice_task();
+    test_submit_before_init_is_refused();
+    test_init_creates_the_apiservice_task();
     test_submit_without_response_handler_is_refused();
     test_set_response_handler_receives_the_response();
     test_task_copies_the_request();

@@ -136,7 +136,7 @@ These are the components that are involved in the API Service:
 | `uartlink`, `uartruntime` | [Link dispatch](#link-dispatch) and the sending of `NOTIFY` messages, see [Notification design](#notification-design). `uartruntime_core.c` calls `apiservice_submit_request()` and `apiservice_notify_handler_ready()`, builds the service descriptor of the API Service from `APISERVICE_CONTRACT_ID`, `APISERVICE_VERSION_MAJOR` and `APISERVICE_VERSION_MINOR`, opens `APISERVICE_RX_CREDIT` credit, and checks with a `_Static_assert` that `UARTRUNTIME_MAX_PAYLOAD_BYTES` is not larger than `APISERVICE_MAX_MESSAGE_BYTES`. `uartruntime.c` provides `uartruntime_submit_apiservice_response()`, which `main.c` sets as the response handler, and `uartruntime_submit_apiservice_notify()`, which `main.c` sets as the notify handler. The dependency goes one way: the runtime depends on the API Service, not the other way around. |
 | `apiservice` | The request design, the notification design and the registration design: the API Service task, message parsing, value encoding and decoding, the registry, the handlers, the notification flags, the get and set functions for variables and the registration macros. |
 | A component that owns a state or a command, e.g. `mjpegstreamer` | The registration line for the state or the command, next to the code that owns it, the command function, and the calls of `apiservice_notify()` where the value changes. |
-| `main.c` | Calls `apiservice_init()` and `apiservice_start()`, see [Linking](#linking) and [The API Service task](#the-api-service-task). Wires the runtime to the API Service: sets `uartruntime_submit_apiservice_response()` as the response handler with `apiservice_set_response_handler()` and `uartruntime_submit_apiservice_notify()` as the notify handler with `apiservice_set_notify_handler()`, before `uartruntime_start()`, see [Link dispatch](#link-dispatch). |
+| `main.c` | Calls `apiservice_init()`, see [Linking](#linking) and [The API Service task](#the-api-service-task). Wires the runtime to the API Service: sets `uartruntime_submit_apiservice_response()` as the response handler with `apiservice_set_response_handler()` and `uartruntime_submit_apiservice_notify()` as the notify handler with `apiservice_set_notify_handler()`, before `uartruntime_init()`, see [Link dispatch](#link-dispatch). |
 
 Two parts of the [entry tables](#state-entry-table) are outside `src`: the
 linker script `bsp/camera_deck/qcc743_flash.ld` collects the entries into the
@@ -149,7 +149,7 @@ The units of [src/apiservice/](../../src/apiservice/):
 
 | Unit | Content |
 | --- | --- |
-| `apiservice` | The header is the public interface: the constants `APISERVICE_CONTRACT_ID`, `APISERVICE_CONTRACT_ID_LEN`, `APISERVICE_VERSION_MAJOR`, `APISERVICE_VERSION_MINOR`, `APISERVICE_RX_CREDIT` and `APISERVICE_MAX_MESSAGE_BYTES`, the seven registration macros, `apiservice_init()`, `apiservice_start()`, `apiservice_response_handler_t`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_handle_request_message()`, `apiservice_error_detail()`, `apiservice_notify()`, `apiservice_notify_handler_t`, `apiservice_set_notify_handler()` and `apiservice_notify_handler_ready()`. At its end, the header has what the registration macros expand to: the entry macros `APISERVICE_STATE_ENTRY` and `APISERVICE_CMD_ENTRY`, the `_Generic` tables, `apiservice_range_t`, `apiservice_buffer_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables and the string and bytes macros refer to. The source file has [message parsing](#api-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), the [CMD handler](#cmd-handler), `apiservice_init()`, which gives the state entry table and the command entry table of the linker script to the registry and clears the notification flags, and [the API Service task](#the-api-service-task): `apiservice_start()`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_set_notify_handler()`, `apiservice_notify_handler_ready()`, the request buffer, the `NOTIFY` message buffer and the task that calls `apiservice_handle_request_message()`, hands the response to the response handler and then hands pending `NOTIFY` messages to the notify handler. It also has `apiservice_error_detail()`, which passes the text on to `apiservice_error_detail_vset()` in `apiservice_error`, `apiservice_notify()`, which sets the flag with `apiservice_notify_set()` in `apiservice_notify` and wakes the task, and the get and set functions for variables. It and `apiservice_notify` are the units of the component that use FreeRTOS: this unit for the task and for critical sections around variables that cannot be copied in one access (the 64-bit, string and bytes functions, see [Locking](#locking)), `apiservice_notify` for critical sections around the flags. |
+| `apiservice` | The header is the public interface: the constants `APISERVICE_CONTRACT_ID`, `APISERVICE_CONTRACT_ID_LEN`, `APISERVICE_VERSION_MAJOR`, `APISERVICE_VERSION_MINOR`, `APISERVICE_RX_CREDIT` and `APISERVICE_MAX_MESSAGE_BYTES`, the seven registration macros, `apiservice_init()`, `apiservice_response_handler_t`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_handle_request_message()`, `apiservice_error_detail()`, `apiservice_notify()`, `apiservice_notify_handler_t`, `apiservice_set_notify_handler()` and `apiservice_notify_handler_ready()`. At its end, the header has what the registration macros expand to: the entry macros `APISERVICE_STATE_ENTRY` and `APISERVICE_CMD_ENTRY`, the `_Generic` tables, `apiservice_range_t`, `apiservice_buffer_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables and the string and bytes macros refer to. The source file has [message parsing](#api-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), the [CMD handler](#cmd-handler), `apiservice_init()`, which gives the state entry table and the command entry table of the linker script to the registry, clears the notification flags and creates the API Service task, and [the API Service task](#the-api-service-task): `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_set_notify_handler()`, `apiservice_notify_handler_ready()`, the request buffer, the `NOTIFY` message buffer and the task that calls `apiservice_handle_request_message()`, hands the response to the response handler and then hands pending `NOTIFY` messages to the notify handler. It also has `apiservice_error_detail()`, which passes the text on to `apiservice_error_detail_vset()` in `apiservice_error`, `apiservice_notify()`, which sets the flag with `apiservice_notify_set()` in `apiservice_notify` and wakes the task, and the get and set functions for variables. It and `apiservice_notify` are the units of the component that use FreeRTOS: this unit for the task and for critical sections around variables that cannot be copied in one access (the 64-bit, string and bytes functions, see [Locking](#locking)), `apiservice_notify` for critical sections around the flags. |
 | `apiservice_protocol` | Header only. The operation codes and error codes of the [API Service protocol](common/apiservice.md), which is their source of truth. |
 | `apiservice_value` | The value type codes, `apiservice_value_t` and [value encoding and decoding](#value-encoding-and-decoding). |
 | `apiservice_entry` | Header only. The signatures of the get, set and command functions (`apiservice_get_fn_t`, `apiservice_set_fn_t` and `apiservice_cmd_fn_t`), `APISERVICE_CMD_NONE`, `apiservice_state_entry_t` and `apiservice_cmd_entry_t`, see [State entries](#state-entries) and [Command entries](#command-entries). The registration macros, the registry and the handlers all use the entries, so they have a header of their own. |
@@ -257,7 +257,7 @@ flowchart LR
     RT -->|"apiservice_notify_handler_ready()"| CS
     CS -.->|"response handler<br/>(uartruntime_submit_apiservice_response)"| RTT
     CS -.->|"notify handler<br/>(uartruntime_submit_apiservice_notify)"| RTT
-    MAIN -->|"apiservice_init()<br/>apiservice_start()<br/>apiservice_set_response_handler()<br/>apiservice_set_notify_handler()"| CS
+    MAIN -->|"apiservice_init()<br/>apiservice_set_response_handler()<br/>apiservice_set_notify_handler()"| CS
 
     CS -->|"apiservice_decode_value()<br/>apiservice_encode_value()<br/>apiservice_string_is_valid()"| VAL
     ERR -->|"apiservice_string_is_valid()"| VAL
@@ -504,13 +504,12 @@ The API Service task does not call the runtime by name. `main.c` wires the two
 together: it sets `uartruntime_submit_apiservice_response()` as the response
 handler of the API Service with `apiservice_set_response_handler()`,
 and `uartruntime_submit_apiservice_notify()` as the notify handler with
-`apiservice_set_notify_handler()`, after `uartruntime_init()` and before
-`uartruntime_start()`:
+`apiservice_set_notify_handler()`, before `uartruntime_init()`:
 
 ```c
 apiservice_set_response_handler(uartruntime_submit_apiservice_response);
 apiservice_set_notify_handler(uartruntime_submit_apiservice_notify);
-uartruntime_start();
+uartruntime_init();
 ```
 
 The handlers are then set before the first request can arrive, so the handler
@@ -596,16 +595,13 @@ A new session also affects the `NOTIFY` that the runtime holds:
 
 The API Service task is owned by the `apiservice` component. Following
 [Application Software Architecture](../application-software-architecture.md),
-the component has one init function and one start function:
+the component has one init function, `apiservice_init()`. It gives the entry
+tables to the registry, see [Linking](#linking), clears the notification flags
+and creates the API Service task. It returns `0`, or `-1` if the task cannot
+be created.
 
-- `apiservice_init()` gives the entry tables to the registry, see
-  [Linking](#linking).
-- `apiservice_start()` creates the API Service task.
-
-`apiservice_init()` also clears the notification flags.
-
-`main.c` calls both, and sets the response handler and the notify handler,
-before `uartruntime_start()`, so the task exists before the first request can
+`main.c` calls it, and sets the response handler and the notify handler,
+before `uartruntime_init()`, so the task exists before the first request can
 arrive.
 
 The API Service task waits for a FreeRTOS task notification. Three functions wake
@@ -625,7 +621,7 @@ sends the pending notifications, see
 notify handler is busy, or a new request arrives. A new request stops the
 loop, so a request never waits for more than one `NOTIFY` to be built.
 Waking the task does nothing before the task is created, so
-`apiservice_notify()` may be called before `apiservice_start()`; the
+`apiservice_notify()` may be called before `apiservice_init()`; the
 flag then stays set until the task runs.
 
 The task clears the request-in-progress flag before it calls the response
@@ -660,8 +656,9 @@ The stack size is  1024 words (4 KB). The stack must have room for the deepest
 get, set or command function. Get functions also run when a `NOTIFY` is built,
 from `apiservice_notify_build()`.
 
-If the task cannot be created, `apiservice_start()` stops in an endless loop,
-without a message on the console.
+If the task cannot be created, `apiservice_init()` returns `-1`, without a
+message of its own on the console. `main.c` reports the failed init, see
+[Startup](../application-software-architecture.md#startup).
 
 `apiservice_handle_request_message()` itself does not change. It is still
 called with a request, a response buffer and a capacity, and the host tests
@@ -1206,7 +1203,7 @@ flowchart TD
         INIT["apiservice_init()<br/>apiservice.c"]
         REG["apiservice_init_registry(table, count)<br/>apiservice_registry.c"]
         STATE["s_state_table, s_state_count"]
-        MAIN -->|"calls, before<br/>uartruntime_start()"| INIT
+        MAIN -->|"calls, before<br/>uartruntime_init()"| INIT
         INIT -->|"start symbol and<br/>(end - start) as count"| REG
         REG -->|"stores"| STATE
     end
@@ -1386,18 +1383,19 @@ extern const apiservice_state_entry_t g_apiservice_state_end[];
 extern const apiservice_cmd_entry_t g_apiservice_cmd_start[];
 extern const apiservice_cmd_entry_t g_apiservice_cmd_end[];
 
-void apiservice_init(void)
+int32_t apiservice_init(void)
 {
     apiservice_init_registry(
         g_apiservice_state_start,
         (size_t)(g_apiservice_state_end - g_apiservice_state_start),
         g_apiservice_cmd_start,
         (size_t)(g_apiservice_cmd_end - g_apiservice_cmd_start));
+    /* ... clears the notification flags and creates the task */
 }
 ```
 
 `main.c` calls `apiservice_init()` together with the init functions of the
-other modules, before `uartruntime_start()`, so the tables are set before the
+other modules, before `uartruntime_init()`, so the tables are set before the
 first request can arrive.
 
 `apiservice.c` is the only file of the firmware that references the four

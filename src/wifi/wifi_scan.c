@@ -109,10 +109,15 @@ static uint32_t now_ms(void)
     return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
 }
 
-void wifi_scan_init(void)
+int32_t wifi_scan_init(void)
 {
     s_scan_lock = xSemaphoreCreateMutexStatic(&s_scan_lock_storage);
+    if (s_scan_lock == NULL) {
+        CONSOLE_ERROR(WIFI, "Failed to create the scan lock");
+        return -1;
+    }
     wifi_scan_list_init(&s_scan_list);
+    return 0;
 }
 
 int32_t wifi_scan_start(void)

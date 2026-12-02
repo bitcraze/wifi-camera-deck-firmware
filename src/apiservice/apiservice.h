@@ -137,21 +137,15 @@ void apiservice_set_notify_handler(apiservice_notify_handler_t handler);
 void apiservice_notify_handler_ready(void);
 
 /**
- * @brief Initialize the API Service.
+ * @brief Initialize the API Service and create the API Service task.
  *
- * Call this once before the first request is handled. Until then every
- * path is unknown.
- */
-void apiservice_init(void);
-
-/**
- * @brief Create the API Service task.
+ * Call this once, before the transport is initialized, so that the task
+ * exists before the first request can arrive. Until then every path is
+ * unknown.
  *
- * Call this once, after apiservice_init() and before the transport starts
- * to submit requests, so that the task exists before the first request can
- * arrive.
+ * @return 0, or -1 if the task could not be created.
  */
-void apiservice_start(void);
+int32_t apiservice_init(void);
 
 /**
  * @brief Receives the response to one request.

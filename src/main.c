@@ -1,3 +1,5 @@
+#include <stdbool.h>
+
 #include "FreeRTOS.h"
 #include "task.h"
 
@@ -11,8 +13,20 @@
 #include "uartruntime.h"
 #include "wifi.h"
 
+/* Reports a failed init on the console. Returns whether the init succeeded. */
+static bool check_init(int32_t result, const char *module)
+{
+    if (result != 0) {
+        CONSOLE_ERROR(SYS, "%s init failed", module);
+        return false;
+    }
+    return true;
+}
+
 int main(void)
 {
+    bool init_ok = true;
+
     consoleservice_init();
 
     /* Initialize board */
@@ -22,37 +36,29 @@ int main(void)
     }
     board_dvp_gpio_init();
 
-    /* Initialize modules */
-    led_init();
-
-    camera_init();
-    wifi_init();
-    mjpegstreamer_init();
-    apiservice_init();
-    mdnsresponder_init();
-
-    /* Start modules */
-    led_start();
-    wifi_start();
-    camera_start();
-    mjpegstreamer_start();
-    apiservice_start();
-    mdnsresponder_start();
+    /* Initialize modules, in dependency order. A failed init does not stop
+     * the startup, so that the failure can be shown on the LEDs. */
+    init_ok &= check_init(led_init(), "LED");
+    init_ok &= check_init(camera_init(), "Camera");
+    init_ok &= check_init(wifi_init(), "WiFi");
+    init_ok &= check_init(mjpegstreamer_init(), "MJPEG streamer");
+    init_ok &= check_init(apiservice_init(), "API Service");
+    init_ok &= check_init(mdnsresponder_init(), "mDNS responder");
 
 #ifdef CONFIG_ENABLE_UART_RUNTIME
-    if (uartruntime_init() != 0) {
-        CONSOLE_ERROR(UART, "Invalid link configuration, stopped");
-        while (1) {
-        }
-    }
     /* The runtime receives the API Service responses. Set before
-     * uartruntime_start(), so before the first API Service request. */
+     * uartruntime_init(), so before the first API Service request. */
     apiservice_set_response_handler(uartruntime_submit_apiservice_response);
     apiservice_set_notify_handler(uartruntime_submit_apiservice_notify);
-    uartruntime_start();
+    init_ok &= check_init(uartruntime_init(), "UART runtime");
 #else
     CONSOLE_WARN(UART, "Link to the Crazyflie disabled in this build");
 #endif
+
+    if (!init_ok) {
+        CONSOLE_ERROR(SYS, "System init failed");
+    }
+    led_set_system_init_result(init_ok);
 
     /* Start FreeRTOS scheduler - this enables interrupts properly */
     vTaskStartScheduler();

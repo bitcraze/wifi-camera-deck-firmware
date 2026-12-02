@@ -156,8 +156,9 @@ typedef void (*wifi_conn_dhcp_timeout_fn_t)(void);
  * disconnected, without a network. Called once from wifi_init().
  *
  * @param on_dhcp_timeout Called when the DHCP timeout runs out.
+ * @return 0, or -1 if a lock or the timer could not be created.
  */
-void wifi_conn_init(wifi_conn_dhcp_timeout_fn_t on_dhcp_timeout);
+int32_t wifi_conn_init(wifi_conn_dhcp_timeout_fn_t on_dhcp_timeout);
 
 /**
  * @brief Allow joins, once the SDK reported CODE_WIFI_ON_MGMR_DONE.

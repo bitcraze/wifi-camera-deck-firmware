@@ -13,8 +13,12 @@ typedef enum uartruntime_tx_result_t {
     UARTRUNTIME_TX_BUSY,
 } uartruntime_tx_result_t;
 
+/*
+ * Initializes the Link endpoint, the locks and the UART transport, creates the
+ * console task and registers the console output callback. 0 on success.
+ * Set the API Service response and notify handlers before.
+ */
 int32_t uartruntime_init(void);
-void uartruntime_start(void);
 
 /*
  * Task-context only. The service, payload pointer, and length are caller

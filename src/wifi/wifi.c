@@ -233,20 +233,6 @@ int32_t wifi_get_rssi(int *rssi)
     return wifi_mgmr_sta_rssi_get(rssi) == 0 ? 0 : -EIO;
 }
 
-static int wifi_start_firmware_task(void)
-{
-    GLB_PER_Clock_UnGate(GLB_AHB_CLOCK_IP_WIFI_PHY | GLB_AHB_CLOCK_IP_WIFI_MAC_PHY | GLB_AHB_CLOCK_IP_WIFI_PLATFORM);
-    GLB_AHB_MCU_Software_Reset(GLB_AHB_MCU_SW_WIFI);
-
-    extern void interrupt0_handler(void);
-    qcc74x_irq_attach(WIFI_IRQn, (irq_callback)interrupt0_handler, NULL);
-    qcc74x_irq_enable(WIFI_IRQn);
-
-    xTaskCreate(wifi_main, (char *)"fw", WIFI_STACK_SIZE, NULL, TASK_PRIORITY_WIFI, &wifi_fw_task);
-
-    return 0;
-}
-
 /* Called by the SDK in the timer task, with the scheduler suspended, so it
  * must not block: the work that takes a lock is queued to the WiFi event
  * task. */
@@ -300,29 +286,48 @@ void wifi_event_handler(uint32_t code)
     }
 }
 
-void wifi_init(void)
+int32_t wifi_init(void)
 {
     s_event_queue = xQueueCreateStatic(WIFI_EVENT_QUEUE_LENGTH, sizeof(wifi_event_t), s_event_queue_buffer,
                                        &s_event_queue_storage);
-    xTaskCreateStatic(wifi_event_task, "wifi_evt", WIFI_EVENT_STACK_WORDS, NULL, TASK_PRIORITY_WIFI_EVENT,
-                      s_event_task_stack, &s_event_task_storage);
-    wifi_conn_init(wifi_dhcp_timeout);
-    wifi_scan_init();
+    if (s_event_queue == NULL) {
+        CONSOLE_ERROR(WIFI, "Failed to create the event queue");
+        return -1;
+    }
+    if (xTaskCreateStatic(wifi_event_task, "wifi_evt", WIFI_EVENT_STACK_WORDS, NULL, TASK_PRIORITY_WIFI_EVENT,
+                          s_event_task_stack, &s_event_task_storage) == NULL) {
+        CONSOLE_ERROR(WIFI, "Failed to create the event task");
+        return -1;
+    }
+    if (wifi_conn_init(wifi_dhcp_timeout) != 0) {
+        return -1;
+    }
+    if (wifi_scan_init() != 0) {
+        return -1;
+    }
     if (0 != rfparam_init(0, NULL, 0)) {
-        CONSOLE_ERROR(WIFI, "Radio initialization failed, stopped");
-        while (1) {
-        }
+        CONSOLE_ERROR(WIFI, "Radio initialization failed");
+        return -1;
     }
 
     for (int i = 0; i < 100; i++) {
         qcc74x_mtimer_delay_ms(10);
     }
 
-}
-
-void wifi_start(void)
-{
+    /* Returns nothing, so it cannot be checked. Called directly before the
+     * firmware task is created. */
     tcpip_init(NULL, NULL);
 
-    wifi_start_firmware_task(); /* Seems like this be called directly after tcpip_init */
+    GLB_PER_Clock_UnGate(GLB_AHB_CLOCK_IP_WIFI_PHY | GLB_AHB_CLOCK_IP_WIFI_MAC_PHY | GLB_AHB_CLOCK_IP_WIFI_PLATFORM);
+    GLB_AHB_MCU_Software_Reset(GLB_AHB_MCU_SW_WIFI);
+
+    extern void interrupt0_handler(void);
+    qcc74x_irq_attach(WIFI_IRQn, (irq_callback)interrupt0_handler, NULL);
+    qcc74x_irq_enable(WIFI_IRQn);
+
+    if (xTaskCreate(wifi_main, (char *)"fw", WIFI_STACK_SIZE, NULL, TASK_PRIORITY_WIFI, &wifi_fw_task) != pdPASS) {
+        CONSOLE_ERROR(WIFI, "Failed to create the firmware task");
+        return -1;
+    }
+    return 0;
 }

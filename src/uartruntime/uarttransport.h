@@ -38,14 +38,13 @@ typedef struct uarttransport_config_t {
     void *context;
 } uarttransport_config_t;
 
-/* Initializes static state and the UART peripheral. Creates no RTOS objects. */
-int32_t uarttransport_init(const uarttransport_config_t *config);
-
 /*
- * Creates the dedicated tasks and queue. TX remains gated until the RX task
- * has installed and enabled the shared UART ISR.
+ * Initializes static state and the UART peripheral, and creates the TX queue,
+ * the TX slot semaphore and the dedicated TX and RX tasks. TX remains gated
+ * until the RX task has installed and enabled the shared UART ISR. Returns 0,
+ * or -1 on an invalid config or if a device or RTOS object is missing.
  */
-void uarttransport_start(void);
+int32_t uarttransport_init(const uarttransport_config_t *config);
 
 /* Reserves one queue slot, waiting forever until capacity is available. */
 void uarttransport_wait_tx_slot(uarttransport_tx_slot_t *slot);

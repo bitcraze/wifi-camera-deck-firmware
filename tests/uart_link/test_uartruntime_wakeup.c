@@ -19,7 +19,7 @@ static uint32_t s_notifications;
 static uint32_t s_task_notifications;
 static uint32_t s_isr_notifications;
 static bool s_inside_isr;
-static bool s_transport_started;
+static bool s_transport_initialized;
 static bool s_transport_busy;
 static jmp_buf s_task_blocked;
 
@@ -73,7 +73,7 @@ BaseType_t xTaskCreate(void (*entry)(void *), const char *name,
     (void)stack;
     (void)context;
     (void)priority;
-    TEST_ASSERT_TRUE(s_transport_started);
+    TEST_ASSERT_TRUE(s_transport_initialized);
     s_task_entry = entry;
     *handle = &s_notifications;
     return pdPASS;
@@ -111,12 +111,8 @@ uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t wait)
 int32_t uarttransport_init(const uarttransport_config_t *config)
 {
     s_transport = *config;
+    s_transport_initialized = true;
     return 0;
-}
-
-void uarttransport_start(void)
-{
-    s_transport_started = true;
 }
 
 bool uarttransport_send_try(const uint8_t *packet, uint16_t length)
@@ -183,7 +179,6 @@ int main(void)
     TEST_ASSERT_EQ_INT(0u, s_task_notifications);
     TEST_ASSERT_EQ_INT(0u, s_isr_notifications);
     TEST_ASSERT_EQ_INT(0, uartruntime_init());
-    uartruntime_start();
     TEST_ASSERT_EQ_INT(1u, s_task_notifications);
     run_console_until_blocked();
     TEST_ASSERT_EQ_INT(4u,

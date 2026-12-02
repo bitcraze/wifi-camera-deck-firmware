@@ -92,7 +92,7 @@ take place outside the lock.
 
 ## Task wakeups and scheduling
 
-After transport startup, the runtime creates the console task and registers
+In `uartruntime_init()`, after the UART transport init, the runtime creates the console task and registers
 an output callback. Registration wakes the task for early output. Later stdout
 writes call the callback after unlocking the spool. The callback sends a
 FreeRTOS task or interrupt notification; it never waits for queue space or the
