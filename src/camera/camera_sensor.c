@@ -134,6 +134,15 @@
 #define NT99141_COLOR_MATRIX_MAX   1023
 #define NT99141_REG_SATURATION     0x32F3
 
+#define NT99141_NOISE_REDUCTION_EN 0x08
+/* The top two bits of the sharpness, then the noise reduction strength. */
+#define NT99141_REG_NOISE_SHARPNESS 0x3300
+#define NT99141_SHARPNESS_H        0xC0
+#define NT99141_SHARPNESS_H_SHIFT  6
+#define NT99141_NOISE_STRENGTH     0x3F
+#define NT99141_REG_SHARPNESS_L    0x3301
+#define NT99141_SHARPNESS_MAX      0x3FF
+
 static struct qcc74x_device_s *i2c0;
 static struct image_sensor_config_s *s_sensor_config = NULL;
 static camera_scan_state_t s_scan_state;
@@ -1301,6 +1310,92 @@ int32_t camera_sensor_set_saturation(uint8_t saturation)
 int32_t camera_sensor_get_saturation(uint8_t *saturation)
 {
     return nt99141_get_field(NT99141_REG_SATURATION, 0xFF, 0, saturation);
+}
+
+int32_t camera_sensor_set_sharpness(uint16_t sharpness)
+{
+    uint8_t high;
+    int32_t err = sensor_check_nt99141();
+
+    if (err != 0) {
+        return err;
+    }
+    if (sharpness > NT99141_SHARPNESS_MAX) {
+        apiservice_error_detail("sharpness max %u", NT99141_SHARPNESS_MAX);
+        return -EINVAL;
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    err = sensor_read_reg(NT99141_REG_NOISE_SHARPNESS, &high);
+    if (err == 0) {
+        high = (high & ~NT99141_SHARPNESS_H) | (sharpness >> 8) << NT99141_SHARPNESS_H_SHIFT;
+        err  = sensor_write_reg(NT99141_REG_NOISE_SHARPNESS, high);
+    }
+    if (err == 0) {
+        err = sensor_write_reg(NT99141_REG_SHARPNESS_L, sharpness & 0xFF);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
+int32_t camera_sensor_get_sharpness(uint16_t *sharpness)
+{
+    uint8_t high;
+    uint8_t low;
+    int32_t err;
+
+    if (sharpness == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    err = sensor_read_reg(NT99141_REG_NOISE_SHARPNESS, &high);
+    if (err == 0) {
+        err = sensor_read_reg(NT99141_REG_SHARPNESS_L, &low);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    if (err == 0) {
+        *sharpness = (uint16_t)((high & NT99141_SHARPNESS_H) >> NT99141_SHARPNESS_H_SHIFT) << 8 | low;
+    }
+    return err;
+}
+
+int32_t camera_sensor_set_noise_reduction(bool enable)
+{
+    const int32_t err = sensor_check_nt99141();
+
+    if (err != 0) {
+        return err;
+    }
+    return sensor_write_masked(NT99141_REG_MODE_CONTROL_1, NT99141_NOISE_REDUCTION_EN,
+                               enable ? NT99141_NOISE_REDUCTION_EN : 0);
+}
+
+int32_t camera_sensor_get_noise_reduction(bool *enable)
+{
+    uint8_t bits;
+    int32_t err;
+
+    if (enable == NULL) {
+        return -EINVAL;
+    }
+    err = nt99141_get_field(NT99141_REG_MODE_CONTROL_1, NT99141_NOISE_REDUCTION_EN, 0, &bits);
+    if (err == 0) {
+        *enable = bits != 0;
+    }
+    return err;
+}
+
+int32_t camera_sensor_set_noise_reduction_strength(uint8_t strength)
+{
+    return nt99141_set_field(NT99141_REG_NOISE_SHARPNESS, NT99141_NOISE_STRENGTH, 0, strength, "strength");
+}
+
+int32_t camera_sensor_get_noise_reduction_strength(uint8_t *strength)
+{
+    return nt99141_get_field(NT99141_REG_NOISE_SHARPNESS, NT99141_NOISE_STRENGTH, 0, strength);
 }
 
 int32_t camera_sensor_set_max_frame_rate(uint16_t fps)

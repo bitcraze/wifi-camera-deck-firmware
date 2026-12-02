@@ -180,6 +180,12 @@ int32_t camera_sensor_set_color_matrix(const int16_t *matrix)
 }
 int32_t camera_sensor_get_saturation(uint8_t *value) { *value = 0x5Au; return stub("get_saturation"); }
 int32_t camera_sensor_set_saturation(uint8_t value) { s_set_arg = value; return stub("set_saturation"); }
+int32_t camera_sensor_get_sharpness(uint16_t *value) { *value = 0x1234u; return stub("get_sharpness"); }
+int32_t camera_sensor_set_sharpness(uint16_t value) { s_set_arg = value; return stub("set_sharpness"); }
+int32_t camera_sensor_get_noise_reduction(bool *enable) { *enable = true; return stub("get_noise_reduction"); }
+int32_t camera_sensor_set_noise_reduction(bool enable) { s_set_arg = enable; return stub("set_noise_reduction"); }
+int32_t camera_sensor_get_noise_reduction_strength(uint8_t *value) { *value = 0x5Au; return stub("get_noise_reduction_strength"); }
+int32_t camera_sensor_set_noise_reduction_strength(uint8_t value) { s_set_arg = value; return stub("set_noise_reduction_strength"); }
 
 /* The value each path is set to and read back: a bool true, the u8 0x5A, the u16
  * 0x1234, the u32 0x12345678, the 14 framing bytes or the 16 zone weights. The get
@@ -262,6 +268,11 @@ static const camera_path_t k_paths[] = {
     { "camera.color_matrix", APISERVICE_VALUE_TYPE_BYTES, k_matrix_bytes, sizeof(k_matrix_bytes), 0u,
       "get_color_matrix", "set_color_matrix" },
     { "camera.saturation", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au, "get_saturation", "set_saturation" },
+    { "camera.sharpness", APISERVICE_VALUE_TYPE_U16, k_u16, sizeof(k_u16), 0x1234u, "get_sharpness", "set_sharpness" },
+    { "camera.noise_reduction", APISERVICE_VALUE_TYPE_BOOL, k_bool, sizeof(k_bool), 1u, "get_noise_reduction",
+      "set_noise_reduction" },
+    { "camera.noise_reduction_strength", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au,
+      "get_noise_reduction_strength", "set_noise_reduction_strength" },
 };
 
 #define PATH_COUNT (sizeof(k_paths) / sizeof(k_paths[0]))

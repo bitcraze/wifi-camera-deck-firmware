@@ -111,6 +111,14 @@ int32_t                       camera_sensor_get_color_matrix(int16_t *matrix);
 /* Scales the color after the matrix: 128 leaves it as it is, 0 is gray. */
 int32_t                       camera_sensor_set_saturation(uint8_t saturation);
 int32_t                       camera_sensor_get_saturation(uint8_t *saturation);
+/* 0 gives the same picture as no sharpening. */
+int32_t                       camera_sensor_set_sharpness(uint16_t sharpness);
+int32_t                       camera_sensor_get_sharpness(uint16_t *sharpness);
+/* Strength 0 still smooths a little: only off leaves the pixels unfiltered. */
+int32_t                       camera_sensor_set_noise_reduction(bool enable);
+int32_t                       camera_sensor_get_noise_reduction(bool *enable);
+int32_t                       camera_sensor_set_noise_reduction_strength(uint8_t strength);
+int32_t                       camera_sensor_get_noise_reduction_strength(uint8_t *strength);
 
 /* Crop, skipping, binning and scaling are set together. -EINVAL if the sensor can't do it.
  * A manual exposure keeps its time, rounded to the rows of the new framing, so the exposure that

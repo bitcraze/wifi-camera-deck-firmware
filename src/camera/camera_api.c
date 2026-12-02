@@ -475,6 +475,42 @@ static uint8_t set_saturation(void *ctx, const apiservice_value_t *in)
     return set_result(camera_sensor_set_saturation(in->u8));
 }
 
+static uint8_t get_sharpness(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_sharpness(&out->u16));
+}
+
+static uint8_t set_sharpness(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_sharpness(in->u16));
+}
+
+static uint8_t get_noise_reduction(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_noise_reduction(&out->b));
+}
+
+static uint8_t set_noise_reduction(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_noise_reduction(in->b));
+}
+
+static uint8_t get_noise_reduction_strength(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_noise_reduction_strength(&out->u8));
+}
+
+static uint8_t set_noise_reduction_strength(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_noise_reduction_strength(in->u8));
+}
+
 APISERVICE_STATE_FN("camera.color", APISERVICE_VALUE_TYPE_BOOL, get_color, set_color);
 APISERVICE_STATE_FN("camera.framing", APISERVICE_VALUE_TYPE_BYTES, get_framing, set_framing);
 APISERVICE_STATE_FN("camera.mirror", APISERVICE_VALUE_TYPE_BOOL, get_mirror, set_mirror);
@@ -522,3 +558,7 @@ APISERVICE_STATE_FN("camera.auto_white_balance_scene_color", APISERVICE_VALUE_TY
                     get_auto_white_balance_scene_color, NULL);
 APISERVICE_STATE_FN("camera.color_matrix", APISERVICE_VALUE_TYPE_BYTES, get_color_matrix, set_color_matrix);
 APISERVICE_STATE_FN("camera.saturation", APISERVICE_VALUE_TYPE_U8, get_saturation, set_saturation);
+APISERVICE_STATE_FN("camera.sharpness", APISERVICE_VALUE_TYPE_U16, get_sharpness, set_sharpness);
+APISERVICE_STATE_FN("camera.noise_reduction", APISERVICE_VALUE_TYPE_BOOL, get_noise_reduction, set_noise_reduction);
+APISERVICE_STATE_FN("camera.noise_reduction_strength", APISERVICE_VALUE_TYPE_U8, get_noise_reduction_strength,
+                    set_noise_reduction_strength);
