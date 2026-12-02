@@ -8,6 +8,7 @@
 #include "camera_sensor.h"
 
 #define FRAMING_BYTES 14
+#define COLOR_MATRIX_BYTES (CAMERA_SENSOR_COLOR_MATRIX_COUNT * 2)
 
 /* The camera code gives the error detail where it rejects, so the mapping adds none.
  * -EAGAIN (busy) is only for a state that ends by itself, the camera starting: the same
@@ -415,6 +416,65 @@ static uint8_t set_auto_white_balance_max_brightness(void *ctx, const apiservice
     return set_result(camera_sensor_set_auto_white_balance_max_brightness(in->u8));
 }
 
+static uint8_t get_auto_white_balance_scene_color(const void *ctx, apiservice_value_t *out)
+{
+    /* Static: the handler copies the bytes after this function returns. */
+    static uint8_t s_rgb[CAMERA_SENSOR_COLOR_COUNT];
+
+    (void)ctx;
+    int32_t err = camera_sensor_get_auto_white_balance_scene_color(s_rgb);
+    if (err == 0) {
+        out->data = s_rgb;
+        out->len  = CAMERA_SENSOR_COLOR_COUNT;
+    }
+    return get_result(err);
+}
+
+static uint8_t get_color_matrix(const void *ctx, apiservice_value_t *out)
+{
+    /* Static: the handler copies the bytes after this function returns. */
+    static uint8_t s_matrix_bytes[COLOR_MATRIX_BYTES];
+    int16_t        matrix[CAMERA_SENSOR_COLOR_MATRIX_COUNT];
+
+    (void)ctx;
+    int32_t err = camera_sensor_get_color_matrix(matrix);
+    if (err == 0) {
+        for (size_t i = 0; i < CAMERA_SENSOR_COLOR_MATRIX_COUNT; i++) {
+            put_u16(&s_matrix_bytes[2 * i], (uint16_t)matrix[i]);
+        }
+        out->data = s_matrix_bytes;
+        out->len  = COLOR_MATRIX_BYTES;
+    }
+    return get_result(err);
+}
+
+static uint8_t set_color_matrix(void *ctx, const apiservice_value_t *in)
+{
+    int16_t matrix[CAMERA_SENSOR_COLOR_MATRIX_COUNT];
+
+    (void)ctx;
+    if (in->len != COLOR_MATRIX_BYTES) {
+        apiservice_error_detail("color matrix takes %u bytes, got %u", COLOR_MATRIX_BYTES, (unsigned)in->len);
+        return APISERVICE_ERROR_INVALID_VALUE;
+    }
+    for (size_t i = 0; i < CAMERA_SENSOR_COLOR_MATRIX_COUNT; i++) {
+        matrix[i] = (int16_t)take_u16(&in->data[2 * i]);
+    }
+    return set_result(camera_sensor_set_color_matrix(matrix));
+}
+
+static uint8_t get_saturation(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_sensor_get_saturation(&out->u8));
+}
+
+static uint8_t set_saturation(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_sensor_set_saturation(in->u8));
+}
+
 APISERVICE_STATE_FN("camera.color", APISERVICE_VALUE_TYPE_BOOL, get_color, set_color);
 APISERVICE_STATE_FN("camera.framing", APISERVICE_VALUE_TYPE_BYTES, get_framing, set_framing);
 APISERVICE_STATE_FN("camera.mirror", APISERVICE_VALUE_TYPE_BOOL, get_mirror, set_mirror);
@@ -458,3 +518,7 @@ APISERVICE_STATE_FN("camera.auto_white_balance_min_brightness", APISERVICE_VALUE
                     get_auto_white_balance_min_brightness, set_auto_white_balance_min_brightness);
 APISERVICE_STATE_FN("camera.auto_white_balance_max_brightness", APISERVICE_VALUE_TYPE_U8,
                     get_auto_white_balance_max_brightness, set_auto_white_balance_max_brightness);
+APISERVICE_STATE_FN("camera.auto_white_balance_scene_color", APISERVICE_VALUE_TYPE_BYTES,
+                    get_auto_white_balance_scene_color, NULL);
+APISERVICE_STATE_FN("camera.color_matrix", APISERVICE_VALUE_TYPE_BYTES, get_color_matrix, set_color_matrix);
+APISERVICE_STATE_FN("camera.saturation", APISERVICE_VALUE_TYPE_U8, get_saturation, set_saturation);

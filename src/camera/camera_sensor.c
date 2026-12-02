@@ -118,6 +118,7 @@
 #define NT99141_REG_WB_GAIN_R_H    0x3290
 #define NT99141_REG_WB_GAIN_B_H    0x3296
 #define NT99141_WB_GAIN_MAX        0x3FF
+#define NT99141_REG_AWB_SCENE_COLOR 0x3298
 #define NT99141_REG_AWB_CONTROL_0  0x329B
 #define NT99141_AWB_TOLERANCE      0xF0
 #define NT99141_AWB_TOLERANCE_SHIFT 4
@@ -127,6 +128,14 @@
 #define NT99141_REG_AWB_MAX_BRIGHTNESS 0x3257
 #define NT99141_REG_AWB_MIN_BRIGHTNESS 0x3258
 #define NT99141_AWB_MIN_BRIGHTNESS 0x1F
+
+/* Nine 11-bit signed values, each as a high and a low register. */
+#define NT99141_REG_COLOR_MATRIX   0x3302
+#define NT99141_COLOR_MATRIX_HIGH  0x07
+#define NT99141_COLOR_MATRIX_SIGN  0x400
+#define NT99141_COLOR_MATRIX_MIN   (-1024)
+#define NT99141_COLOR_MATRIX_MAX   1023
+#define NT99141_REG_SATURATION     0x32F3
 
 static struct qcc74x_device_s *i2c0;
 static struct image_sensor_config_s *s_sensor_config = NULL;
@@ -1206,6 +1215,95 @@ int32_t camera_sensor_set_auto_white_balance_max_brightness(uint8_t brightness)
 int32_t camera_sensor_get_auto_white_balance_max_brightness(uint8_t *brightness)
 {
     return nt99141_get_field(NT99141_REG_AWB_MAX_BRIGHTNESS, 0xFF, 0, brightness);
+}
+
+int32_t camera_sensor_get_auto_white_balance_scene_color(uint8_t *rgb)
+{
+    int32_t err;
+
+    if (rgb == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    for (size_t i = 0; i < CAMERA_SENSOR_COLOR_COUNT && err == 0; i++) {
+        err = sensor_read_reg(NT99141_REG_AWB_SCENE_COLOR + i, &rgb[i]);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
+int32_t camera_sensor_set_color_matrix(const int16_t *matrix)
+{
+    int32_t err;
+
+    if (matrix == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    for (size_t i = 0; i < CAMERA_SENSOR_COLOR_MATRIX_COUNT; i++) {
+        if (matrix[i] < NT99141_COLOR_MATRIX_MIN || matrix[i] > NT99141_COLOR_MATRIX_MAX) {
+            apiservice_error_detail("matrix values must be %d to %d", NT99141_COLOR_MATRIX_MIN,
+                                    NT99141_COLOR_MATRIX_MAX);
+            return -EINVAL;
+        }
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    for (size_t i = 0; i < CAMERA_SENSOR_COLOR_MATRIX_COUNT && err == 0; i++) {
+        const uint16_t value = (uint16_t)matrix[i];
+
+        err = sensor_write_reg(NT99141_REG_COLOR_MATRIX + 2 * i, (value >> 8) & NT99141_COLOR_MATRIX_HIGH);
+        if (err == 0) {
+            err = sensor_write_reg(NT99141_REG_COLOR_MATRIX + 2 * i + 1, value & 0xFF);
+        }
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
+int32_t camera_sensor_get_color_matrix(int16_t *matrix)
+{
+    uint8_t high;
+    uint8_t low;
+    int32_t err;
+
+    if (matrix == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    for (size_t i = 0; i < CAMERA_SENSOR_COLOR_MATRIX_COUNT && err == 0; i++) {
+        err = sensor_read_reg(NT99141_REG_COLOR_MATRIX + 2 * i, &high);
+        if (err == 0) {
+            err = sensor_read_reg(NT99141_REG_COLOR_MATRIX + 2 * i + 1, &low);
+        }
+        if (err == 0) {
+            const int16_t value = (int16_t)((high & NT99141_COLOR_MATRIX_HIGH) << 8 | low);
+
+            matrix[i] = value & NT99141_COLOR_MATRIX_SIGN ? value - 2 * NT99141_COLOR_MATRIX_SIGN : value;
+        }
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
+int32_t camera_sensor_set_saturation(uint8_t saturation)
+{
+    return nt99141_set_field(NT99141_REG_SATURATION, 0xFF, 0, saturation, "saturation");
+}
+
+int32_t camera_sensor_get_saturation(uint8_t *saturation)
+{
+    return nt99141_get_field(NT99141_REG_SATURATION, 0xFF, 0, saturation);
 }
 
 int32_t camera_sensor_set_max_frame_rate(uint16_t fps)

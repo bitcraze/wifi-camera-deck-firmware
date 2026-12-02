@@ -8,6 +8,8 @@
 struct image_sensor_config_s;
 
 #define CAMERA_SENSOR_ZONE_COUNT 16
+#define CAMERA_SENSOR_COLOR_COUNT 3
+#define CAMERA_SENSOR_COLOR_MATRIX_COUNT 9
 
 /* Relative to the upright picture. */
 typedef struct {
@@ -99,6 +101,16 @@ int32_t                       camera_sensor_set_auto_white_balance_min_brightnes
 int32_t                       camera_sensor_get_auto_white_balance_min_brightness(uint8_t *brightness);
 int32_t                       camera_sensor_set_auto_white_balance_max_brightness(uint8_t brightness);
 int32_t                       camera_sensor_get_auto_white_balance_max_brightness(uint8_t *brightness);
+/* The average red, green and blue that auto white balance steers by, before the white balance
+ * gains. The sensor keeps measuring while auto white balance is off. */
+int32_t                       camera_sensor_get_auto_white_balance_scene_color(uint8_t *rgb);
+/* Turns red, green and blue into brightness, blue difference and red difference: one row of
+ * three per output, 256 is 1. A difference row that does not add up to 0 tints gray. */
+int32_t                       camera_sensor_set_color_matrix(const int16_t *matrix);
+int32_t                       camera_sensor_get_color_matrix(int16_t *matrix);
+/* Scales the color after the matrix: 128 leaves it as it is, 0 is gray. */
+int32_t                       camera_sensor_set_saturation(uint8_t saturation);
+int32_t                       camera_sensor_get_saturation(uint8_t *saturation);
 
 /* Crop, skipping, binning and scaling are set together. -EINVAL if the sensor can't do it.
  * A manual exposure keeps its time, rounded to the rows of the new framing, so the exposure that
