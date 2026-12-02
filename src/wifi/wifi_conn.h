@@ -52,7 +52,7 @@ typedef struct {
     uint8_t password_len;
     uint8_t state;        // a wifi_conn_state_t
     uint8_t fail_reason;  // a wifi_conn_fail_reason_t
-    bool active;          // a join was asked for and not stopped
+    bool active;          // a join was asked for and not stopped; auto-reconnect is assumed on while set
     bool joined;          // the running attempt got CONNECTED
     uint32_t connected_ms;  // when the running attempt got CONNECTED
 } wifi_conn_t;

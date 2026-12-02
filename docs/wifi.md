@@ -20,7 +20,7 @@ network and does not join one. The credentials are kept in RAM only.
 | `wifi.password` | SET | string, 0 or 8 to 63 | Passphrase, write-only. Empty for an open network. A 64 hex digit PSK is not accepted. |
 | `wifi.connect` | CMD | no argument, answers OK | Join `wifi.ssid` with `wifi.password`, and keep rejoining after a loss |
 | `wifi.disconnect` | CMD | no argument, answers OK | Leave the network and stop rejoining |
-| `wifi.state` | GET, NOTIFY | u8 | 0 disconnected, 1 connecting, 2 connected, 3 got IP, 4 failed |
+| `wifi.state` | GET, NOTIFY | u8 | 0 disconnected, 1 connecting, 2 connected, 3 got IP, 4 failed, trying to reconnect |
 | `wifi.fail_reason` | GET, NOTIFY | u8 | Why the last join failed: 0 none, 1 AP not found, 2 authentication failed, 3 no IP address, 4 other |
 | `wifi.ip` | GET | bytes, 4 | IPv4 address |
 | `wifi.netmask` | GET | bytes, 4 | IPv4 netmask |
@@ -52,10 +52,11 @@ and `busy` while the WiFi has not started yet after power on.
 joins the network that is set now.
 
 The deck keeps rejoining after a failed join or a loss of the network, until
-`wifi.disconnect`. `wifi.state` follows the SDK events, so it goes between
-connecting and failed while the join fails. A wrong password is retried with
-growing pauses, an AP that is not found about every 7 s. Failed therefore does
-not mean that the deck has stopped trying, which is why the client invokes
+`wifi.disconnect`. `wifi.state` follows the SDK events, so it stays at failed
+while the deck retries a join that fails. A wrong password is retried with
+growing pauses, an AP that is not found about every 7 s. Failed means that the
+last join attempt failed and that the deck is trying to reconnect; the deck
+never stops trying on its own. This is why the client invokes
 `wifi.disconnect` when it gives up.
 
 ### State machine
@@ -106,7 +107,7 @@ stateDiagram-v2
     state "1 connecting" as CONNECTING
     state "2 connected" as CONNECTED
     state "3 got IP" as GOT_IP
-    state "4 failed" as FAILED
+    state "4 failed, trying to reconnect" as FAILED
 
     [*] --> DISCONNECTED
     DISCONNECTED --> CONNECTING: wifi.connect
@@ -118,7 +119,6 @@ stateDiagram-v2
         CONNECTED --> FAILED: ON_DISCONNECT, or no IP within 15 s
         GOT_IP --> CONNECTED: ON_LOST_IP
         GOT_IP --> FAILED: ON_DISCONNECT
-        FAILED --> CONNECTING: ON_CONNECTING (rejoin)
         FAILED --> CONNECTED: ON_CONNECTED
         FAILED --> GOT_IP: ON_GOT_IP (late address)
     }
@@ -128,7 +128,9 @@ stateDiagram-v2
 ```
 
 - `ON_DISCONNECT` with the status code 19 or 20 is a disconnect that the deck
-  asked for, and does not change the state, see [Fail reasons](#fail-reasons).
+  asked for, and is ignored while a join is active. It comes from
+  `wifi.connect` leaving the previous network, while the state already is
+  connecting for the new one.
 - The DHCP timeout starts on `ON_CONNECTED` and `ON_LOST_IP`, and is stopped
   when the state leaves connected.
 - An address that arrives after the DHCP timeout moves the state from failed
@@ -149,9 +151,6 @@ the `WLAN_FW_*` codes of `qcc74x_fw_api.h`):
 | 2 authentication failed | 7 `DEAUTH_BY_AP_WHEN_CONNECTION` before the join completed, 2, 8 and 17 |
 | 3 no IP address | Connected, but no IP address from DHCP within 15 s |
 | 4 other | Any other code |
-
-The codes 19 and 20 are a disconnect that the deck asked for, for example when
-it leaves one network for another, and are not a failure.
 
 ## Scan
 

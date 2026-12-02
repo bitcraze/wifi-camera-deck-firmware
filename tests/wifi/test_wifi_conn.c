@@ -381,16 +381,20 @@ static void test_begin_resets_fail_reason(void)
     CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_NONE);
 }
 
-static void test_retries_alternate_connecting_and_failed(void)
+static void test_retries_stay_failed(void)
 {
     init_with_network();
     wifi_conn_begin(&s_conn);
     wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_SCAN_NO_BSSID_AND_CHANNEL);
-    CHECK(wifi_conn_on_connecting(&s_conn) == WIFI_CONN_CHANGED_STATE);
-    CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTING);
-    /* The same reason again changes only the state. */
-    CHECK(wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_SCAN_NO_BSSID_AND_CHANNEL) ==
-          WIFI_CONN_CHANGED_STATE);
+    CHECK(wifi_conn_on_connecting(&s_conn) == 0);
+    CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_AP_NOT_FOUND);
+    /* The same reason again changes nothing. */
+    CHECK(wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_SCAN_NO_BSSID_AND_CHANNEL) == 0);
+    CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
+    /* A rejoin that succeeds leaves failed. */
+    CHECK(wifi_conn_on_connected(&s_conn, 0u) == WIFI_CONN_CHANGED_STATE);
+    CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTED);
 }
 
 static void test_end_disconnects_and_ignores_later_events(void)
@@ -712,7 +716,7 @@ int main(void)
     test_deauth_after_connected_is_other();
     test_user_disconnect_is_not_a_failure();
     test_begin_resets_fail_reason();
-    test_retries_alternate_connecting_and_failed();
+    test_retries_stay_failed();
     test_end_disconnects_and_ignores_later_events();
     test_end_keeps_fail_reason();
     test_dhcp_timeout();

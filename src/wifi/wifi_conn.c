@@ -107,6 +107,11 @@ uint8_t wifi_conn_on_connecting(wifi_conn_t *conn)
         return set_state(conn, WIFI_CONN_STATE_DISCONNECTED);
     }
     conn->joined = false;
+    /* Failed means trying to reconnect (auto-reconnect is assumed on while a
+     * join is active), so a rejoin keeps it. */
+    if (conn->state == WIFI_CONN_STATE_FAILED) {
+        return 0;
+    }
     return set_state(conn, WIFI_CONN_STATE_CONNECTING);
 }
 
@@ -150,8 +155,9 @@ uint8_t wifi_conn_on_disconnect(wifi_conn_t *conn, uint16_t status_code)
         status_code == WIFI_CONN_CODE_DISCONNECT_BY_USER_NO_DEAUTH) {
         return 0;
     }
-    /* Set before the state, so that a client that sees failed reads the
-     * reason of this failure. */
+    /* Assumes auto-reconnect is on while a join is active, so that failed
+     * means trying to reconnect. Set the reason before the state, so that a
+     * client that sees failed reads the reason of this failure. */
     uint8_t changed = set_fail_reason(conn, wifi_conn_fail_reason_of(status_code, conn->joined));
     conn->joined = false;
     return changed | set_state(conn, WIFI_CONN_STATE_FAILED);
@@ -163,6 +169,8 @@ uint8_t wifi_conn_check_dhcp_timeout(wifi_conn_t *conn, uint32_t now_ms)
         (uint32_t)(now_ms - conn->connected_ms) < WIFI_CONN_DHCP_TIMEOUT_MS) {
         return 0;
     }
+    /* Assumes auto-reconnect is on while a join is active, so that failed
+     * means trying to reconnect. */
     return set_fail_reason(conn, WIFI_CONN_FAIL_NO_IP) | set_state(conn, WIFI_CONN_STATE_FAILED);
 }
 
