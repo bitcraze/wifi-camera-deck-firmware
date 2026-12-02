@@ -23,7 +23,7 @@ the LEDs show the states below.
 | Connected with an IP address | Green, on |
 | Failed to join | Red, on |
 
-The WiFi states are those of `wifi.state`, see [WiFi connection](wifi-connection.md).
+The WiFi states are those of `wifi.state`, see [WiFi](wifi.md#state-machine).
 
 ## Orange: streaming
 

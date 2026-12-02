@@ -42,7 +42,7 @@ ip = scf.cf.wifi.connect()
 ```
 
 The credentials are kept in RAM only, so they are set again after every power
-on. See [WiFi connection](docs/wifi-connection.md) for the paths and the
+on. See [WiFi](docs/wifi.md) for the paths and the
 states.
 
 ## Building and flashing
