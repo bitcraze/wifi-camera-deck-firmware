@@ -39,16 +39,18 @@ failure is only reported on the console.
 
 | WiFi state | Orange |
 |---|---|
-| Disconnected (0) | Short flash every second (100 ms on, 900 ms off) |
-| Connecting (1), connected without an IP address (2), or failed, trying to reconnect (4) | Blinking (500 ms on, 500 ms off) |
-| Connected with an IP address (3) | On |
+| Idle (0) | Short flash every second (100 ms on, 900 ms off) |
+| Connecting (1), connected while the network is not up (2), or failed (3) | Blinking (500 ms on, 500 ms off) |
+| Connected (2), and the network up | On |
 
-The WiFi states are those of `wifi.state`, see [WiFi](wifi.md#state-machine).
+The WiFi states are those of `wifi.state`, see [WiFi](wifi.md#state), and the
+network is up when `network.ipv4.state` is 2, see [Network](network.md). In AP
+mode with a static or server address the network is up as soon as the AP is.
 
-Orange shows connecting while the deck tries to connect, and disconnected only
-when no join is active.
+Orange blinks while the deck tries to join, and shows idle only when no link
+is active.
 
-A wrong password is shown as connecting. The reason is reported on the console
+A wrong password is shown as failed: orange blinks and red/green is red. The reason is reported on the console
 and in `wifi.fail_reason`, see [Fail reasons](wifi.md#fail-reasons).
 
 ## Red/green: system
@@ -57,7 +59,7 @@ The first matching row applies:
 
 | System state | Red/green |
 |---|---|
-| Error, one of:<br>- WiFi is in state "failed, trying to reconnect" (4). Ends when the deck reconnects.<br>- No camera sensor was found at startup, for example the camera is not connected. Lasts until restart.<br>- The stream failed: the UDP socket could not be created or bound, or receiving the client registration failed. Lasts until restart. | Red, on |
+| Error, one of:<br>- WiFi is in state failed (3). In station mode the deck keeps trying, and it ends when the deck joins again. An AP that could not start is not retried.<br>- No camera sensor was found at startup, for example the camera is not connected. Lasts until restart.<br>- The stream failed: the UDP socket could not be created or bound, or receiving the client registration failed. Lasts until restart. | Red, on |
 | Streaming to a client | Green, on |
 | Ready to stream: the camera is capturing, the deck has an IP address and waits for a client | Green, blinking (500 ms on, 500 ms off) |
 | Not ready, for example the camera is not capturing yet or the deck has no IP address | Green, short flash every two seconds (100 ms on, 1900 ms off) |

@@ -1,263 +1,188 @@
 # WiFi
 
-The client sets the network that the camera deck joins, lets the deck join
-and leave it, and lets it scan for WiFi access points (APs), through the
-[API Service](protocol/common/apiservice.md).
+The deck implements the [`bitcraze.wifi`][contract] contract, version 0.1, at
+the namespace `wifi` of its endpoint `deck:bcCam`, through the
+[API Service](protocol/common/apiservice.md). The contract defines the paths,
+the states and the flows: the deck joins a network as a station, or runs an
+access point (AP) that other devices join. The address of the deck on the
+network belongs to [`bitcraze.network`](network.md).
 
-In crazyflie-lib-python, `cf.wifi` runs these flows: `set_credentials()`,
-`connect()`, `disconnect()`, `state()`, `ip_info()` and `scan()`.
+This page covers what the contract leaves to the device, and how the firmware
+implements it.
 
-## Connection
+[contract]: https://github.com/bitcraze/crazyflie-firmware/blob/master/docs/functional-areas/apiservice-contracts/wifi.md
 
-No credentials are built into the firmware: after power on the deck has no
-network and does not join one. The credentials are kept in RAM only.
+## Settings
 
-### Paths
+No network is built into the firmware: after power on the radio is idle and
+the deck is on no network. The Crazyflie replays the settings from its API
+storage each time the deck comes up. The deck keeps them in RAM only.
 
-| Path | Operation | Type | Meaning |
+The endpoint's `max_request` is 85 bytes, above the 81 bytes the contract
+needs for `SET wifi.password` with a 63-byte passphrase.
+
+## Station
+
+- A join scans all channels and picks the AP with the best signal
+  (`scan_mode` 1 of the SDK).
+- The deck keeps joining again until `wifi.disconnect`: a wrong password is
+  retried with growing pauses, an AP that is not found about every 7 s.
+- `wifi.rssi` is the signal of the last beacon of the AP joined.
+
+## Access point
+
+- `wifi.ap_channel` must be one of the channels of the board's country code,
+  read from the board file: "US", channels 1 to 11. `wifi.connect` answers
+  `command_rejected` with the detail `AP channel not allowed in this
+  country` otherwise.
+- The SDK takes the SSID of an AP as a C string: `wifi.connect` answers
+  `command_rejected` for an AP SSID with a NUL byte.
+- The AP is open with an empty password, WPA2-PSK otherwise. It takes at most
+  4 stations, the limit of the SDK (`CFG_STA_MAX`).
+- If the SDK refuses to start the AP, `wifi.connect` still answers `OK`, and
+  `wifi.state` goes to failed with `wifi.fail_reason` 3 (ap_start).
+- The deck does not use the SDK's DHCP server: the network module sets the
+  address of the AP and runs its own, see [Network](network.md).
+
+## State
+
+`wifi.state` follows the SDK events, `CODE_WIFI_ON_*` in `wifi_mgmr_ext.h`
+of the SDK:
+
+| Event | Code | Mode | Effect |
 |---|---|---|---|
-| `wifi.ssid` | GET, SET | bytes, 1 to 32 | Network to join. Empty until set. |
-| `wifi.password` | SET | string, 0 or 8 to 63 | Passphrase, write-only. Empty for an open network. A 64 hex digit PSK is not accepted. |
-| `wifi.connect` | CMD | no argument, answers OK | Join `wifi.ssid` with `wifi.password`, and keep rejoining after a loss |
-| `wifi.disconnect` | CMD | no argument, answers OK | Leave the network and stop rejoining |
-| `wifi.state` | GET, NOTIFY | u8 | 0 disconnected, 1 connecting, 2 connected, 3 got IP, 4 failed, trying to reconnect |
-| `wifi.fail_reason` | GET, NOTIFY | u8 | Why the last join failed: 0 none, 1 AP not found, 2 authentication failed, 3 no IP address, 4 other |
-| `wifi.ip` | GET | bytes, 4 | IPv4 address |
-| `wifi.netmask` | GET | bytes, 4 | IPv4 netmask |
-| `wifi.gateway` | GET | bytes, 4 | IPv4 gateway |
-| `wifi.dns` | GET | bytes, 4 | IPv4 DNS server |
+| `CODE_WIFI_ON_MGMR_DONE` | 2 | | The WiFi manager is ready; `wifi.connect` is accepted from then on, `busy` before |
+| `CODE_WIFI_ON_CONNECTED` | 4 | station | connected |
+| `CODE_WIFI_ON_DISCONNECT` | 5 | station | failed, with a status code, see [Fail reasons](#fail-reasons) |
+| `CODE_WIFI_ON_GOT_IP` | 7 | station | Passed to the network module |
+| `CODE_WIFI_ON_CONNECTING` | 8 | station | connecting; a rejoin after a failure stays failed |
+| `CODE_WIFI_ON_SCAN_DONE` | 9 | | A scan started by `wifi.scan` is done |
+| `CODE_WIFI_ON_AP_STARTED` | 11 | AP | connected |
+| `CODE_WIFI_ON_AP_STOPPED` | 12 | AP | failed, unless the deck stopped the AP itself |
+| `CODE_WIFI_ON_AP_STA_ADD` | 21 | AP | `wifi.ap_clients` up by one |
+| `CODE_WIFI_ON_AP_STA_DEL` | 22 | AP | `wifi.ap_clients` down by one |
+| `CODE_WIFI_ON_LOST_IP` | 26 | station | Passed to the network module |
 
-The SSID is bytes, like the SSID of a scan result, since an SSID is not
-guaranteed to be UTF-8. Any network found by a scan can then be joined.
-
-The address paths are in network byte order, the order of the dotted notation:
-192.168.1.5 is `C0 A8 01 05`. They are 0.0.0.0 while the deck has no address.
-
-`wifi.ssid` and `wifi.password` answer `invalid_value` for a value of the
-wrong length. `wifi.connect` answers `command_rejected` when no SSID is set,
-and `busy` while the WiFi has not started yet after power on.
-
-### Flow
-
-1. `SET wifi.ssid`, then `SET wifi.password`.
-2. Turn on NOTIFY forwarding for the deck endpoint, if the Crazyflie supports
-   it, and `CMD wifi.connect`. The deck answers OK once the join has started,
-   sets `wifi.state` to 1 (connecting) and `wifi.fail_reason` to 0.
-3. Wait for `wifi.state` 3 (got IP) or 4 (failed), from a NOTIFY or by
-   polling, with a timeout. On failed, read `wifi.fail_reason`.
-4. On failed or timeout, `CMD wifi.disconnect`, see below.
-5. `CMD wifi.disconnect` leaves the network. `wifi.state` goes to 0.
-
-`wifi.connect` while the deck is on a network, or joining one, leaves it and
-joins the network that is set now.
-
-The deck keeps rejoining after a failed join or a loss of the network, until
-`wifi.disconnect`. `wifi.state` follows the SDK events, so it stays at failed
-while the deck retries a join that fails. A wrong password is retried with
-growing pauses, an AP that is not found about every 7 s. Failed means that the
-last join attempt failed and that the deck is trying to reconnect; the deck
-never stops trying on its own. This is why the client invokes
-`wifi.disconnect` when it gives up.
-
-### State machine
-
-`wifi.state` changes on the commands `wifi.connect` and `wifi.disconnect`, on
-the SDK events `CODE_WIFI_ON_*`, and when the DHCP timeout runs out. Between
-`wifi.connect` and `wifi.disconnect` the join is active and the SDK rejoins on
-its own (auto-reconnect). While no join is active, every event leaves the
-state at disconnected.
-
-The SDK events, `CODE_WIFI_ON_*` in `wifi_mgmr_ext.h` of the SDK.
-
-| Event | Code | Sent by the SDK when |
-|---|---|---|
-| `CODE_WIFI_ON_INIT_DONE` | 1 | The WiFi firmware has started; the deck then initializes the WiFi manager |
-| `CODE_WIFI_ON_MGMR_DONE` | 2 | The WiFi manager is ready; `wifi.connect` is accepted from then on |
-| `CODE_WIFI_ON_CONNECTED` | 4 | The deck has joined the AP, before DHCP |
-| `CODE_WIFI_ON_DISCONNECT` | 5 | A join failed, or the network was left, with a status code |
-| `CODE_WIFI_ON_PRE_GOT_IP` | 6 | Before an IPv4 address is set (TBC) |
-| `CODE_WIFI_ON_GOT_IP` | 7 | DHCP gave an IPv4 address |
-| `CODE_WIFI_ON_CONNECTING` | 8 | A join attempt starts, also a rejoin by auto-reconnect (TBC) |
-| `CODE_WIFI_ON_SCAN_DONE` | 9 | A scan started by `wifi.scan` is done |
-| `CODE_WIFI_ON_SCAN_DONE_ONJOIN` | 10 | The scan of a join is done |
-| `CODE_WIFI_ON_AP_STARTED` | 11 | Access point mode started (TBC) |
-| `CODE_WIFI_ON_AP_STOPPED` | 12 | Access point mode stopped (TBC) |
-| `CODE_WIFI_ON_PROV_SSID` | 13 | Provisioning: SSID received (TBC) |
-| `CODE_WIFI_ON_PROV_BSSID` | 14 | Provisioning: BSSID received (TBC) |
-| `CODE_WIFI_ON_PROV_PASSWD` | 15 | Provisioning: password received (TBC) |
-| `CODE_WIFI_ON_PROV_CONNECT` | 16 | Provisioning: connect requested (TBC) |
-| `CODE_WIFI_ON_PROV_DISCONNECT` | 17 | Provisioning: disconnect requested (TBC) |
-| `CODE_WIFI_ON_PROV_SCAN_START` | 18 | Provisioning: scan requested (TBC) |
-| `CODE_WIFI_ON_PROV_STATE_GET` | 19 | Provisioning: state requested (TBC) |
-| `CODE_WIFI_ON_MGMR_DENOISE` | 20 | WiFi manager denoise (TBC) |
-| `CODE_WIFI_ON_AP_STA_ADD` | 21 | Access point mode: a station joined (TBC) |
-| `CODE_WIFI_ON_AP_STA_DEL` | 22 | Access point mode: a station left (TBC) |
-| `CODE_WIFI_ON_EMERGENCY_MAC` | 23 | Emergency MAC recovery (TBC) |
-| `CODE_WIFI_ON_EXIT_PS` | 24 | Power save left (TBC) |
-| `CODE_WIFI_ON_GOT_IP6` | 25 | An IPv6 address was set |
-| `CODE_WIFI_ON_LOST_IP` | 26 | The IPv4 address was lost, still joined |
-| `CODE_WIFI_ON_LOST_IP6` | 27 | An IPv6 address was lost |
-
-TBC: not confirmed in the SDK sources, the WiFi manager is a prebuilt library.
-The code 3 is not defined. 
+Events of the other mode, and events while the link is idle, do not change
+the state. The other codes are not used. The WiFi manager is a prebuilt
+library, so the events are known from its header and from tests on hardware.
 
 ```mermaid
 stateDiagram-v2
-    state "0 disconnected" as DISCONNECTED
+    state "0 idle" as IDLE
     state "1 connecting" as CONNECTING
     state "2 connected" as CONNECTED
-    state "3 got IP" as GOT_IP
-    state "4 failed, trying to reconnect" as FAILED
+    state "3 failed" as FAILED
 
-    [*] --> DISCONNECTED
-    DISCONNECTED --> CONNECTING: wifi.connect
+    [*] --> IDLE
+    IDLE --> CONNECTING: wifi.connect
 
-    state "Join active, auto-reconnect" as ACTIVE {
-        CONNECTING --> CONNECTED: ON_CONNECTED
-        CONNECTING --> FAILED: ON_DISCONNECT
-        CONNECTED --> GOT_IP: ON_GOT_IP
-        CONNECTED --> FAILED: ON_DISCONNECT, or no IP within 15 s
-        GOT_IP --> CONNECTED: ON_LOST_IP
-        GOT_IP --> FAILED: ON_DISCONNECT
-        FAILED --> CONNECTED: ON_CONNECTED
-        FAILED --> GOT_IP: ON_GOT_IP (late address)
+    state "Link active" as ACTIVE {
+        CONNECTING --> CONNECTED: ON_CONNECTED, ON_AP_STARTED
+        CONNECTING --> FAILED: ON_DISCONNECT, ON_AP_STOPPED, AP start refused
+        CONNECTED --> FAILED: ON_DISCONNECT, ON_AP_STOPPED
+        FAILED --> CONNECTED: ON_CONNECTED (station)
     }
 
-    ACTIVE --> CONNECTING: wifi.connect (join the new network)
-    ACTIVE --> DISCONNECTED: wifi.disconnect
+    ACTIVE --> CONNECTING: wifi.connect (apply the settings again)
+    ACTIVE --> IDLE: wifi.disconnect
 ```
 
+- Station: failed means that the last join failed and that the deck keeps
+  trying. A rejoin (`ON_CONNECTING`) leaves the state at failed, until the
+  join succeeds (`ON_CONNECTED`). A new failure updates `wifi.fail_reason`.
 - `ON_DISCONNECT` with the status code 19 or 20 is a disconnect that the deck
-  asked for, and is ignored while a join is active. It comes from
-  `wifi.connect` leaving the previous network, while the state already is
-  connecting for the new one.
-- The DHCP timeout starts on `ON_CONNECTED` and `ON_LOST_IP`, and is stopped
-  when the state leaves connected.
-- An address that arrives after the DHCP timeout moves the state from failed
-  to got IP, and sets `wifi.fail_reason` back to 0.
-- `wifi.fail_reason` is set on the transitions to failed, and cleared by
-  `wifi.connect` and `ON_GOT_IP`. It is kept through a rejoin, until one of
-  those.
+  asked for, for example when it leaves one network for another, and does not
+  change the state.
+- `ON_AP_STOPPED` after the deck stopped the AP, on `wifi.disconnect` or on a
+  `wifi.connect` that restarts the link, does not change the state either.
+  The event may come after the new link has started. Stops asked for that
+  gave no event are forgotten when a station link starts.
+- The SDK events do not say which link they belong to. An event of the old
+  link that is still queued when `wifi.connect` restarts the link applies to
+  the new one. For example an old `ON_AP_STARTED` can bring the network up
+  a little early, or an old `ON_DISCONNECT` can use up the expected one, so
+  that the leave shows the new link as failed until it joins. This needs
+  `wifi.connect` within milliseconds of a link event, and clears itself with
+  the next events of the new link.
+- The network module follows the link: it is brought up when the state enters
+  connected, and down when it leaves it.
+- `wifi.fail_reason` is set before the state goes to failed, and set back to
+  0 by `wifi.connect` and by a join after a failure.
 
-### Fail reasons
+## Fail reasons
 
-`wifi.fail_reason` is set before `wifi.state` goes to 4. The deck takes it from
-the SDK status code of the disconnect (`wifi_mgmr_sta_info_status_code_get()`,
-the `WLAN_FW_*` codes of `qcc74x_fw_api.h`):
+In station mode the deck takes the fail reason from the SDK status code of
+the disconnect (`wifi_mgmr_sta_info_status_code_get()`, the `WLAN_FW_*`
+codes of `qcc74x_fw_api.h`):
 
-| `fail_reason` | Status codes |
+| `fail_reason` | Station: status codes |
 |---|---|
-| 1 AP not found | 12 `SCAN_NO_BSSID_AND_CHANNEL` |
-| 2 authentication failed | 7 `DEAUTH_BY_AP_WHEN_CONNECTION` before the join completed, 2, 8 and 17 |
-| 3 no IP address | Connected, but no IP address from DHCP within 15 s |
+| 1 not_found | 12 `SCAN_NO_BSSID_AND_CHANNEL` |
+| 2 auth | 7 `DEAUTH_BY_AP_WHEN_CONNECTION` before the join completed, 2, 8 and 17 |
 | 4 other | Any other code |
+
+In AP mode: 3 (ap_start) when the SDK refuses the start or the AP stops
+before it has started, 4 (other) when it stops later.
 
 ## Scan
 
-The client can let the deck scan for APs and read the list of APs it found.
+- The list keeps at most 50 APs. A scan that has not finished after 10 s is
+  considered lost, and a new one may then be started.
+- The deck scans worse while the Crazyflie talks over the Crazyradio, since
+  both use the 2.4 GHz band: on hardware, with the radio on channel 57
+  (2457 MHz) and the network on WiFi channel 8, a scan found 0 or 1 APs over
+  the radio, and 3 to 5 over USB.
+- `cf.wifi.scan()` in crazyflie-lib-python runs the flow;
+  [`examples/apiservice/wifi_scan.py`](https://github.com/bitcraze/crazyflie-lib-python/tree/master/examples/apiservice/wifi_scan.py)
+  prints the APs.
 
-### Paths
+### Known issue: scan start refused during a join
 
-| Path | Operation | Type | Meaning |
-|---|---|---|---|
-| `wifi.scan` | CMD | no argument, answers OK | Start a scan. `busy` if a scan is running, or if the WiFi cannot start one now, see [Known issue](#known-issue-scan-start-rejected-during-a-join). |
-| `wifi.scan_state` | GET, NOTIFY | u8 | 0 idle, 1 scanning, 2 done, 3 failed |
-| `wifi.scan_count` | GET | u8 | Number of APs found by the last scan, 0 unless the scan is done |
-| `wifi.scan_result` | CMD | u8 index, answers bytes | One AP of the last scan, see below |
-
-`wifi.scan_result` answers `command_rejected` when no scan is done, and
-`invalid_value` when the index is not below `wifi.scan_count`.
-
-### Flow
-
-1. Turn on NOTIFY forwarding for the deck endpoint, if the Crazyflie supports
-   it.
-2. `CMD wifi.scan`. Send it again, after a short delay, while it answers
-   `busy`.
-3. Wait for a NOTIFY of `wifi.scan_state` that is not 1 (scanning). Poll
-   `wifi.scan_state` as well, since a NOTIFY may be lost.
-4. `GET wifi.scan_count`, then `CMD wifi.scan_result` with each index.
-
-The deck keeps the list of the last scan until a new scan is started, so the
-list does not change while the client reads it. Only APs seen during the last
-scan are in the list, at most 50. Hidden networks are included, with an empty
-SSID.
-
-A scan that has not finished after 10 seconds is considered lost, and a new
-scan may then be started.
-
-A scan is allowed while the deck is connected. The radio then leaves the
-channel of the network for a while, which may delay the camera stream.
-
-### Known issue: scan start rejected during a join
-
-While the deck is joining a network, after `wifi.connect` and until
-`wifi.disconnect`, auto-reconnect keeps trying to join it, and the WiFi supplicant then scans for that SSID about
-once a second. Each such scan takes up to a few seconds when the network is
-not in range. The SDK rejects `wifi_mgmr_sta_scan()` while one of them runs,
+While a station link is active, the WiFi supplicant scans for the network to
+join about once a second while it is not in range. Each such scan takes up to
+a few seconds. The SDK refuses `wifi_mgmr_sta_scan()` while one of them runs,
 and `wifi.scan` then answers `busy` with the detail `WiFi busy, try again`.
-On hardware, with a configured network that was not in range, 4 of 17 scan
-starts were rejected this way; three of them were retries, one second apart,
-during the same join scan of about 2.5 s. The other direction also happens: a join scan that
-starts during a `wifi.scan` fails (`CTRL-EVENT-SCAN-FAILED`) and is retried by
-the supplicant.
+On hardware, with a network that was not in range, 4 of 17 scan starts were
+refused this way; three of them were retries, one second apart, during the
+same join scan of about 2.5 s. The other direction also happens: a join scan
+that starts during a `wifi.scan` fails (`CTRL-EVENT-SCAN-FAILED`) and is
+retried by the supplicant.
 
-The current handling is that the client sends `wifi.scan` again while it
-answers `busy`, as `cf.wifi.scan()` in cflib does.
+The contract lets the device answer `busy` here, and the client sends
+`wifi.scan` again, as `cf.wifi.scan()` does.
 
 Alternatives, not implemented:
 
-- Pause auto-reconnect while scanning: stop it, and abort a pending join, when
+- Pause the rejoin while scanning: stop it, and abort a pending join, when
   `wifi.scan` arrives, and restore it when the scan is done. This avoids the
-  clash, but interferes with the connection handling, and a join in progress
-  is lost.
+  clash, but interferes with the link handling, and a join in progress is
+  lost.
 - Retry in the deck: let the deck retry `wifi_mgmr_sta_scan()` for a while
   before it answers, or keep the request pending and start the scan when the
   join scan is done. This hides the clash from the client, but blocks the API
   Service task or needs a pending state in the deck.
 - Use the scan results of the join: the supplicant's own scans only look for
-  the configured SSID, so they do not give a full list. Not usable as is.
-
-### Result encoding
-
-```text
-ssid_len:u8   0..32, 0 for a hidden network
-ssid:ssid_len bytes, not NUL-terminated, not necessarily UTF-8
-rssi:i8       dBm
-channel:u8
-auth:u8       0 open, 1 WEP, 2 WPA-PSK, 3 WPA2-PSK, 4 WPA/WPA2-PSK,
-              5 WPA-Enterprise, 6 WPA3-SAE, 7 WPA2-PSK/WPA3-SAE, 0xff unknown
-bssid:6 bytes
-```
-
-At most 42 bytes, so that the VALUE response fits in a 64-byte API Service
-message, which leaves room below the 85-byte Link MTU.
-
-### Example
-
-`cf.wifi.scan()` in crazyflie-lib-python runs the flow and returns the APs.
-[`examples/apiservice/wifi_scan.py`](https://github.com/bitcraze/crazyflie-lib-python/tree/master/examples/apiservice/wifi_scan.py)
-uses it and prints them.
-
-The WiFi of the deck scans worse while the Crazyflie is connected over the
-Crazyradio, since both use the 2.4 GHz band: on hardware, with the radio on
-channel 57 (2457 MHz) and the network on WiFi channel 8, a scan found 0 or 1
-APs over the radio, and 3 to 5 over USB.
+  the configured SSID, so they do not give a full list.
 
 ## Implementation
 
-- `src/wifi/wifi_conn.c`: the credentials, the state and the fail reason,
-  free of SDK dependencies. Host tested by `tests/wifi/test_wifi_conn.c`, run
-  with `just test-wifi`.
-- `src/wifi/wifi.c`: the SDK calls, and the SDK events. The SDK calls
-  `wifi_event_handler()` in the timer task with the scheduler suspended, so the
-  handler reads the status code and queues the state update, without
-  blocking, to the WiFi event task (`wifi_evt`), where it may take the lock.
-  The task also collects the scan results and handles the DHCP timeout,
-  whose timer only queues it. It sleeps on the queue between events, at a
-  priority below the SDK's WiFi task, so that the work stays out of the timer
-  task, which runs above all other tasks.
+- `src/wifi/wifi_conn.c`: the settings, the link state, the fail reason and
+  the AP station count, and the SDK calls that start and stop the link. The
+  state logic is free of SDK dependencies; the whole unit is host tested by
+  `tests/wifi/test_wifi_conn.c` with fakes of the SDK, run with
+  `just test-wifi`.
+- `src/wifi/wifi_scan.c`: the scan list, host tested by
+  `tests/wifi/test_wifi_scan.c`.
+- `src/wifi/wifi.c`: the SDK events and the status getters. The SDK calls
+  `wifi_event_handler()` in the timer task with the scheduler suspended, so
+  the handler reads the status code and queues the event, without blocking,
+  to the WiFi event task (`wifi_evt`), where it may take the locks. The task
+  also collects the scan results. It sleeps on the queue between events, at
+  a priority below the SDK's WiFi task, so that the work stays out of the
+  timer task, which runs above all other tasks.
 - `src/wifi/wifi_api.c`: the paths.
 
-The join uses a full scan (`scan_mode` 1), so that the AP with the best signal
-is picked, DHCP, and the country code of the board file.
+A station is started without the SDK's DHCP client (`use_dhcp` 0), and an AP
+without the SDK's DHCP server (`use_dhcpd` false): the network module runs
+both, see [Network](network.md#implementation).

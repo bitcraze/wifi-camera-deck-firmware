@@ -11,8 +11,8 @@ Camera Deck.
 - The only supported Active Link Version is `1`.
 - The Camera Deck requires and selects a Link MTU of 85 bytes, which is
   sufficient for Link Management and every service advertised by this profile.
-  85 bytes fit the longest API Service request, a SET of `wifi.password` with
-  a 63-byte passphrase (81 bytes).
+  85 bytes fit the longest API Service request, a SET of `network.hostname`
+  with a 63-byte hostname (84 bytes).
 - An establishment offer with no common version is rejected before considering
   its MTU. An offer for v1 below 85 bytes is rejected as `MTU_TOO_SMALL`.
 

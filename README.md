@@ -32,18 +32,15 @@ The default `just` target prints the available development commands.
 
 ## WiFi network
 
-No WiFi credentials are built into the firmware. After power on the deck has
-no network and does not join one. A client sets the network and joins it
-through the API Service, for example with `cf.wifi` in cflib:
+No WiFi network is built into the firmware. After power on the radio is idle
+and the deck is on no network. A client writes the settings through the API
+Service, over USB, then runs `wifi.connect`: the deck joins a network as a
+station, or runs its own access point. The Crazyflie keeps these steps in its
+API storage and replays them each time the deck comes up, so the deck gets
+that Crazyflie's network. The deck keeps the settings in RAM only.
 
-```python
-scf.cf.wifi.set_credentials('your-ssid', 'your-password')
-ip = scf.cf.wifi.connect()
-```
-
-The credentials are kept in RAM only, so they are set again after every power
-on. See [WiFi](docs/wifi.md) for the paths and the
-states.
+See [WiFi](docs/wifi.md) and [Network](docs/network.md) for what the deck
+implements of the `bitcraze.wifi` and `bitcraze.network` contracts.
 
 ## Building and flashing
 
@@ -81,7 +78,8 @@ Replace the URI with the address of your Crazyflie. This flashes via radio, whic
 
 ## LEDs
 
-The red/green LED shows the WiFi connection and the orange LED shows streaming.
+The red/green LED shows the WiFi link and the network, and the orange LED
+shows streaming.
 See [LEDs](docs/leds.md) for the patterns.
 
 ## Trouble shooting

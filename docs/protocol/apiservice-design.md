@@ -2310,15 +2310,15 @@ computed.
 Example: A computed value that can only be read. The set function is `NULL`:
 
 ```c
-static uint8_t get_wifi_connected(const void *ctx, apiservice_value_t *out)
+static uint8_t get_network_ready(const void *ctx, apiservice_value_t *out)
 {
     (void)ctx;
-    out->b = wifi_get_connected();
+    out->b = network_get_ready();
     return 0;
 }
 
-APISERVICE_STATE_FN("wifi.connected", APISERVICE_VALUE_TYPE_BOOL,
-           get_wifi_connected, NULL);
+APISERVICE_STATE_FN("example.network_ready", APISERVICE_VALUE_TYPE_BOOL,
+           get_network_ready, NULL);
 ```
 
 Example: A value where the set function checks the new value and then acts on it:
@@ -2351,7 +2351,7 @@ APISERVICE_STATE_FN("led.ap_blink_period_ms", APISERVICE_VALUE_TYPE_U16,
            get_ap_blink_period, set_ap_blink_period);
 ```
 
-`wifi_get_connected()` and `led_set_blink()` are existing functions in the
+`network_get_ready()` and `led_set_blink()` are existing functions in the
 firmware. The two paths are examples and are not registered in version `0.0`.
 
 #### Guidelines for implementing get and set functions

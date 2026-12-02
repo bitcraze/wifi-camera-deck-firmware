@@ -21,8 +21,9 @@ Normal start-up and streaming:
 [   0.013] SYS    QCC743 rev 1, RAM 280 KB, PSRAM 4096 KB
 [   0.410] CAM    Camera sensor OV3660, 640x480, quality 50
 [   0.502] WIFI   Connecting to "LabNet"
-[   2.871] WIFI   Connected, channel 6, signal -58 dBm, IP 192.168.1.42
-[   2.880] NET    Reachable as cameradeck-3.local
+[   2.871] WIFI   Connected to "LabNet"
+[   2.874] NET    IPv4 address 192.168.1.42/24, gateway 192.168.1.1
+[   2.880] NET    Reachable as bccam-1a2b3c.local
 [   2.881] STREAM Waiting for a client
 [  15.204] STREAM Streaming to 192.168.1.10
 [  20.000] API    Quality changed from 50 to 70
@@ -35,7 +36,7 @@ Problems:
 [   0.402] CAM    ERROR Camera sensor not detected
 [   4.113] WIFI   ERROR Authentication failed for "LabNet"
 [  31.870] WIFI   WARN  Disconnected (access point not found)
-[  31.871] STREAM Paused, WiFi disconnected
+[  31.871] STREAM Paused, network down
 [ 140.531] STREAM WARN  Low frame rate: 8 fps, signal -82 dBm
 [ 140.532] STREAM WARN  412 of 9000 packets not sent in the last 60 s
 ```
@@ -56,7 +57,7 @@ Each line has the same structure:
   | --- | --- |
   | `SYS` | The deck itself: chip, memory |
   | `CAM` | The camera sensor and its settings |
-  | `WIFI` | The WiFi connection |
+  | `WIFI` | The WiFi link: station or access point |
   | `NET` | How the deck can be reached on the network |
   | `STREAM` | Streaming to a client |
   | `API` | Changes made through the API Service |
