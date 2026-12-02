@@ -133,3 +133,26 @@ static uint8_t cmd(const apiservice_value_t *arg, apiservice_value_t *out)
 { (void)arg; (void)out; return 0; }
 static apiservice_cmd_fn_t const s_fn = cmd;
 APISERVICE_CMD("a.cmd", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE, s_fn);'
+
+expect_compiles contract_valid '
+APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 0, 1, APISERVICE_TRUSTED_WRITE);
+APISERVICE_CONTRACT("camera", "bitcraze.camera", 255, 255, 0);'
+
+expect_error contract_empty_namespace "API Service contract namespace is empty" '
+APISERVICE_CONTRACT("", "bitcraze.wifi", 0, 1, 0);'
+
+expect_error contract_empty_id "API Service contract ID is empty" '
+APISERVICE_CONTRACT("wifi", "", 0, 1, 0);'
+
+# 85 bytes: 4 of header, then 1 + 13 + 1 + 63 + 3 = 81 fit, one more does not.
+expect_compiles contract_longest '
+APISERVICE_CONTRACT("abcdefghijklm", "a23456789.123456789.123456789.123456789.123456789.123456789.123", 0, 1, 0);'
+
+expect_error contract_too_long "API Service contract entry does not fit one response" '
+APISERVICE_CONTRACT("abcdefghijklmn", "a23456789.123456789.123456789.123456789.123456789.123456789.123", 0, 1, 0);'
+
+expect_error contract_version "API Service contract version is not two u8" '
+APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 256, 1, 0);'
+
+expect_error contract_reserved_flag "API Service contract flags have a reserved bit set" '
+APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 0, 1, 0x02u);'

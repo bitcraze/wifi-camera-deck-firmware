@@ -56,12 +56,12 @@ project(camera_deck_firmware)
 # If it fails, no image is produced.
 # src/main.c is compiled into the ELF target and not into libapp.a, so the
 # object files of the ELF target are checked too.
-# 24 is sizeof(apiservice_state_entry_t) and 16 is
-# sizeof(apiservice_cmd_entry_t), checked by _Static_asserts in
+# 24 is sizeof(apiservice_state_entry_t), 16 is sizeof(apiservice_cmd_entry_t)
+# and 20 is sizeof(apiservice_contract_entry_t), checked by _Static_asserts in
 # src/apiservice/apiservice_registry.c.
 add_custom_command(TARGET ${proj_name}.elf PRE_LINK
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-apiservice-paths.sh
-            ${CROSS_COMPILE}readelf 24 16 $<TARGET_FILE:app>
+            ${CROSS_COMPILE}readelf 24 16 20 $<TARGET_FILE:app>
             $<TARGET_OBJECTS:${proj_name}.elf>
     COMMENT "Checking API Service paths"
     VERBATIM

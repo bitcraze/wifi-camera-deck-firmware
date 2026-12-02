@@ -25,3 +25,6 @@
 #define APISERVICE_ERROR_COMMAND_REJECTED 0x07u
 #define APISERVICE_ERROR_BUSY 0x08u
 #define APISERVICE_ERROR_INTERNAL_ERROR 0x09u
+/* Produced by the Initiator for a link that may not make the request. The
+ * deck never sends it. */
+#define APISERVICE_ERROR_ACCESS_DENIED 0x0au

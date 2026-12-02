@@ -5,8 +5,9 @@
 
 /* The entries of the entry tables. A state entry is a path with what can be
  * done with it: GET, SET and NOTIFY. A command entry is a path that is
- * invoked with CMD. The registration macros create the entries, the registry
- * finds them and the handlers call their functions. */
+ * invoked with CMD. A contract entry says which contract the paths under one
+ * namespace implement. The registration macros create the entries, the
+ * registry finds them and the handlers call their functions. */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -44,3 +45,16 @@ typedef struct {
     uint8_t result_type;            // APISERVICE_CMD_NONE if the answer is OK
     apiservice_cmd_fn_t cmd_fn;
 } apiservice_cmd_entry_t;
+
+/* The contract (Schema Module) that the paths under the namespace ns
+ * implement: the paths whose first segment is ns. meta.schema_module lists
+ * it. */
+typedef struct {
+    const char *ns;
+    size_t ns_len;
+    const char *id;
+    size_t id_len;
+    uint8_t major;
+    uint8_t minor;
+    uint8_t flags;                  // APISERVICE_TRUSTED_WRITE or 0
+} apiservice_contract_entry_t;

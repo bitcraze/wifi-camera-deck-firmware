@@ -55,7 +55,7 @@ static bool is_segment_body(uint8_t ch)
  *
  * The encoding is one length byte followed by that many path bytes. The
  * path must be one or more dot-separated segments, each starting with
- * [A-Za-z0-9] and continuing with [A-Za-z0-9_] (e.g. "meta.schema_modules").
+ * [A-Za-z0-9] and continuing with [A-Za-z0-9_] (e.g. "meta.schema_module_count").
  *
  * @param message     Buffer holding the encoded message.
  * @param message_len Total length of message in bytes.
@@ -1042,6 +1042,8 @@ extern const apiservice_state_entry_t g_apiservice_state_start[];
 extern const apiservice_state_entry_t g_apiservice_state_end[];
 extern const apiservice_cmd_entry_t g_apiservice_cmd_start[];
 extern const apiservice_cmd_entry_t g_apiservice_cmd_end[];
+extern const apiservice_contract_entry_t g_apiservice_contract_start[];
+extern const apiservice_contract_entry_t g_apiservice_contract_end[];
 
 int32_t apiservice_init(void)
 {
@@ -1049,7 +1051,9 @@ int32_t apiservice_init(void)
         g_apiservice_state_start,
         (size_t)(g_apiservice_state_end - g_apiservice_state_start),
         g_apiservice_cmd_start,
-        (size_t)(g_apiservice_cmd_end - g_apiservice_cmd_start));
+        (size_t)(g_apiservice_cmd_end - g_apiservice_cmd_start),
+        g_apiservice_contract_start,
+        (size_t)(g_apiservice_contract_end - g_apiservice_contract_start));
     apiservice_notify_reset();
 
     if (xTaskCreate(apiservice_task,

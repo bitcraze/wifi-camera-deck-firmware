@@ -39,20 +39,23 @@ static void test_protocol_constants_match_wire_values(void) {
     TEST_ASSERT_EQ_INT(0x06, APISERVICE_ERROR_OPERATION_NOT_SUPPORTED);
     TEST_ASSERT_EQ_INT(0x08, APISERVICE_ERROR_BUSY);
     TEST_ASSERT_EQ_INT(0x09, APISERVICE_ERROR_INTERNAL_ERROR);
+    TEST_ASSERT_EQ_INT(0x0a, APISERVICE_ERROR_ACCESS_DENIED);
+    TEST_ASSERT_EQ_INT(0x01, APISERVICE_TRUSTED_WRITE);
     TEST_ASSERT_EQ_INT(0x21, APISERVICE_VALUE_TYPE_BYTES);
     TEST_ASSERT_EQ_INT(0u, APISERVICE_VERSION_MAJOR);
     TEST_ASSERT_EQ_INT(0u, APISERVICE_VERSION_MINOR);
     TEST_ASSERT_EQ_INT(1u, APISERVICE_RX_CREDIT);
 }
 
-static void test_get_schema_modules_returns_empty_table_bytes_value(void) {
+static void test_get_schema_module_count_returns_u8_value(void) {
     const uint8_t request[] = {
-        APISERVICE_OP_GET, 0x2a, 0x13,
+        APISERVICE_OP_GET, 0x2a, 0x18,
         'm', 'e', 't', 'a', '.', 's', 'c', 'h', 'e', 'm', 'a',
-        '_', 'm', 'o', 'd', 'u', 'l', 'e', 's',
+        '_', 'm', 'o', 'd', 'u', 'l', 'e', '_', 'c', 'o', 'u', 'n', 't',
     };
     const uint8_t expected[] = {
-        APISERVICE_OP_VALUE, 0x2a, APISERVICE_VALUE_TYPE_BYTES, 0x01, 0x00,
+        APISERVICE_OP_VALUE, 0x2a, APISERVICE_VALUE_TYPE_U8, 0x01,
+        (uint8_t)apiservice_test_contract_table_count,
     };
 
     assert_apiservice_response(request, sizeof(request), expected, sizeof(expected));
@@ -250,7 +253,7 @@ static void test_no_table_answers_unknown_path(void) {
     const uint8_t one = 1u;
     uint8_t request[64];
 
-    expect_get_error(0x01, "meta.schema_modules",
+    expect_get_error(0x01, "meta.schema_module_count",
                      APISERVICE_ERROR_UNKNOWN_PATH);
     expect_get_error(0x02, "test.u8_rw", APISERVICE_ERROR_UNKNOWN_PATH);
     expect_set_error(0x03, "test.u8_rw", APISERVICE_VALUE_TYPE_U8, &one, 1u,
@@ -496,7 +499,7 @@ static void test_set_read_only_path_is_not_supported(void) {
     expect_set_error(0x58, "test.u8_r", APISERVICE_VALUE_TYPE_U16,
                      (const uint8_t[]){ 99, 0 }, 2u,
                      APISERVICE_ERROR_OPERATION_NOT_SUPPORTED);
-    expect_set_error(0x59, "meta.schema_modules", APISERVICE_VALUE_TYPE_BYTES,
+    expect_set_error(0x59, "meta.schema_module_count", APISERVICE_VALUE_TYPE_U8,
                      (const uint8_t[]){ 0 }, 1u,
                      APISERVICE_ERROR_OPERATION_NOT_SUPPORTED);
 }
@@ -1005,7 +1008,8 @@ static const apiservice_cmd_entry_t s_null_cmd_table[] = {
 
 static void use_null_table(void) {
     apiservice_test_reset();
-    apiservice_init_registry(s_null_state_table, 1u, s_null_cmd_table, 1u);
+    apiservice_init_registry(s_null_state_table, 1u, s_null_cmd_table, 1u,
+                             NULL, 0u);
     apiservice_notify_reset();
     s_null_set_calls = 0u;
     s_null_cmd_calls = 0u;
@@ -1808,13 +1812,76 @@ static void test_error_detail_with_invalid_utf8_is_empty(void) {
     apiservice_error_detail_end();
 }
 
+/* meta.schema_module lists the contract entry table by index: namespace,
+ * ID, version and flags. */
+static void test_meta_schema_module_lists_the_contracts(void) {
+    uint8_t request[64];
+    uint8_t index = 0u;
+    static const uint8_t debug_entry[] = {
+        5u, 'd', 'e', 'b', 'u', 'g',
+        10u, 't', 'e', 's', 't', '.', 'd', 'e', 'b', 'u', 'g',
+        2u, 0u, 0u,
+    };
+    static const uint8_t test_entry[] = {
+        4u, 't', 'e', 's', 't',
+        13u, 'b', 'i', 't', 'c', 'r', 'a', 'z', 'e', '.', 't', 'e', 's', 't',
+        0u, 1u, APISERVICE_TRUSTED_WRITE,
+    };
+    uint8_t expected[64] = { APISERVICE_OP_VALUE, 0x61,
+                             APISERVICE_VALUE_TYPE_BYTES, sizeof(debug_entry) };
+
+    memcpy(&expected[4], debug_entry, sizeof(debug_entry));
+    assert_apiservice_response(
+        request, make_cmd_arg(request, 0x61, "meta.schema_module",
+                              APISERVICE_VALUE_TYPE_U8, &index, 1u),
+        expected, (uint16_t)(4u + sizeof(debug_entry)));
+
+    index = 1u;
+    expected[1] = 0x62;
+    expected[3] = sizeof(test_entry);
+    memcpy(&expected[4], test_entry, sizeof(test_entry));
+    assert_apiservice_response(
+        request, make_cmd_arg(request, 0x62, "meta.schema_module",
+                              APISERVICE_VALUE_TYPE_U8, &index, 1u),
+        expected, (uint16_t)(4u + sizeof(test_entry)));
+
+    /* Past the end, and with the wrong argument type. */
+    index = 2u;
+    expect_error_detail(request,
+                        make_cmd_arg(request, 0x63, "meta.schema_module",
+                                     APISERVICE_VALUE_TYPE_U8, &index, 1u),
+                        APISERVICE_ERROR_INVALID_VALUE, "index out of range");
+    expect_error_detail(request, make_cmd(request, 0x64, "meta.schema_module"),
+                        APISERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
+                        "expected u8, got none");
+}
+
+/* With no contract, the count is 0 and every index is out of range. */
+static void test_meta_without_contracts(void) {
+    uint8_t request[64];
+    const uint8_t zero = 0u;
+
+    apiservice_init_registry(apiservice_test_table, apiservice_test_table_count,
+                             apiservice_test_cmd_table,
+                             apiservice_test_cmd_table_count, NULL, 5u);
+    expect_get_value(0x65, "meta.schema_module_count", APISERVICE_VALUE_TYPE_U8,
+                     &zero, 1u);
+    expect_error_detail(request,
+                        make_cmd_arg(request, 0x66, "meta.schema_module",
+                                     APISERVICE_VALUE_TYPE_U8, &zero, 1u),
+                        APISERVICE_ERROR_INVALID_VALUE, "index out of range");
+    apiservice_test_use_table();
+}
+
 int main(void) {
     /* Must run first: the registry has not been given a table yet. */
     test_no_table_answers_unknown_path();
 
     apiservice_test_use_table();
     test_protocol_constants_match_wire_values();
-    test_get_schema_modules_returns_empty_table_bytes_value();
+    test_get_schema_module_count_returns_u8_value();
+    test_meta_schema_module_lists_the_contracts();
+    test_meta_without_contracts();
     test_get_unknown_path_returns_unknown_path_error();
     test_get_upper_case_path_is_valid_path_syntax();
     test_set_path_returns_unknown_path_error_without_apiservice_schema();
@@ -1895,7 +1962,7 @@ int main(void) {
     test_error_detail_with_invalid_utf8_is_empty();
 
     /* An empty table again answers unknown_path. */
-    apiservice_init_registry(NULL, 0u, NULL, 0u);
+    apiservice_init_registry(NULL, 0u, NULL, 0u, NULL, 0u);
     test_no_table_answers_unknown_path();
     return 0;
 }

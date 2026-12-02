@@ -7,9 +7,10 @@ functions that a path refers to.
 This document decides the implementation of the files in
 [src/apiservice/](../../src/apiservice/). Make sure code and document are in sync.
 
-Schema Modules are out of scope for now. The only exception is that
-`meta.schema_modules` is provided and returns an empty table, see
-[The `meta.schema_modules` entry](#the-metaschema_modules-entry).
+Each contract (Schema Module) that the deck implements is declared next to
+its paths with `APISERVICE_CONTRACT`, and listed to the client by
+`meta.schema_module_count` and `meta.schema_module`, see
+[Contract entries](#contract-entries).
 
 The deck sends `NOTIFY` messages, see [Notification design](#notification-design).
 `NOTIFY` is not part of version `0.0` of the
@@ -149,12 +150,12 @@ The units of [src/apiservice/](../../src/apiservice/):
 
 | Unit | Content |
 | --- | --- |
-| `apiservice` | The header is the public interface: the constants `APISERVICE_CONTRACT_ID`, `APISERVICE_CONTRACT_ID_LEN`, `APISERVICE_VERSION_MAJOR`, `APISERVICE_VERSION_MINOR`, `APISERVICE_RX_CREDIT` and `APISERVICE_MAX_MESSAGE_BYTES`, the seven registration macros, `apiservice_init()`, `apiservice_response_handler_t`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_handle_request_message()`, `apiservice_error_detail()`, `apiservice_notify()`, `apiservice_notify_handler_t`, `apiservice_set_notify_handler()` and `apiservice_notify_handler_ready()`. At its end, the header has what the registration macros expand to: the entry macros `APISERVICE_STATE_ENTRY` and `APISERVICE_CMD_ENTRY`, the `_Generic` tables, `apiservice_range_t`, `apiservice_buffer_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables and the string and bytes macros refer to. The source file has [message parsing](#api-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), the [CMD handler](#cmd-handler), `apiservice_init()`, which gives the state entry table and the command entry table of the linker script to the registry, clears the notification flags and creates the API Service task, and [the API Service task](#the-api-service-task): `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_set_notify_handler()`, `apiservice_notify_handler_ready()`, the request buffer, the `NOTIFY` message buffer and the task that calls `apiservice_handle_request_message()`, hands the response to the response handler and then hands pending `NOTIFY` messages to the notify handler. It also has `apiservice_error_detail()`, which passes the text on to `apiservice_error_detail_vset()` in `apiservice_error`, `apiservice_notify()`, which sets the flag with `apiservice_notify_set()` in `apiservice_notify` and wakes the task, and the get and set functions for variables. It and `apiservice_notify` are the units of the component that use FreeRTOS: this unit for the task and for critical sections around variables that cannot be copied in one access (the 64-bit, string and bytes functions, see [Locking](#locking)), `apiservice_notify` for critical sections around the flags. |
+| `apiservice` | The header is the public interface: the constants `APISERVICE_CONTRACT_ID`, `APISERVICE_CONTRACT_ID_LEN`, `APISERVICE_VERSION_MAJOR`, `APISERVICE_VERSION_MINOR`, `APISERVICE_RX_CREDIT` and `APISERVICE_MAX_MESSAGE_BYTES`, the seven registration macros of paths, `APISERVICE_TRUSTED_WRITE` and `APISERVICE_CONTRACT`, `apiservice_init()`, `apiservice_response_handler_t`, `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_handle_request_message()`, `apiservice_error_detail()`, `apiservice_notify()`, `apiservice_notify_handler_t`, `apiservice_set_notify_handler()` and `apiservice_notify_handler_ready()`. At its end, the header has what the registration macros expand to: the entry macros `APISERVICE_STATE_ENTRY`, `APISERVICE_CMD_ENTRY` and `APISERVICE_CONTRACT_ENTRY`, the `_Generic` tables, `apiservice_range_t`, `apiservice_buffer_t` and the [get and set functions for variables](#get-and-set-functions-for-variables), which the `_Generic` tables and the string and bytes macros refer to. The source file has [message parsing](#api-service-message-parsing), the [GET handler](#get-handler), the [SET handler](#set-handler), the [CMD handler](#cmd-handler), `apiservice_init()`, which gives the state entry table, the command entry table and the contract entry table of the linker script to the registry, clears the notification flags and creates the API Service task, and [the API Service task](#the-api-service-task): `apiservice_set_response_handler()`, `apiservice_submit_request()`, `apiservice_set_notify_handler()`, `apiservice_notify_handler_ready()`, the request buffer, the `NOTIFY` message buffer and the task that calls `apiservice_handle_request_message()`, hands the response to the response handler and then hands pending `NOTIFY` messages to the notify handler. It also has `apiservice_error_detail()`, which passes the text on to `apiservice_error_detail_vset()` in `apiservice_error`, `apiservice_notify()`, which sets the flag with `apiservice_notify_set()` in `apiservice_notify` and wakes the task, and the get and set functions for variables. It and `apiservice_notify` are the units of the component that use FreeRTOS: this unit for the task and for critical sections around variables that cannot be copied in one access (the 64-bit, string and bytes functions, see [Locking](#locking)), `apiservice_notify` for critical sections around the flags. |
 | `apiservice_protocol` | Header only. The operation codes and error codes of the [API Service protocol](common/apiservice.md), which is their source of truth. |
 | `apiservice_value` | The value type codes, `apiservice_value_t` and [value encoding and decoding](#value-encoding-and-decoding). |
-| `apiservice_entry` | Header only. The signatures of the get, set and command functions (`apiservice_get_fn_t`, `apiservice_set_fn_t` and `apiservice_cmd_fn_t`), `APISERVICE_CMD_NONE`, `apiservice_state_entry_t` and `apiservice_cmd_entry_t`, see [State entries](#state-entries) and [Command entries](#command-entries). The registration macros, the registry and the handlers all use the entries, so they have a header of their own. |
-| `apiservice_registry` | The registry: `apiservice_init_registry()`, `apiservice_find_state_entry()` and `apiservice_find_cmd_entry()`, and for the notification flags `apiservice_state_entry_count()`, `apiservice_state_entry_at()` and `apiservice_state_entry_index()`, which map between a state entry and its index in the state entry table. The header is shared by the files of the component and the host tests. |
-| `apiservice_meta` | The `meta.schema_modules` entry and its get function. The header is shared with the host tests. |
+| `apiservice_entry` | Header only. The signatures of the get, set and command functions (`apiservice_get_fn_t`, `apiservice_set_fn_t` and `apiservice_cmd_fn_t`), `APISERVICE_CMD_NONE`, `apiservice_state_entry_t`, `apiservice_cmd_entry_t` and `apiservice_contract_entry_t`, see [State entries](#state-entries), [Command entries](#command-entries) and [Contract entries](#contract-entries). The registration macros, the registry and the handlers all use the entries, so they have a header of their own. |
+| `apiservice_registry` | The registry: `apiservice_init_registry()`, `apiservice_find_state_entry()` and `apiservice_find_cmd_entry()`, and for the notification flags `apiservice_state_entry_count()`, `apiservice_state_entry_at()` and `apiservice_state_entry_index()`, which map between a state entry and its index in the state entry table, and for `meta.schema_module` `apiservice_contract_entry_count()` and `apiservice_contract_entry_at()`. The header is shared by the files of the component and the host tests. |
+| `apiservice_meta` | The `meta.schema_module_count` state and the `meta.schema_module` command, which list the contract entry table, see [The `meta` entries](#the-meta-entries). The header is shared with the host tests. |
 | `apiservice_notify` | The [notification](#notification-design) flags: `apiservice_notify_set()`, which `apiservice_notify()` in `apiservice.c` calls, and the functions the API Service task uses to take a flag and build the `NOTIFY` message: `apiservice_notify_reset()`, `apiservice_notify_take()`, `apiservice_notify_restore()` and `apiservice_notify_build()`, and the counters `apiservice_notify_get_ignored()` and `apiservice_notify_get_dropped()`. The header is shared by `apiservice.c` and the host tests. The unit does not include `apiservice.h` and calls nothing in `apiservice`. |
 | `apiservice_error` | The [error detail](#error-detail) of the current request: `apiservice_error_detail_vset()`, which `apiservice_error_detail()` in `apiservice.c` calls, and the functions the handlers use to clear, read and cut it. It does not include `apiservice.h`. |
 
@@ -247,7 +248,7 @@ flowchart LR
         NOTIFY["apiservice_notify.c"]
     end
 
-    TABLE[("State entry table and command entry table,<br/>collected by the linker script")]
+    TABLE[("State, command and contract entry tables,<br/>collected by the linker script")]
 
     subgraph owner ["Component that owns a state or a command, e.g. mjpegstreamer"]
         OWN["File that registers the entry"]
@@ -273,10 +274,12 @@ flowchart LR
     REG ==>|"finds the state entry<br/>or the command entry"| TABLE
 
     OWN -.->|"APISERVICE_VAR, APISERVICE_RANGE,<br/>APISERVICE_STATE_FN, APISERVICE_DEBUG,<br/>APISERVICE_CMD"| TABLE
-    META -.->|"APISERVICE_STATE_FN"| TABLE
+    META -.->|"APISERVICE_STATE_FN<br/>APISERVICE_CMD"| TABLE
+    META -->|"apiservice_contract_entry_count()<br/>apiservice_contract_entry_at()"| REG
+    OWN -.->|"APISERVICE_CONTRACT"| TABLE
 
     CS -.->|"get_fn, set_fn<br/>(APISERVICE_STATE_FN)<br/>cmd_fn (APISERVICE_CMD)"| OWN
-    CS -.->|"get_fn<br/>(meta.schema_modules)"| META
+    CS -.->|"get_fn, cmd_fn<br/>(meta.schema_module_count,<br/>meta.schema_module)"| META
     NOTIFY -.->|"get_fn<br/>(for the NOTIFY value)"| OWN
     CS -.->|"get_fn, set_fn (APISERVICE_VAR, APISERVICE_RANGE):<br/>reads and writes the variable through ctx"| OWN
 ```
@@ -1104,15 +1107,23 @@ written out in the struct:
 - the signature is defined in one place, and can be used elsewhere
 - the compiler checks that each registered function matches the signature
 
-#### The `meta.schema_modules` entry
+#### The `meta` entries
 
-`meta.*` paths are registered like any other state, backed by functions.
+`meta.*` paths are registered like any other path, backed by functions, in
+`apiservice_meta.c`. They list the [contract entry table](#contract-entries):
 
-`meta.schema_modules` is provided in version `0.0`. It is a read-only state of
-type `BYTES`, registered with `APISERVICE_STATE_FN`, and returns an empty schema
-module table (`count = 0`). The Crazyflie firmware sends
-`GET meta.schema_modules` as its probe of the API Service after binding
-it, and only accepts a `VALUE` response with a well-formed table.
+- `meta.schema_module_count` is a read-only state of type `U8`, registered
+  with `APISERVICE_STATE_FN`. It returns the number of contract entries.
+- `meta.schema_module` is a command with a `U8` argument, the index, and a
+  `BYTES` result, registered with `APISERVICE_CMD`. It returns the entry at
+  the index in the format of the protocol: `namespace_len`, `namespace`,
+  `contract_id_len`, `contract_id`, `major`, `minor`, `flags`. An index out
+  of range answers `ERROR invalid_value` with the detail
+  `index out of range`. The entry is built in a static buffer, since the
+  handler copies the bytes after the function returns.
+
+The Crazyflie firmware reads `meta.schema_module_count`, then every entry, as
+its probe of the API Service after binding it.
 
 ### Command entries
 
@@ -1363,7 +1374,9 @@ table and the [command entry table](#command-entry-table) once, at startup:
 void apiservice_init_registry(const apiservice_state_entry_t *state_table,
                               size_t state_count,
                               const apiservice_cmd_entry_t *cmd_table,
-                              size_t cmd_count);
+                              size_t cmd_count,
+                              const apiservice_contract_entry_t *contract_table,
+                              size_t contract_count);
 ```
 
 The firmware passes the tables that the linker builds. A host test passes
@@ -1382,6 +1395,8 @@ extern const apiservice_state_entry_t g_apiservice_state_start[];
 extern const apiservice_state_entry_t g_apiservice_state_end[];
 extern const apiservice_cmd_entry_t g_apiservice_cmd_start[];
 extern const apiservice_cmd_entry_t g_apiservice_cmd_end[];
+extern const apiservice_contract_entry_t g_apiservice_contract_start[];
+extern const apiservice_contract_entry_t g_apiservice_contract_end[];
 
 int32_t apiservice_init(void)
 {
@@ -1389,7 +1404,9 @@ int32_t apiservice_init(void)
         g_apiservice_state_start,
         (size_t)(g_apiservice_state_end - g_apiservice_state_start),
         g_apiservice_cmd_start,
-        (size_t)(g_apiservice_cmd_end - g_apiservice_cmd_start));
+        (size_t)(g_apiservice_cmd_end - g_apiservice_cmd_start),
+        g_apiservice_contract_start,
+        (size_t)(g_apiservice_contract_end - g_apiservice_contract_start));
     /* ... clears the notification flags and creates the task */
 }
 ```
@@ -1398,10 +1415,10 @@ int32_t apiservice_init(void)
 other modules, before `uartruntime_init()`, so the tables are set before the
 first request can arrive.
 
-`apiservice.c` is the only file of the firmware that references the four
+`apiservice.c` is the only file of the firmware that references the six
 symbols. A host build has no linker script that defines them, so every host
 test that links `apiservice.c` is linked with the fragment
-`tests/uart_link/apiservice_table.ld`, which adds both tables to the default
+`tests/uart_link/apiservice_table.ld`, which adds the three tables to the default
 linker script of the host. Only the test of the registration macros uses those tables.
 The other tests do not call `apiservice_init()`: they pass hand-written
 tables to `apiservice_init_registry()`.
@@ -1606,6 +1623,75 @@ table, with
 a linear search. Everything in [Linking](#linking) and [Checks](#checks) about
 gaps, sorting and the absence of a startup self-check also holds for the
 command entry table.
+
+### Contract entries
+
+A contract (Schema Module in the [API Service protocol](common/apiservice.md#schema-modules))
+is declared once, in the file of its paths, with `APISERVICE_CONTRACT`:
+
+```c
+APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 0, 1, APISERVICE_TRUSTED_WRITE);
+```
+
+It says that the paths whose first segment is the namespace (`wifi.*`)
+implement the contract `bitcraze.wifi`, version 0.1, and gives its flags. Path
+entries do not name their contract: a path belongs to the contract whose
+namespace is its first segment, the same rule the Crazyflie applies. A path
+under no contract (`debug.*`) is open over any link.
+
+`APISERVICE_TRUSTED_WRITE` (bit 0 of `flags`) makes the contract
+trusted-write: the Crazyflie then refuses `SET` and `CMD` on its paths unless
+they come over a trusted link, and answers `ERROR access_denied` itself. The
+deck has no access check: every request it receives over its UART comes from
+the Crazyflie, which already applied the rule. The other bits are reserved,
+and the macro rejects them.
+
+The contract entry table is built like the [command entry table](#command-entry-table):
+
+| | Contract entry table |
+| --- | --- |
+| Registration macro | `APISERVICE_CONTRACT` |
+| Entry macro | `APISERVICE_CONTRACT_ENTRY` |
+| Struct | `apiservice_contract_entry_t`, five slots, 20 bytes on the target |
+| Section of one object | `.apiservice_contract.<namespace>/<contract ID>` |
+| Linker symbols | `g_apiservice_contract_start`, `g_apiservice_contract_end` |
+| Lookup | `apiservice_contract_entry_count()`, `apiservice_contract_entry_at()` |
+| Used by | `meta.schema_module_count`, `meta.schema_module` |
+
+```c
+typedef struct {
+    const char *ns;
+    size_t ns_len;
+    const char *id;
+    size_t id_len;
+    uint8_t major;
+    uint8_t minor;
+    uint8_t flags;                  // APISERVICE_TRUSTED_WRITE or 0
+} apiservice_contract_entry_t;
+```
+
+`major`, `minor` and `flags` are the first three bytes of slot 4, which
+`_Static_assert`s in `apiservice_registry.c` check together with the size,
+like for the other entries.
+
+The section name holds the namespace and the contract ID, separated by `/`,
+which neither of them can hold. `SORT_BY_NAME` then sorts the table by
+namespace, since `/` sorts before every character of a segment, and the
+order is the same in every build of the same sources.
+`scripts/check-apiservice-paths.sh` reads both from the section name.
+
+Checks:
+
+| Check | Where | How |
+| --- | --- | --- |
+| Namespace and ID are not empty | Compile time | `_Static_assert` in `APISERVICE_CONTRACT_ENTRY` |
+| The entry fits one `VALUE` response of `APISERVICE_MAX_MESSAGE_BYTES`: `ns_len + id_len + 5 <= 81` | Compile time | `_Static_assert` |
+| `major` and `minor` fit a `u8` | Compile time | `_Static_assert` |
+| No reserved bit of `flags` is set | Compile time | `_Static_assert` |
+| The namespace is one path segment, the ID has the syntax of a contract ID | Build step, before linking | `scripts/check-apiservice-paths.sh` |
+| A namespace is declared only once | Build step, before linking | `scripts/check-apiservice-paths.sh`: two sections with the same namespace, or a section of more than one entry |
+| The table is a multiple of the entry size | Link time | `ASSERT` in `qcc743_flash.ld` |
+| The table is sorted and matches the hand-written one | Host test | `tests/uart_link/test_apiservice_macros.c` |
 
 ### Registration macros
 
@@ -1977,7 +2063,7 @@ the API Service paths.
 The table of contents should be a YAML file. It should be called
 `apiservice-toc.yaml` and placed in the same directory as the .elf file.
 
-The first level should be operation (get, set, cmd). Under `get` and `set`, all states should be listed which allow for that operation. Under `cmd`, all commands are listed.
+The first level should be `contracts`, then the operations (get, set, cmd). Under `contracts`, every contract of the [contract entry table](#contract-entries) is listed with its namespace, ID, version as `"major.minor"`, and `trusted_write` as `true` or `false`, sorted by namespace. Under `get` and `set`, all states should be listed which allow for that operation. Under `cmd`, all commands are listed.
 
 Each state under `get` and `set` should carry this information: path, type (see [Value encoding](common/apiservice.md#value-encoding)). Each command under `cmd` should carry: path, arg, result, where arg and result are a type, or `"none"` for `APISERVICE_CMD_NONE`. Path values and type values should be in quotes.
 
@@ -1988,6 +2074,12 @@ An operation with no paths should be written as an empty list.
 Example:
 
 ```yaml
+contracts:
+  - namespace: "group"
+    id: "bitcraze.group"
+    version: "0.1"
+    trusted_write: false
+
 get:
   - path: "group.read_only_value"
     type: "u32"
@@ -2029,7 +2121,10 @@ The script reads the state entries between the symbols `g_apiservice_state_start
 
 It then reads the command entries between `g_apiservice_cmd_start` and
 `g_apiservice_cmd_end`, and lists each one under `cmd` with its path,
-`arg_type` and `result_type`.
+`arg_type` and `result_type`, and the contract entries between
+`g_apiservice_contract_start` and `g_apiservice_contract_end`, five
+pointer-sized fields with `major`, `minor` and `flags` in slot 4, listed under
+`contracts`.
 
 The script treats each state entry as six pointer-sized fields and reads `path`,
 `type`, `get_fn` and `set_fn` from fixed slots. It treats each command entry as four
@@ -2071,9 +2166,31 @@ Available registration macros:
 | `APISERVICE_DEBUG(var)` | A variable to watch or change during development. The path is `debug.` followed by the name of the variable.
 | `APISERVICE_CMD(path, arg_type, result_type, fn)` | A command function, invoked with `CMD`. |
 
+The paths of a namespace that implement a contract are declared as such once,
+in the file of the paths, see [APISERVICE_CONTRACT - Declaring a contract](#apiservice_contract---declaring-a-contract).
+
 When the value of a registered path changes other than through a `SET` of the
 same path, call `apiservice_notify(path)` so that the client gets a
 `NOTIFY`, see [Telling the client that a value changed](#telling-the-client-that-a-value-changed).
+
+### APISERVICE_CONTRACT - Declaring a contract
+
+```c
+APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 0, 1, APISERVICE_TRUSTED_WRITE);
+```
+
+Declares that the paths under the namespace `wifi` implement the contract
+`bitcraze.wifi`, version 0.1. Use it once per contract, at file scope, in the
+file that registers the paths of the namespace. The contract's documentation
+gives the ID, the version and whether it is trusted-write:
+
+- `APISERVICE_TRUSTED_WRITE`: `SET` and `CMD` on the paths are accepted only
+  over a trusted link (USB). Use it for settings that someone in radio range
+  must not change, such as the WiFi credentials.
+- `0`: every path is open over any link.
+
+The flag covers the whole namespace. Paths that must stay open over the radio
+go in a contract without the flag.
 
 ### APISERVICE_VAR - A plain variable
 

@@ -9,6 +9,10 @@ The command entries are read between g_apiservice_cmd_start and
 g_apiservice_cmd_end. Each command is listed under "cmd" with its argument
 type and result type.
 
+The contract entries are read between g_apiservice_contract_start and
+g_apiservice_contract_end. Each contract is listed under "contracts" with its
+namespace, ID, version and whether it is trusted-write.
+
 The ELF is read with readelf, so only the Python standard library is needed.
 The ELF is assumed to be little-endian, as the firmware target is.
 
@@ -23,6 +27,8 @@ STATE_START_SYMBOL = "g_apiservice_state_start"
 STATE_END_SYMBOL = "g_apiservice_state_end"
 CMD_START_SYMBOL = "g_apiservice_cmd_start"
 CMD_END_SYMBOL = "g_apiservice_cmd_end"
+CONTRACT_START_SYMBOL = "g_apiservice_contract_start"
+CONTRACT_END_SYMBOL = "g_apiservice_contract_end"
 
 # apiservice_state_entry_t: path, path_len, type, get_fn, set_fn, ctx.
 # Every field takes one pointer-sized slot. The size and the field offsets are
@@ -40,6 +46,19 @@ FIELD_SET_FN = 4
 # src/apiservice/apiservice_registry.c.
 CMD_ENTRY_FIELDS = 4
 FIELD_ARG_RESULT_TYPE = 2
+
+# apiservice_contract_entry_t: ns, ns_len, id, id_len, then major, minor and
+# flags in the first three bytes of slot 4. Checked by _Static_asserts in
+# src/apiservice/apiservice_registry.c.
+CONTRACT_ENTRY_FIELDS = 5
+FIELD_NS = 0
+FIELD_NS_LEN = 1
+FIELD_ID = 2
+FIELD_ID_LEN = 3
+FIELD_VERSION_FLAGS = 4
+
+# APISERVICE_TRUSTED_WRITE
+TRUSTED_WRITE = 0x01
 
 # APISERVICE_CMD_NONE: a command without an argument or without a result.
 CMD_NONE = 0xff
@@ -169,10 +188,11 @@ def read_table(readelf, elf, memory, pointer_size, start_symbol, end_symbol,
 
 
 def read_entries(readelf, elf):
-    """Return (states, commands).
+    """Return (states, commands, contracts).
 
     states is a list of (path, type name, has get, has set), commands a list
-    of (path, argument type name, result type name)."""
+    of (path, argument type name, result type name), contracts a list of
+    (namespace, ID, major, minor, trusted-write)."""
     pointer_size = read_pointer_size(readelf, elf)
     memory = Memory(readelf, elf)
 
@@ -220,7 +240,23 @@ def read_entries(readelf, elf):
                 raise TocError(f"command '{path}' has unknown {name} type "
                                f"code 0x{code:02x}")
         commands.append((path, names[0], names[1]))
-    return states, commands
+
+    table, entry_size = read_table(readelf, elf, memory, pointer_size,
+                                   CONTRACT_START_SYMBOL, CONTRACT_END_SYMBOL,
+                                   CONTRACT_ENTRY_FIELDS, "contract")
+    contracts = []
+    for offset in range(0, len(table), entry_size):
+        namespace = memory.read(field(table, offset, FIELD_NS),
+                                field(table, offset, FIELD_NS_LEN)
+                                ).decode("ascii")
+        contract_id = memory.read(field(table, offset, FIELD_ID),
+                                  field(table, offset, FIELD_ID_LEN)
+                                  ).decode("ascii")
+        version_offset = offset + FIELD_VERSION_FLAGS * pointer_size
+        major, minor, flags = table[version_offset:version_offset + 3]
+        contracts.append((namespace, contract_id, major, minor,
+                          bool(flags & TRUSTED_WRITE)))
+    return states, commands, contracts
 
 
 def format_operation(name, entries):
@@ -246,12 +282,26 @@ def format_commands(commands):
     return "\n".join(lines) + "\n"
 
 
-def format_toc(states, commands):
+def format_contracts(contracts):
+    if not contracts:
+        return "contracts: []\n"
+    lines = ["contracts:"]
+    for namespace, contract_id, major, minor, trusted_write in sorted(
+            contracts):
+        lines.append(f'  - namespace: "{namespace}"')
+        lines.append(f'    id: "{contract_id}"')
+        lines.append(f'    version: "{major}.{minor}"')
+        lines.append(f'    trusted_write: {"true" if trusted_write else "false"}')
+    return "\n".join(lines) + "\n"
+
+
+def format_toc(states, commands, contracts):
     get = [(path, type_name) for path, type_name, has_get, _ in states
            if has_get]
     set_ = [(path, type_name) for path, type_name, _, has_set in states
             if has_set]
-    return (format_operation("get", get) + "\n" +
+    return (format_contracts(contracts) + "\n" +
+            format_operation("get", get) + "\n" +
             format_operation("set", set_) + "\n" +
             format_commands(commands))
 
@@ -263,14 +313,14 @@ def main(argv):
         return 2
     readelf, elf, output = argv[1:]
     try:
-        states, commands = read_entries(readelf, elf)
+        states, commands, contracts = read_entries(readelf, elf)
     except (TocError, UnicodeDecodeError, OSError) as error:
         print(f"error: API Service toc: {error}", file=sys.stderr)
         return 1
     with open(output, "w", encoding="ascii") as file:
-        file.write(format_toc(states, commands))
-    print(f"API Service toc: {len(states)} states and {len(commands)} "
-          f"commands written to {output}")
+        file.write(format_toc(states, commands, contracts))
+    print(f"API Service toc: {len(contracts)} contracts, {len(states)} states "
+          f"and {len(commands)} commands written to {output}")
     return 0
 
 

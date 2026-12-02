@@ -58,6 +58,22 @@
 /* A variable for development, read-write, under the path debug.<var>. */
 #define APISERVICE_DEBUG(var_) APISERVICE_VAR("debug." #var_, var_, RW)
 
+/* Bit 0 of the flags of a contract: the contract is trusted-write. The
+ * Crazyflie refuses SET and CMD under its namespace unless the request comes
+ * over a trusted link (USB). The deck itself does not check: it trusts
+ * every request that it receives. Bits 1 to 7 are reserved. */
+#define APISERVICE_TRUSTED_WRITE 0x01u
+
+/* Declare that the paths under the namespace ns_ implement the contract id_,
+ * version major_.minor_. One per contract, at file scope in the file of its
+ * paths, e.g.
+ *   APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 0, 1, APISERVICE_TRUSTED_WRITE);
+ * ns_ is one path segment and id_ a contract ID ("bitcraze.wifi"). flags_ is
+ * 0 or APISERVICE_TRUSTED_WRITE. A path under no contract is open over any
+ * link. */
+#define APISERVICE_CONTRACT(ns_, id_, major_, minor_, flags_)                     \
+    APISERVICE_CONTRACT_ENTRY(ns_, id_, major_, minor_, flags_)
+
 /* A command function, invoked with CMD. arg_type is the value type code of
  * the argument and result_type the value type code of the result, written as
  * the full constant, e.g. APISERVICE_VALUE_TYPE_U16. Pass APISERVICE_CMD_NONE
@@ -333,6 +349,43 @@ uint8_t apiservice_set_bytes(void *ctx, const apiservice_value_t *in);
         .arg_type    = arg_type_,                                                \
         .result_type = result_type_,                                             \
         .cmd_fn      = fn_,                                                      \
+    }
+
+/* Contract entry macro. Only APISERVICE_CONTRACT uses it. The section name
+ * holds the namespace and the ID, separated by '/', which neither can hold:
+ * the table is then sorted by namespace, since '/' sorts before every
+ * character of a segment, and scripts/check-apiservice-paths.sh can check
+ * both. */
+#define APISERVICE_CONTRACT_ENTRY(ns_, id_, major_, minor_, flags_)              \
+    APISERVICE_CONTRACT_ENTRY_(ns_, id_, major_, minor_, flags_, __COUNTER__)
+
+#define APISERVICE_CONTRACT_ENTRY_(ns_, id_, major_, minor_, flags_, n_)         \
+    APISERVICE_CONTRACT_ENTRY__(ns_, id_, major_, minor_, flags_, n_)
+
+/* An entry of meta.schema_module is namespace_len, namespace, id_len, id,
+ * major, minor and flags, in one VALUE response: 4 bytes of header and a
+ * bytes value. */
+#define APISERVICE_CONTRACT_ENTRY__(ns_, id_, major_, minor_, flags_, n_)        \
+    _Static_assert(sizeof(ns_) > 1, "API Service contract namespace is empty");  \
+    _Static_assert(sizeof(id_) > 1, "API Service contract ID is empty");         \
+    _Static_assert((sizeof(ns_) - 1) + (sizeof(id_) - 1) + 5u <=                 \
+                       APISERVICE_MAX_MESSAGE_BYTES - 4u,                        \
+                   "API Service contract entry does not fit one response");     \
+    _Static_assert((major_) >= 0 && (major_) <= UINT8_MAX &&                     \
+                       (minor_) >= 0 && (minor_) <= UINT8_MAX,                   \
+                   "API Service contract version is not two u8");              \
+    _Static_assert(((flags_) & ~APISERVICE_TRUSTED_WRITE) == 0u,                 \
+                   "API Service contract flags have a reserved bit set");      \
+    static const apiservice_contract_entry_t s_apiservice_contract_entry_##n_    \
+        __attribute__((used, aligned(4),                                         \
+                       section(".apiservice_contract." ns_ "/" id_))) = {        \
+        .ns     = ns_,                                                           \
+        .ns_len = sizeof(ns_) - 1,                                               \
+        .id     = id_,                                                           \
+        .id_len = sizeof(id_) - 1,                                               \
+        .major  = (uint8_t)(major_),                                             \
+        .minor  = (uint8_t)(minor_),                                             \
+        .flags  = (uint8_t)(flags_),                                             \
     }
 
 #define APISERVICE_TYPE_OF(var_) _Generic(&(var_),                         \

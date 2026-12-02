@@ -53,6 +53,10 @@ APISERVICE_CMD("test.cmd_string", APISERVICE_CMD_NONE,
 APISERVICE_CMD("test.cmd_echo", APISERVICE_VALUE_TYPE_BYTES,
                APISERVICE_VALUE_TYPE_BYTES, apiservice_test_cmd_echo);
 
+/* The contracts of the hand-written contract entry table, in another order. */
+APISERVICE_CONTRACT("test", "bitcraze.test", 0, 1, APISERVICE_TRUSTED_WRITE);
+APISERVICE_CONTRACT("debug", "test.debug", 2, 0, 0);
+
 /* Access of string and bytes, checked on the entry only. These are not in
  * the hand-written table. */
 static char s_string_r[4];
@@ -81,6 +85,8 @@ extern const apiservice_state_entry_t g_apiservice_state_start[];
 extern const apiservice_state_entry_t g_apiservice_state_end[];
 extern const apiservice_cmd_entry_t g_apiservice_cmd_start[];
 extern const apiservice_cmd_entry_t g_apiservice_cmd_end[];
+extern const apiservice_contract_entry_t g_apiservice_contract_start[];
+extern const apiservice_contract_entry_t g_apiservice_contract_end[];
 
 static size_t table_count(void)
 {
@@ -106,8 +112,9 @@ static void test_table_has_one_entry_per_registration_with_no_gaps(void)
     const size_t bytes = (size_t)((const char *)g_apiservice_state_end -
                                   (const char *)g_apiservice_state_start);
 
-    /* 16 registrations of the hand-written table, meta.schema_modules and
-     * the 4 zz. registrations, which sort last. */
+    /* 16 registrations of the hand-written table,
+     * meta.schema_module_count and the 4 zz. registrations, which sort
+     * last. */
     TEST_ASSERT_EQ_INT(21u, table_count());
     TEST_ASSERT_EQ_INT(21u * sizeof(apiservice_state_entry_t), bytes);
     TEST_ASSERT_EQ_INT(apiservice_test_table_count + 4u, table_count());
@@ -151,8 +158,9 @@ static void test_cmd_table_has_one_entry_per_registration_with_no_gaps(void)
     const size_t bytes = (size_t)((const char *)g_apiservice_cmd_end -
                                   (const char *)g_apiservice_cmd_start);
 
-    TEST_ASSERT_EQ_INT(7u, cmd_table_count());
-    TEST_ASSERT_EQ_INT(7u * sizeof(apiservice_cmd_entry_t), bytes);
+    /* 7 registrations here and meta.schema_module. */
+    TEST_ASSERT_EQ_INT(8u, cmd_table_count());
+    TEST_ASSERT_EQ_INT(8u * sizeof(apiservice_cmd_entry_t), bytes);
     TEST_ASSERT_EQ_INT(apiservice_test_cmd_table_count, cmd_table_count());
 
     /* A gap would show as an entry with no path or a wrong path_len. */
@@ -187,6 +195,36 @@ static void test_cmd_table_matches_the_hand_written_table(void)
         TEST_ASSERT_EQ_INT(expected->result_type, entry->result_type);
         TEST_ASSERT_TRUE(expected->cmd_fn == entry->cmd_fn);
     }
+}
+
+/* The contract entry table: one entry per APISERVICE_CONTRACT, sorted by
+ * namespace, the same as the hand-written table. */
+static void test_contract_table_matches_the_hand_written_table(void)
+{
+    const size_t count =
+        (size_t)(g_apiservice_contract_end - g_apiservice_contract_start);
+    const size_t bytes = (size_t)((const char *)g_apiservice_contract_end -
+                                  (const char *)g_apiservice_contract_start);
+
+    TEST_ASSERT_EQ_INT(2u, count);
+    TEST_ASSERT_EQ_INT(2u * sizeof(apiservice_contract_entry_t), bytes);
+    TEST_ASSERT_EQ_INT(apiservice_test_contract_table_count, count);
+    TEST_ASSERT_EQ_INT(count, apiservice_contract_entry_count());
+    for (size_t i = 0u; i < count; i++) {
+        const apiservice_contract_entry_t *entry = &g_apiservice_contract_start[i];
+        const apiservice_contract_entry_t *expected =
+            &apiservice_test_contract_table[i];
+
+        TEST_ASSERT_TRUE(apiservice_contract_entry_at(i) == entry);
+        TEST_ASSERT_EQ_INT(0, strcmp(expected->ns, entry->ns));
+        TEST_ASSERT_EQ_INT(expected->ns_len, entry->ns_len);
+        TEST_ASSERT_EQ_INT(0, strcmp(expected->id, entry->id));
+        TEST_ASSERT_EQ_INT(expected->id_len, entry->id_len);
+        TEST_ASSERT_EQ_INT(expected->major, entry->major);
+        TEST_ASSERT_EQ_INT(expected->minor, entry->minor);
+        TEST_ASSERT_EQ_INT(expected->flags, entry->flags);
+    }
+    TEST_ASSERT_TRUE(apiservice_contract_entry_at(count) == NULL);
 }
 
 /* test.u8_r is registered both ways and is found in both tables. */
@@ -366,9 +404,9 @@ static void test_apiservice_state_fn(void)
     TEST_ASSERT_TRUE(entry->set_fn == NULL);
     TEST_ASSERT_TRUE(entry->ctx == NULL);
 
-    entry = find("meta.schema_modules");
-    TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_BYTES, entry->type);
-    TEST_ASSERT_TRUE(entry->get_fn == apiservice_get_meta_schema_modules);
+    entry = find("meta.schema_module_count");
+    TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_U8, entry->type);
+    TEST_ASSERT_TRUE(entry->get_fn == apiservice_get_meta_schema_module_count);
     TEST_ASSERT_TRUE(entry->set_fn == NULL);
     TEST_ASSERT_TRUE(entry->ctx == NULL);
 }
@@ -503,10 +541,16 @@ static void test_get_and_set_through_the_handler(void)
         APISERVICE_OP_GET, 0x03, 0x0d,
         't', 'e', 's', 't', '.', 'u', '8', '_', 'r', 'a', 'n', 'g', 'e',
     };
-    const uint8_t get_schema_modules[] = {
-        APISERVICE_OP_GET, 0x04, 0x13,
+    const uint8_t get_module_count[] = {
+        APISERVICE_OP_GET, 0x04, 0x18,
         'm', 'e', 't', 'a', '.', 's', 'c', 'h', 'e', 'm', 'a',
-        '_', 'm', 'o', 'd', 'u', 'l', 'e', 's',
+        '_', 'm', 'o', 'd', 'u', 'l', 'e', '_', 'c', 'o', 'u', 'n', 't',
+    };
+    const uint8_t cmd_module[] = {
+        APISERVICE_OP_CMD, 0x05, 0x12,
+        'm', 'e', 't', 'a', '.', 's', 'c', 'h', 'e', 'm', 'a',
+        '_', 'm', 'o', 'd', 'u', 'l', 'e',
+        APISERVICE_VALUE_TYPE_U8, 0x01, 0x01,
     };
 
     assert_response(set, sizeof(set),
@@ -522,10 +566,19 @@ static void test_get_and_set_through_the_handler(void)
                     (const uint8_t[]){ APISERVICE_OP_VALUE, 0x03,
                                        APISERVICE_VALUE_TYPE_U8, 0x01, 64 },
                     5u);
-    assert_response(get_schema_modules, sizeof(get_schema_modules),
+    assert_response(get_module_count, sizeof(get_module_count),
                     (const uint8_t[]){ APISERVICE_OP_VALUE, 0x04,
-                                       APISERVICE_VALUE_TYPE_BYTES, 0x01, 0x00 },
+                                       APISERVICE_VALUE_TYPE_U8, 0x01, 2u },
                     5u);
+    /* The contract entry table of the linker, sorted by namespace. */
+    assert_response(cmd_module, sizeof(cmd_module),
+                    (const uint8_t[]){ APISERVICE_OP_VALUE, 0x05,
+                                       APISERVICE_VALUE_TYPE_BYTES, 22u,
+                                       4u, 't', 'e', 's', 't',
+                                       13u, 'b', 'i', 't', 'c', 'r', 'a', 'z',
+                                       'e', '.', 't', 'e', 's', 't',
+                                       0u, 1u, APISERVICE_TRUSTED_WRITE },
+                    26u);
 }
 
 /* CMD through the handler, with the command entry table of the linker. */
@@ -564,6 +617,7 @@ int main(void)
     test_cmd_table_has_one_entry_per_registration_with_no_gaps();
     test_cmd_table_is_sorted_by_path();
     test_cmd_table_matches_the_hand_written_table();
+    test_contract_table_matches_the_hand_written_table();
     test_path_in_both_tables();
     test_type_is_taken_from_the_c_type();
     test_apiservice_var_access();

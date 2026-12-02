@@ -62,13 +62,19 @@ Paths:
 
 - Only full paths are supported. A request must name the complete path to a
   single variable or command.
-- No Schema Modules are implemented or agreed on. `meta.schema_modules` is
-  provided and returns an empty table (`count = 0`), so an Initiator can use it
-  to probe the API Service.
+- `meta.schema_module_count` and `meta.schema_module` are provided, see
+  [Schema Modules](#schema-modules). An Initiator reads them to probe the API
+  Service.
 - No table of contents is put on the wire; paths cannot be enumerated or
   discovered through the API Service.
 - There are no opaque handles to paths; paths are always identified by their
   ASCII path string.
+
+`meta.schema_module_count` and `meta.schema_module` replaced
+`meta.schema_modules` in `0.0` without a version change, together with the
+error code `access_denied`. A `0.0` Target from before that change answers
+`GET meta.schema_module_count` with `ERROR unknown_path`, and an Initiator
+treats it as incompatible.
 
 This document preserves the intended stable `bitcraze.api` 1.0 direction;
 features not implemented by a `0.0` peer are future/stable-contract behavior,
@@ -144,31 +150,38 @@ carries a path string or a handle.
 ## API Service Metadata
 
 API Service Metadata lives under `meta.*`. It is not part of the API Service
-Data Model.
+Data Model and belongs to no Schema Module.
 
 V1 metadata includes:
 
 ```text
-meta.schema_modules
+meta.schema_module_count   GET  u8
+meta.schema_module         CMD  u8 index -> bytes
 ```
 
 API Service protocol compatibility is determined from the `bitcraze.api`
 Service Contract version returned by its Service Descriptor.
 Application-specific API Service Data Model compatibility is determined from
-`meta.schema_modules`.
+the Schema Modules that the Target lists with these paths.
 
-`meta.schema_modules` is mandatory and returns the list of versioned schema
-modules implemented by API Service Data Model namespaces.
+`meta.schema_module_count` is mandatory and is the probe of the API Service:
+it returns the number of Schema Modules that the Target implements. A Target
+with no Schema Module returns `0`; this still proves API Service metadata
+availability.
 
-A target with no product schema modules ready to expose may return an empty
-table encoded as `count = 0` inside the returned `bytes` value; this still
-proves API Service metadata availability.
+`meta.schema_module` is mandatory and returns the Schema Module at an index,
+from `0` to `meta.schema_module_count - 1`. An index out of range answers
+`ERROR invalid_value`. Each Schema Module is read with its own request, so
+that any number of them can be listed, whatever the maximum message size of
+the Link.
 
 ## Schema Modules
 
-A Schema Module is a versioned contract for one API Service Data Model namespace.
-This allows future devices to share reusable namespace contracts without
-sharing one monolithic device schema.
+A Schema Module is a versioned contract for one API Service Data Model
+namespace, the first segment of a path. This allows devices to share reusable
+namespace contracts without sharing one monolithic device schema. A path
+belongs to the Schema Module whose namespace is its first segment. A path
+whose first segment is the namespace of no Schema Module belongs to none.
 
 Rules:
 
@@ -177,15 +190,11 @@ Rules:
 - `minor` changes for backwards-compatible additions.
 - Firmware version is separate from schema module identity.
 - Full path-by-path introspection is not part of `0.0`.
+- A Target implements at most one Schema Module per namespace.
 
-`meta.schema_modules` returns a `bytes` value containing a path-specific binary
-table:
+`meta.schema_module` returns one entry as a `bytes` value:
 
 ```text
-schema_module_table:
-  count:u8
-  entries[count]
-
 entry:
   namespace_len:u8
   namespace:namespace_len ASCII bytes
@@ -193,16 +202,45 @@ entry:
   contract_id:contract_id_len ASCII bytes
   major:u8
   minor:u8
+  flags:u8
 ```
 
-Table field rules:
+Entry field rules:
 
 - `namespace` uses one path segment: `[A-Za-z0-9][A-Za-z0-9_]*`.
 - `contract_id` uses Service Contract ID syntax: `segment("." segment)*`.
 - `namespace_len` and `contract_id_len` must be greater than `0`.
 - Strings are not NUL-terminated and must not contain embedded NUL bytes.
-- The table is malformed if any entry extends past the bytes value, or if
-  trailing bytes remain after `entries[count]`.
+- The entry is malformed if a string extends past the bytes value, or if
+  bytes remain after `flags`.
+- The entries come in the same order for every request to one Target
+  firmware.
+
+`flags`:
+
+```text
+bit 0     trusted-write
+bits 1-7  reserved: 0 when sent, ignored when read
+```
+
+**Trusted-write.** An Initiator that routes requests accepts a `SET` or a
+`CMD` on a path of a trusted-write Schema Module only from a trusted link, a
+link that cannot be reached over the air without authentication, and answers
+the others itself with `ERROR access_denied`. `GET` is never refused. A Target
+that only takes requests from such an Initiator, over a wired link, trusts
+every request it gets and does not check the flag. Which links are trusted is
+decided by the Initiator. The flag covers the whole namespace: a Schema Module
+whose changes must stay open over any link is not trusted-write.
+
+**Version rule.** A Schema Module serves a request for `id@major.minor` when
+it has the same `id` and the same `major`, and:
+
+- for `major >= 1`, a `minor` at least the one requested;
+- for `major = 0`, exactly the `minor` requested.
+
+A minor change of a `major >= 1` Schema Module only adds: new paths, enum
+values that clients already accept, optional behaviour. Anything else
+changes `major`. `major = 0` is in development: any change may break it.
 
 ## API Service Operations
 
@@ -296,11 +334,11 @@ GET:
 +------+------------+----------+--------+
 ```
 
-Example, reading `meta.schema_modules` with Request ID `0x07`:
+Example, reading `meta.schema_module_count` with Request ID `0x07`:
 
 ```text
-01    07          13        6d 65 74 61 2e 73 63 ... 65 73
-GET   request_id  path_len  "meta.schema_modules" (19 bytes)
+01    07          18        6d 65 74 61 2e 73 63 ... 6e 74
+GET   request_id  path_len  "meta.schema_module_count" (24 bytes)
 ```
 
 ### SET
@@ -416,6 +454,7 @@ V1 error codes:
 0x07  command_rejected
 0x08  busy
 0x09  internal_error
+0x0a  access_denied
 ```
 
 `unknown_operation` means the operation byte is not a known IT request
@@ -431,6 +470,12 @@ operation, but the current state of the target forbids it, for example a `SET`
 of the exposure while auto exposure is on. It answers `SET` and `CMD`. The same
 request gets the same answer until that state changes, so a client changes the
 state first, or gives up; it does not retry the request unchanged.
+
+`access_denied` means the request is well formed and the path supports the
+operation, but the link it came from may not make it, see trusted-write in
+[Schema Modules](#schema-modules). The same request from the same link gets
+the same answer. It is produced by an Initiator that routes requests, for the
+requests of its own clients; a Target behind it never needs to produce it.
 
 `busy` is transient only: the target cannot handle the request yet, for a
 reason that ends by itself, for example while the target is still starting.

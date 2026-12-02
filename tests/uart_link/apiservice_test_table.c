@@ -226,8 +226,8 @@ uint8_t apiservice_test_cmd_u8_r(const apiservice_value_t *arg,
 const apiservice_state_entry_t apiservice_test_table[] = {
     ENTRY("debug.dbg_var", APISERVICE_VALUE_TYPE_U8,
           apiservice_get_var_u8, apiservice_set_var_u8, &dbg_var),
-    ENTRY("meta.schema_modules", APISERVICE_VALUE_TYPE_BYTES,
-          apiservice_get_meta_schema_modules, NULL, NULL),
+    ENTRY("meta.schema_module_count", APISERVICE_VALUE_TYPE_U8,
+          apiservice_get_meta_schema_module_count, NULL, NULL),
     ENTRY("test.bool_rw", APISERVICE_VALUE_TYPE_BOOL,
           apiservice_get_var_bool, apiservice_set_var_bool,
           &apiservice_test_bool_rw),
@@ -279,6 +279,8 @@ const size_t apiservice_test_table_count =
 /* Sorted by path, like the table that the linker builds. test.u8_r is also
  * in the state entry table. */
 const apiservice_cmd_entry_t apiservice_test_cmd_table[] = {
+    CMD_ENTRY("meta.schema_module", APISERVICE_VALUE_TYPE_U8,
+              APISERVICE_VALUE_TYPE_BYTES, apiservice_cmd_meta_schema_module),
     CMD_ENTRY("test.cmd_echo", APISERVICE_VALUE_TYPE_BYTES,
               APISERVICE_VALUE_TYPE_BYTES, apiservice_test_cmd_echo),
     CMD_ENTRY("test.cmd_none", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE,
@@ -297,6 +299,21 @@ const apiservice_cmd_entry_t apiservice_test_cmd_table[] = {
 
 const size_t apiservice_test_cmd_table_count =
     sizeof(apiservice_test_cmd_table) / sizeof(apiservice_test_cmd_table[0]);
+
+#define CONTRACT_ENTRY(ns_, id_, major_, minor_, flags_) \
+    { .ns = ns_, .ns_len = sizeof(ns_) - 1, .id = id_, \
+      .id_len = sizeof(id_) - 1, .major = major_, .minor = minor_, \
+      .flags = flags_ }
+
+/* Sorted by namespace, like the table that the linker builds. */
+const apiservice_contract_entry_t apiservice_test_contract_table[] = {
+    CONTRACT_ENTRY("debug", "test.debug", 2, 0, 0),
+    CONTRACT_ENTRY("test", "bitcraze.test", 0, 1, APISERVICE_TRUSTED_WRITE),
+};
+
+const size_t apiservice_test_contract_table_count =
+    sizeof(apiservice_test_contract_table) /
+    sizeof(apiservice_test_contract_table[0]);
 
 void apiservice_test_reset(void)
 {
@@ -333,6 +350,8 @@ void apiservice_test_use_table(void)
     apiservice_test_reset();
     apiservice_init_registry(apiservice_test_table, apiservice_test_table_count,
                              apiservice_test_cmd_table,
-                             apiservice_test_cmd_table_count);
+                             apiservice_test_cmd_table_count,
+                             apiservice_test_contract_table,
+                             apiservice_test_contract_table_count);
     apiservice_notify_reset();
 }
