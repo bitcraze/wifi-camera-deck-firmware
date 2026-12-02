@@ -331,28 +331,28 @@ static uint8_t set_auto_white_balance(void *ctx, const apiservice_value_t *in)
     return set_result(camera_sensor_set_auto_white_balance(in->b));
 }
 
-static uint8_t get_red_gain(const void *ctx, apiservice_value_t *out)
+static uint8_t get_white_balance_red_gain(const void *ctx, apiservice_value_t *out)
 {
     (void)ctx;
-    return get_result(camera_sensor_get_red_gain(&out->u16));
+    return get_result(camera_sensor_get_white_balance_red_gain(&out->u16));
 }
 
-static uint8_t set_red_gain(void *ctx, const apiservice_value_t *in)
+static uint8_t set_white_balance_red_gain(void *ctx, const apiservice_value_t *in)
 {
     (void)ctx;
-    return set_result(camera_sensor_set_red_gain(in->u16));
+    return set_result(camera_sensor_set_white_balance_red_gain(in->u16));
 }
 
-static uint8_t get_blue_gain(const void *ctx, apiservice_value_t *out)
+static uint8_t get_white_balance_blue_gain(const void *ctx, apiservice_value_t *out)
 {
     (void)ctx;
-    return get_result(camera_sensor_get_blue_gain(&out->u16));
+    return get_result(camera_sensor_get_white_balance_blue_gain(&out->u16));
 }
 
-static uint8_t set_blue_gain(void *ctx, const apiservice_value_t *in)
+static uint8_t set_white_balance_blue_gain(void *ctx, const apiservice_value_t *in)
 {
     (void)ctx;
-    return set_result(camera_sensor_set_blue_gain(in->u16));
+    return set_result(camera_sensor_set_white_balance_blue_gain(in->u16));
 }
 
 APISERVICE_STATE_FN("camera.color", APISERVICE_VALUE_TYPE_BOOL, get_color, set_color);
@@ -384,5 +384,7 @@ APISERVICE_STATE_FN("camera.max_frame_rate", APISERVICE_VALUE_TYPE_U16, get_max_
 APISERVICE_STATE_FN("camera.frame_rate", APISERVICE_VALUE_TYPE_U16, get_frame_rate, NULL);
 APISERVICE_STATE_FN("camera.auto_white_balance", APISERVICE_VALUE_TYPE_BOOL, get_auto_white_balance,
                     set_auto_white_balance);
-APISERVICE_STATE_FN("camera.red_gain", APISERVICE_VALUE_TYPE_U16, get_red_gain, set_red_gain);
-APISERVICE_STATE_FN("camera.blue_gain", APISERVICE_VALUE_TYPE_U16, get_blue_gain, set_blue_gain);
+APISERVICE_STATE_FN("camera.white_balance_red_gain", APISERVICE_VALUE_TYPE_U16, get_white_balance_red_gain,
+                    set_white_balance_red_gain);
+APISERVICE_STATE_FN("camera.white_balance_blue_gain", APISERVICE_VALUE_TYPE_U16, get_white_balance_blue_gain,
+                    set_white_balance_blue_gain);

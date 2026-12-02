@@ -81,10 +81,10 @@ int32_t                       camera_sensor_set_auto_white_balance(bool enable);
 int32_t                       camera_sensor_get_auto_white_balance(bool *enable);
 /* Raw 10-bit gains, relative to green (reset value 0x100). Setting one returns -EPERM
  * while auto white balance is on, and -EINVAL above 0x3FF. */
-int32_t                       camera_sensor_set_red_gain(uint16_t gain);
-int32_t                       camera_sensor_get_red_gain(uint16_t *gain);
-int32_t                       camera_sensor_set_blue_gain(uint16_t gain);
-int32_t                       camera_sensor_get_blue_gain(uint16_t *gain);
+int32_t                       camera_sensor_set_white_balance_red_gain(uint16_t gain);
+int32_t                       camera_sensor_get_white_balance_red_gain(uint16_t *gain);
+int32_t                       camera_sensor_set_white_balance_blue_gain(uint16_t gain);
+int32_t                       camera_sensor_get_white_balance_blue_gain(uint16_t *gain);
 
 /* Crop, skipping, binning and scaling are set together. -EINVAL if the sensor can't do it.
  * A manual exposure keeps its time, rounded to the rows of the new framing, so the exposure that

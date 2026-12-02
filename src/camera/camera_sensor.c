@@ -1071,7 +1071,7 @@ static int32_t nt99141_get_wb_gain(uint16_t reg_h, uint16_t *gain)
     return err;
 }
 
-int32_t camera_sensor_set_red_gain(uint16_t gain)
+int32_t camera_sensor_set_white_balance_red_gain(uint16_t gain)
 {
     const int32_t err = sensor_check_nt99141();
     if (err != 0) {
@@ -1080,7 +1080,7 @@ int32_t camera_sensor_set_red_gain(uint16_t gain)
     return nt99141_set_wb_gain(NT99141_REG_WB_GAIN_R_H, gain);
 }
 
-int32_t camera_sensor_get_red_gain(uint16_t *gain)
+int32_t camera_sensor_get_white_balance_red_gain(uint16_t *gain)
 {
     if (gain == NULL) {
         return -EINVAL;
@@ -1092,7 +1092,7 @@ int32_t camera_sensor_get_red_gain(uint16_t *gain)
     return nt99141_get_wb_gain(NT99141_REG_WB_GAIN_R_H, gain);
 }
 
-int32_t camera_sensor_set_blue_gain(uint16_t gain)
+int32_t camera_sensor_set_white_balance_blue_gain(uint16_t gain)
 {
     const int32_t err = sensor_check_nt99141();
     if (err != 0) {
@@ -1101,7 +1101,7 @@ int32_t camera_sensor_set_blue_gain(uint16_t gain)
     return nt99141_set_wb_gain(NT99141_REG_WB_GAIN_B_H, gain);
 }
 
-int32_t camera_sensor_get_blue_gain(uint16_t *gain)
+int32_t camera_sensor_get_white_balance_blue_gain(uint16_t *gain)
 {
     if (gain == NULL) {
         return -EINVAL;

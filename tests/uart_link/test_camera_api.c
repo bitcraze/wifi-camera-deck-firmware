@@ -141,10 +141,10 @@ int32_t camera_sensor_set_max_frame_rate(uint16_t fps) { s_set_arg = fps; return
 int32_t camera_sensor_get_frame_rate(uint16_t *fps) { *fps = 0x1234u; return stub("get_frame_rate"); }
 int32_t camera_sensor_get_auto_white_balance(bool *enable) { *enable = true; return stub("get_auto_white_balance"); }
 int32_t camera_sensor_set_auto_white_balance(bool enable) { s_set_arg = enable; return stub("set_auto_white_balance"); }
-int32_t camera_sensor_get_red_gain(uint16_t *gain) { *gain = 0x1234u; return stub("get_red_gain"); }
-int32_t camera_sensor_set_red_gain(uint16_t gain) { s_set_arg = gain; return stub("set_red_gain"); }
-int32_t camera_sensor_get_blue_gain(uint16_t *gain) { *gain = 0x1234u; return stub("get_blue_gain"); }
-int32_t camera_sensor_set_blue_gain(uint16_t gain) { s_set_arg = gain; return stub("set_blue_gain"); }
+int32_t camera_sensor_get_white_balance_red_gain(uint16_t *gain) { *gain = 0x1234u; return stub("get_white_balance_red_gain"); }
+int32_t camera_sensor_set_white_balance_red_gain(uint16_t gain) { s_set_arg = gain; return stub("set_white_balance_red_gain"); }
+int32_t camera_sensor_get_white_balance_blue_gain(uint16_t *gain) { *gain = 0x1234u; return stub("get_white_balance_blue_gain"); }
+int32_t camera_sensor_set_white_balance_blue_gain(uint16_t gain) { s_set_arg = gain; return stub("set_white_balance_blue_gain"); }
 
 /* The value each path is set to and read back: a bool true, the u8 0x5A, the u16
  * 0x1234, the u32 0x12345678, the 14 framing bytes or the 16 zone weights. The get
@@ -208,10 +208,10 @@ static const camera_path_t k_paths[] = {
     { "camera.frame_rate", APISERVICE_VALUE_TYPE_U16, k_u16, sizeof(k_u16), 0u, "get_frame_rate", NULL },
     { "camera.auto_white_balance", APISERVICE_VALUE_TYPE_BOOL, k_bool, sizeof(k_bool), 1u,
       "get_auto_white_balance", "set_auto_white_balance" },
-    { "camera.red_gain", APISERVICE_VALUE_TYPE_U16, k_u16, sizeof(k_u16), 0x1234u, "get_red_gain",
-      "set_red_gain" },
-    { "camera.blue_gain", APISERVICE_VALUE_TYPE_U16, k_u16, sizeof(k_u16), 0x1234u, "get_blue_gain",
-      "set_blue_gain" },
+    { "camera.white_balance_red_gain", APISERVICE_VALUE_TYPE_U16, k_u16, sizeof(k_u16), 0x1234u,
+      "get_white_balance_red_gain", "set_white_balance_red_gain" },
+    { "camera.white_balance_blue_gain", APISERVICE_VALUE_TYPE_U16, k_u16, sizeof(k_u16), 0x1234u,
+      "get_white_balance_blue_gain", "set_white_balance_blue_gain" },
 };
 
 #define PATH_COUNT (sizeof(k_paths) / sizeof(k_paths[0]))
