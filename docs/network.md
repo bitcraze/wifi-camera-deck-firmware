@@ -57,6 +57,11 @@ no lease within 15 s. The deck's client keeps asking while the link is up,
 with `ipv4.state` at 1 (configuring), and the link stays connected. A lease
 that is lost sets `ipv4.state` back to 1.
 
+Before it uses a lease, lwIP checks that no other host has the address
+(address conflict detection, RFC 5227, `LWIP_DHCP_DOES_ACD_CHECK`): 3 ARP
+probes and waits, about 7 s on hardware between the join and `ipv4.state` 2.
+The SDK's DHCP client did the same.
+
 ### Static and server
 
 The deck sets the address when the link is up, and `ipv4.state` goes to 2

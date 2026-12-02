@@ -25,6 +25,10 @@ needs for `SET wifi.password` with a 63-byte passphrase.
 
 - A join scans all channels and picks the AP with the best signal
   (`scan_mode` 1 of the SDK).
+- Protected management frames (PMF, 802.11w) are optional (`pmf_cfg` 1 of
+  the SDK, `ieee80211w=1` of wpa_supplicant). A network in WPA2/WPA3
+  transition mode may let the join use WPA3-SAE, which needs them: without
+  them the AP refused the association (status code 5) on hardware.
 - The deck keeps joining again until `wifi.disconnect`: a wrong password is
   retried with growing pauses, an AP that is not found about every 7 s.
 - `wifi.rssi` is the signal of the last beacon of the AP joined.

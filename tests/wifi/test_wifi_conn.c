@@ -860,6 +860,7 @@ static void test_runtime_station_flow(void)
     /* The network module runs DHCP. */
     CHECK(s_fake_sta_connect_params.use_dhcp == 0);
     CHECK(s_fake_sta_connect_params.scan_mode == 1);
+    CHECK(s_fake_sta_connect_params.pmf_cfg == 1);
     CHECK(s_fake_autoconnect_enable_calls == 1);
     CHECK(s_fake_ap_start_calls == 0);
     /* Nothing to leave on the first join. */

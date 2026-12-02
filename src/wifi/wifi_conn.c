@@ -513,6 +513,10 @@ static int32_t start_station(const wifi_conn_t *settings)
     params.use_dhcp = 0;
     /* Full scan so the best AP is picked, not the first SSID match */
     params.scan_mode = 1;
+    /* Protected management frames optional, as ieee80211w=1: a WPA2/WPA3
+     * network may let the join use WPA3-SAE, which needs them, and refuses
+     * the association without. */
+    params.pmf_cfg = 1;
 
     CONSOLE_INFO(WIFI, "Connecting to \"%.*s\"", (int)params.ssid_len, (const char *)params.ssid);
     if (wifi_mgmr_sta_connect(&params) != 0) {

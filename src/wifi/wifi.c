@@ -24,11 +24,10 @@
 #define WIFI_STACK_SIZE (1536)
 
 /* The stack of the WiFi event task, in words. Measured on hardware at most
- * 163 words used, by a disconnect event and by scan collection, before the
- * console lines were added: a console line formats into a buffer of
- * CONSOLESERVICE_LINE_MAX bytes on the stack. The task now also brings the
- * network up and down, which calls lwIP and formats addresses: raised until
- * measured again on hardware. */
+ * 259 words used, over an AP start with the DHCP server, a station join with
+ * a DHCP lease and with a static address, a failed join, a scan and a
+ * disconnect (FreeRTOS high-water mark, 2026-12-02). A console line formats
+ * into a buffer of CONSOLESERVICE_LINE_MAX bytes on the stack. */
 #define WIFI_EVENT_STACK_WORDS  (768)
 #define WIFI_EVENT_QUEUE_LENGTH (8)
 
