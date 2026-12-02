@@ -15,6 +15,7 @@
 
 #include "apiservice.h"
 #include "consoleservice.h"
+#include "dhcpserver.h"
 #include "network_config.h"
 #include "network_internal.h"
 
@@ -86,6 +87,29 @@ static bool set_state_on_link(uint32_t generation, uint8_t state)
     return changed;
 }
 
+/* Start the DHCP server of the server mode on netif. */
+static void start_dhcp_server(struct netif *netif, const network_config_t *config,
+                              const network_config_pool_t *pool)
+{
+    dhcpmessage_config_t server = { 0 };
+
+    memcpy(server.address, config->static_address, sizeof(server.address));
+    network_config_prefix_to_netmask(config->static_prefix_len, server.netmask);
+    /* 0.0.0.0 for none: the clients then get no router or DNS option */
+    memcpy(server.router, config->static_gateway, sizeof(server.router));
+    memcpy(server.dns, config->static_dns, sizeof(server.dns));
+    memcpy(server.pool_first, pool->first, sizeof(server.pool_first));
+    server.pool_count = pool->count;
+
+    const int32_t err = dhcpserver_start(netif, &server);
+    if (err != 0) {
+        CONSOLE_ERROR(NET, "DHCP server not started (%ld)", (long)err);
+        return;
+    }
+    CONSOLE_INFO(NET, "DHCP server on, %u addresses from %u.%u.%u.%u", (unsigned)pool->count,
+                 pool->first[0], pool->first[1], pool->first[2], pool->first[3]);
+}
+
 /* Called without the lwIP core lock. */
 static void report_up(struct netif *netif)
 {
@@ -153,6 +177,7 @@ void network_set_link_up(struct netif *netif)
     s_netif = netif;
     s_link_generation++;
     const network_config_t config = s_running;
+    const network_config_pool_t pool = s_running_pool;
     unlock();
 
     LOCK_TCPIP_CORE();
@@ -189,6 +214,9 @@ void network_set_link_up(struct netif *netif)
         dns_setserver(0, &dns);
         UNLOCK_TCPIP_CORE();
         report_up(netif);
+        if (config.ipv4_mode == NETWORK_IPV4_MODE_SERVER) {
+            start_dhcp_server(netif, &config, &pool);
+        }
         set_state(NETWORK_IPV4_STATE_UP);
         break;
     case NETWORK_IPV4_MODE_DISABLED:
@@ -209,6 +237,9 @@ void network_set_link_down(void)
         return;
     }
 
+    if (mode == NETWORK_IPV4_MODE_SERVER) {
+        dhcpserver_stop();
+    }
     LOCK_TCPIP_CORE();
     if (mode == NETWORK_IPV4_MODE_AUTO) {
         dhcp_release_and_stop(netif);

@@ -53,6 +53,10 @@ test-uart-link:
 test-wifi:
     @tests/wifi/run_tests.sh
 
+# Run host tests for the DHCP server messages and leases
+test-dhcpserver:
+    @tests/dhcpserver/run_tests.sh
+
 # Run host tests for the network settings
 test-network:
     @tests/network/run_tests.sh
@@ -126,5 +130,5 @@ monitor port: python-sync
     @uv run python -m serial.tools.miniterm "{{port}}" 2000000
 
 # CI entry point
-ci: test test-board test-led test-network test-uart-link test-wifi build
+ci: test test-board test-dhcpserver test-led test-network test-uart-link test-wifi build
     @echo "CI checks completed."

@@ -56,15 +56,17 @@ int32_t network_prepare(network_link_t link, const char **why);
 
 /**
  * @brief Bring IPv4 up on netif with the settings kept by network_prepare():
- * start the DHCP client in auto mode, or set the static address. Called in
- * the WiFi event task when the link is up.
+ * start the DHCP client in auto mode, or set the static address, and in
+ * server mode start the DHCP server. Called in the WiFi event task when the
+ * link is up.
  */
 void network_set_link_up(struct netif *netif);
 
 /**
- * @brief Take IPv4 down: stop the DHCP client, clear the address. Called
- * when the link goes down, in the WiFi event task, and by the link's start
- * and stop commands, in the API Service task. Does nothing while it is down.
+ * @brief Take IPv4 down: stop the DHCP client or server, clear the address.
+ * Called when the link goes down, in the WiFi event task, and by the link's
+ * start and stop commands, in the API Service task. Does nothing while it is
+ * down.
  */
 void network_set_link_down(void);
 
