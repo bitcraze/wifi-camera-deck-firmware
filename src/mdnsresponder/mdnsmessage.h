@@ -10,13 +10,11 @@
 #include <stdint.h>
 
 #define MDNSMESSAGE_PORT 5353U
-#define MDNSMESSAGE_HOST_PREFIX "bccam-"
 #define MDNSMESSAGE_DOMAIN "local"
 #define MDNSMESSAGE_SERVICE_NAME "_bccam._udp." MDNSMESSAGE_DOMAIN
 #define MDNSMESSAGE_SERVICES_NAME "_services._dns-sd._udp." MDNSMESSAGE_DOMAIN
-/* Host label: the prefix and three ID bytes in hex */
-#define MDNSMESSAGE_LABEL_EXAMPLE MDNSMESSAGE_HOST_PREFIX "xxxxxx"
-#define MDNSMESSAGE_ID_SIZE 3U
+/* Host label: the deck's hostname, one DNS label */
+#define MDNSMESSAGE_LABEL_MAX_LEN 63U
 #define MDNSMESSAGE_IPV4_SIZE 4U
 
 /* The deck's records, one bit each, in the order they go in a response */
@@ -36,8 +34,8 @@ typedef enum {
                                MDNSMESSAGE_SRV | MDNSMESSAGE_TXT | MDNSMESSAGE_A)
 
 typedef struct {
-    char host_name[sizeof(MDNSMESSAGE_LABEL_EXAMPLE "." MDNSMESSAGE_DOMAIN)];
-    char instance_name[sizeof(MDNSMESSAGE_LABEL_EXAMPLE "." MDNSMESSAGE_SERVICE_NAME)];
+    char host_name[MDNSMESSAGE_LABEL_MAX_LEN + sizeof("." MDNSMESSAGE_DOMAIN)];
+    char instance_name[MDNSMESSAGE_LABEL_MAX_LEN + sizeof("." MDNSMESSAGE_SERVICE_NAME)];
     uint8_t address[MDNSMESSAGE_IPV4_SIZE]; /* Network byte order */
     uint16_t service_port;
 } mdnsmessage_host_t;
@@ -51,9 +49,12 @@ typedef struct {
     size_t questions_end;
 } mdnsmessage_query_t;
 
-/* Names the host after id, such as the end of its MAC address, with no address yet */
-void mdnsmessage_host_init(mdnsmessage_host_t *host, const uint8_t id[MDNSMESSAGE_ID_SIZE],
-                           uint16_t service_port);
+/*
+ * Names the host and its service instance after label, the hostname, in
+ * lower case since names are compared after lowering the queries. No address
+ * yet. A label longer than MDNSMESSAGE_LABEL_MAX_LEN is cut.
+ */
+void mdnsmessage_host_init(mdnsmessage_host_t *host, const char *label, uint16_t service_port);
 
 /*
  * Reads a query into the records that answer it and the ones the asker will

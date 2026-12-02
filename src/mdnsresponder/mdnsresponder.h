@@ -2,8 +2,10 @@
 
 /*
  * Makes the deck findable with mDNS (RFC 6762) and DNS-SD (RFC 6763) as host
- * bccam-XXXXXX.local and as a _bccam._udp service on the MJPEG stream port,
- * where XXXXXX is the end of the WiFi MAC address.
+ * <hostname>.local and as a _bccam._udp service on the MJPEG stream port,
+ * where hostname is network.hostname, bccam-XXXXXX by default, XXXXXX being
+ * the end of the WiFi MAC address. Answers on the station's network or on
+ * the deck's own AP, whichever is up.
  */
 
 #include <stdint.h>

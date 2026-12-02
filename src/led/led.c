@@ -13,6 +13,7 @@
 #include "mjpegstreamer.h"
 #include "qcc74x_gpio.h"
 #include "task.h"
+#include "network.h"
 #include "wifi.h"
 
 /* How often the states shown by the LEDs are read when no blink transition
@@ -35,10 +36,11 @@ static void read_snapshot(led_core_snapshot_t *snapshot)
     wifi_conn_state_t wifi_state;
 
     if (wifi_get_state(&wifi_state) != 0) {
-        wifi_state = WIFI_CONN_STATE_DISCONNECTED;
+        wifi_state = WIFI_CONN_STATE_IDLE;
     }
     snapshot->system_init_failed = system_init_failed;
     snapshot->wifi_state = wifi_state;
+    snapshot->network_ready = network_get_ready();
     snapshot->camera_state = camera_get_state();
     snapshot->streamer_state = mjpegstreamer_get_state();
 }

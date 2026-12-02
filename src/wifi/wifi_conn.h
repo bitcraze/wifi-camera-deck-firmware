@@ -1,9 +1,10 @@
 #pragma once
 
-/* WiFi connection: stores the network to join, joins and leaves it in the
- * SDK, tracks the connection state and the reason of a failed join, and
- * serves them to the public wrappers in wifi.c. Internal header of the wifi
- * module.
+/* WiFi link: stores the settings of the link, starts and stops it in the SDK
+ * as a station or as an access point (AP), tracks the link state, the reason
+ * of a failure and the stations joined to the AP, and serves them to the
+ * public wrappers in wifi.c. Brings the network module up and down with the
+ * link. Internal header of the wifi module.
  *
  * The functions that take a wifi_conn_t handle the connection struct itself,
  * and leave the locking to the caller. */
@@ -12,22 +13,21 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "wifi.h" /* wifi_conn_state_t */
+#include "wifi.h" /* wifi_conn_state_t, wifi_mode_t */
 
 #define WIFI_CONN_SSID_MAX_LEN 32
 #define WIFI_CONN_PASSWORD_MIN_LEN 8
 #define WIFI_CONN_PASSWORD_MAX_LEN 63
-
-/* A join that is connected but has no IP address after this long is
- * reported as failed, with the reason no IP address. */
-#define WIFI_CONN_DHCP_TIMEOUT_MS 15000u
+#define WIFI_CONN_AP_CHANNEL_MIN 1u
+#define WIFI_CONN_AP_CHANNEL_MAX 13u
+#define WIFI_CONN_AP_CHANNEL_DEFAULT 6u
 
 /* The values of the path wifi.fail_reason. */
 typedef enum {
     WIFI_CONN_FAIL_NONE = 0,
-    WIFI_CONN_FAIL_AP_NOT_FOUND = 1,
+    WIFI_CONN_FAIL_NOT_FOUND = 1,
     WIFI_CONN_FAIL_AUTH = 2,
-    WIFI_CONN_FAIL_NO_IP = 3,
+    WIFI_CONN_FAIL_AP_START = 3,
     WIFI_CONN_FAIL_OTHER = 4,
 } wifi_conn_fail_reason_t;
 
@@ -44,33 +44,41 @@ typedef enum {
 /* What an event changed: a mask of these, for the paths to notify. */
 #define WIFI_CONN_CHANGED_STATE 0x01u
 #define WIFI_CONN_CHANGED_FAIL_REASON 0x02u
+#define WIFI_CONN_CHANGED_AP_CLIENTS 0x04u
 
 typedef struct {
+    /* The settings, applied by wifi_conn_begin() */
     uint8_t ssid[WIFI_CONN_SSID_MAX_LEN];
-    uint8_t ssid_len;  // 0 until set
+    uint8_t ssid_len;
     char password[WIFI_CONN_PASSWORD_MAX_LEN + 1];  // NUL-terminated
     uint8_t password_len;
-    uint8_t state;        // a wifi_conn_state_t
-    uint8_t fail_reason;  // a wifi_conn_fail_reason_t
-    bool active;          // a join was asked for and not stopped; auto-reconnect is assumed on while set
-    bool joined;          // the running attempt got CONNECTED
-    uint32_t connected_ms;  // when the running attempt got CONNECTED
+    uint8_t mode;        // a wifi_mode_t
+    uint8_t ap_channel;  // 1 to 13
+    /* The link */
+    uint8_t running_mode;     // the mode applied by wifi_conn_begin()
+    uint8_t running_channel;  // AP: the channel applied by wifi_conn_begin()
+    uint8_t state;            // a wifi_conn_state_t
+    uint8_t fail_reason;      // a wifi_conn_fail_reason_t
+    uint8_t ap_clients;       // AP: stations joined
+    uint8_t ap_stops_requested;  // AP stops asked for, whose event is not in yet
+    bool active;              // a link was asked for and not stopped
+    bool joined;              // station: the running attempt got CONNECTED
 } wifi_conn_t;
 
 /**
- * @brief Set the connection to disconnected, without a network.
+ * @brief Set the settings to their defaults and the link to idle.
  */
 void wifi_conn_reset(wifi_conn_t *conn);
 
 /**
- * @brief Store the SSID of the network to join, as bytes.
+ * @brief Store the SSID, as bytes.
  *
- * @return 0, or -EINVAL if ssid_len is 0 or above WIFI_CONN_SSID_MAX_LEN.
+ * @return 0, or -EINVAL if ssid_len is above WIFI_CONN_SSID_MAX_LEN.
  */
 int32_t wifi_conn_store_ssid(wifi_conn_t *conn, const uint8_t *ssid, size_t ssid_len);
 
 /**
- * @brief Store the passphrase of the network to join.
+ * @brief Store the passphrase.
  *
  * @param password    The passphrase, not NUL-terminated. Not used if len is 0.
  * @param password_len 0 for an open network, or WIFI_CONN_PASSWORD_MIN_LEN to
@@ -81,39 +89,54 @@ int32_t wifi_conn_store_ssid(wifi_conn_t *conn, const uint8_t *ssid, size_t ssid
 int32_t wifi_conn_store_password(wifi_conn_t *conn, const char *password, size_t password_len);
 
 /**
- * @brief Start a join of the stored network.
+ * @brief Store the mode, a wifi_mode_t.
  *
- * Sets the state to connecting and the fail reason to none.
+ * @return 0, or -EINVAL for an unknown mode.
+ */
+int32_t wifi_conn_store_mode(wifi_conn_t *conn, uint8_t mode);
+
+/**
+ * @brief Store the AP channel.
+ *
+ * @return 0, or -EINVAL outside WIFI_CONN_AP_CHANNEL_MIN to _MAX.
+ */
+int32_t wifi_conn_store_ap_channel(wifi_conn_t *conn, uint8_t channel);
+
+/**
+ * @brief Check the settings before a start.
+ *
+ * @param channel_count The number of channels the country allows, 1 to it.
+ * @param why           Out: on failure, why, for the client.
+ *
+ * @return 0, -ENOENT if no SSID is set, or -EINVAL if the settings cannot be
+ *         applied.
+ */
+int32_t wifi_conn_check(const wifi_conn_t *conn, uint8_t channel_count, const char **why);
+
+/**
+ * @brief Start the link with the stored settings.
+ *
+ * Applies the mode and the channel, sets the state to connecting and the fail
+ * reason to none, and clears the AP stations.
  *
  * @return WIFI_CONN_CHANGED_* mask, or -ENOENT if no SSID is set.
  */
 int32_t wifi_conn_begin(wifi_conn_t *conn);
 
 /**
- * @brief Stop joining, or leave the network. Sets the state to disconnected.
+ * @brief Stop the link. Sets the state to idle.
  *
  * @return WIFI_CONN_CHANGED_* mask.
  */
 uint8_t wifi_conn_end(wifi_conn_t *conn);
 
 /* The SDK events. Each returns a WIFI_CONN_CHANGED_* mask. Events while no
- * join is active only bring the state to disconnected. */
+ * link is active only bring the state to idle. Station events are ignored in
+ * AP mode, and AP events in station mode. */
 
 uint8_t wifi_conn_on_connecting(wifi_conn_t *conn);
 
-/**
- * @param now_ms The current time in milliseconds, may wrap. Starts the
- *               DHCP timeout.
- */
-uint8_t wifi_conn_on_connected(wifi_conn_t *conn, uint32_t now_ms);
-
-uint8_t wifi_conn_on_got_ip(wifi_conn_t *conn);
-
-/**
- * @brief The IP address was lost while still connected. Back to connected,
- * and the DHCP timeout starts again.
- */
-uint8_t wifi_conn_on_lost_ip(wifi_conn_t *conn, uint32_t now_ms);
+uint8_t wifi_conn_on_connected(wifi_conn_t *conn);
 
 /**
  * @brief The join failed, or the network was left.
@@ -127,10 +150,33 @@ uint8_t wifi_conn_on_lost_ip(wifi_conn_t *conn, uint32_t now_ms);
 uint8_t wifi_conn_on_disconnect(wifi_conn_t *conn, uint16_t status_code);
 
 /**
- * @brief Report a join that has been connected without an IP address for
- * WIFI_CONN_DHCP_TIMEOUT_MS as failed, with the reason no IP address.
+ * @brief The AP was asked to stop: its stop event is not a failure. Pending
+ * stops are forgotten when a station link begins.
  */
-uint8_t wifi_conn_check_dhcp_timeout(wifi_conn_t *conn, uint32_t now_ms);
+void wifi_conn_expect_ap_stop(wifi_conn_t *conn);
+
+/**
+ * @brief The AP stop asked for failed: no stop event will come.
+ */
+void wifi_conn_cancel_ap_stop(wifi_conn_t *conn);
+
+uint8_t wifi_conn_on_ap_started(wifi_conn_t *conn);
+
+/**
+ * @brief The AP stopped. A stop that the deck asked for is not a failure.
+ * Any other stop sets the state to failed: with the reason AP start before the
+ * AP was up, other after.
+ */
+uint8_t wifi_conn_on_ap_stopped(wifi_conn_t *conn);
+
+/**
+ * @brief The SDK refused to start the AP.
+ */
+uint8_t wifi_conn_on_ap_start_failed(wifi_conn_t *conn);
+
+uint8_t wifi_conn_on_ap_station_joined(wifi_conn_t *conn);
+
+uint8_t wifi_conn_on_ap_station_left(wifi_conn_t *conn);
 
 /**
  * @brief The fail reason of a disconnect with this SDK status code.
@@ -145,89 +191,70 @@ wifi_conn_fail_reason_t wifi_conn_fail_reason_of(uint16_t status_code, bool join
 const char *wifi_conn_status_text(uint16_t status_code);
 
 /**
- * @brief Called in the timer task when the DHCP timeout runs out. It must not
- * block: it hands the timeout to the WiFi event task, which then calls
- * wifi_conn_handle_dhcp_timeout().
- */
-typedef void (*wifi_conn_dhcp_timeout_fn_t)(void);
-
-/**
- * @brief Create the locks and the DHCP timer, and set the connection to
- * disconnected, without a network. Called once from wifi_init().
+ * @brief Create the locks and set the link to idle, with the default
+ * settings. Called once from wifi_init().
  *
- * @param on_dhcp_timeout Called when the DHCP timeout runs out.
- * @return 0, or -1 if a lock or the timer could not be created.
+ * @return 0, or -1 if a lock could not be created.
  */
-int32_t wifi_conn_init(wifi_conn_dhcp_timeout_fn_t on_dhcp_timeout);
+int32_t wifi_conn_init(void);
 
 /**
- * @brief Allow joins, once the SDK reported CODE_WIFI_ON_MGMR_DONE.
+ * @brief Allow starts, once the SDK reported CODE_WIFI_ON_MGMR_DONE.
  */
 void wifi_conn_set_ready(void);
 
-/**
- * @brief Store the SSID of the network to join, see wifi_conn_store_ssid().
- * Body of wifi_set_ssid().
- */
+/* Bodies of the setters and getters of wifi.c, see wifi_conn_store_*(). */
 int32_t wifi_conn_set_ssid(const uint8_t *ssid, size_t len);
-
-/**
- * @brief The stored SSID, empty until set. Body of wifi_get_ssid().
- *
- * @return 0, or -EINVAL if size is below WIFI_CONN_SSID_MAX_LEN.
- */
+/* size is at least WIFI_CONN_SSID_MAX_LEN, else -EINVAL. */
 int32_t wifi_conn_get_ssid(uint8_t *ssid, size_t size, size_t *len);
-
-/**
- * @brief Store the passphrase, see wifi_conn_store_password(). Body of
- * wifi_set_password().
- */
 int32_t wifi_conn_set_password(const char *password, size_t len);
+int32_t wifi_conn_set_mode(uint8_t mode);
+int32_t wifi_conn_get_mode(uint8_t *mode);
+int32_t wifi_conn_set_ap_channel(uint8_t channel);
+int32_t wifi_conn_get_ap_channel(uint8_t *channel);
 
 /**
- * @brief Join the stored network, leaving the current one, and keep
- * rejoining after a loss. Body of wifi_connect().
+ * @brief Start the link with the stored settings, stopping the current one,
+ * and bring the network up with it. Body of wifi_connect().
  *
- * @return 0, -ENOENT if no SSID is set, -EAGAIN before wifi_conn_set_ready(),
+ * @param why Out: on -ENOENT or -EINVAL, why, for the client.
+ *
+ * @return 0, -ENOENT if no SSID is set, -EINVAL if the wifi or network
+ *         settings cannot be applied, -EAGAIN before wifi_conn_set_ready(),
  *         or -EIO if the SDK refused the join.
  */
-int32_t wifi_conn_connect(void);
+int32_t wifi_conn_connect(const char **why);
 
 /**
- * @brief Leave the network and stop rejoining. Body of wifi_disconnect().
+ * @brief Stop the link and the network. Body of wifi_disconnect().
  *
  * @return 0, or -EIO if the SDK refused to stop rejoining.
  */
 int32_t wifi_conn_disconnect(void);
 
-/**
- * @brief The state, a wifi_conn_state_t. Body of wifi_get_state().
- */
+/* Bodies of the getters of wifi.c */
 int32_t wifi_conn_get_state(uint8_t *state);
-
-/**
- * @brief The fail reason, a wifi_conn_fail_reason_t. Body of
- * wifi_get_fail_reason().
- */
 int32_t wifi_conn_get_fail_reason(uint8_t *reason);
+int32_t wifi_conn_get_ap_clients(uint8_t *count);
 
 /**
- * @brief Update the connection on an SDK event, and start or stop the DHCP
- * timeout.
+ * @brief The mode and AP channel of the link, and whether it is connected.
+ */
+int32_t wifi_conn_get_link(uint8_t *mode, uint8_t *channel, bool *connected);
+
+/**
+ * @brief Whether the deck runs an AP: from a start in AP mode until the stop.
+ */
+bool wifi_conn_get_ap_active(void);
+
+/**
+ * @brief Update the link on an SDK event, and bring the network up or down
+ * with it.
  *
- * Called in the WiFi event task, queued by wifi_event_handler(). Codes other than
- * CODE_WIFI_ON_CONNECTING, _CONNECTED, _GOT_IP, _LOST_IP and _DISCONNECT
- * change nothing.
+ * Called in the WiFi event task, queued by wifi_event_handler(). Codes other
+ * than CODE_WIFI_ON_CONNECTING, _CONNECTED, _DISCONNECT, _AP_STARTED,
+ * _AP_STOPPED, _AP_STA_ADD and _AP_STA_DEL change nothing.
  *
  * @param status_code The SDK status code of a disconnect, else 0.
  */
 void wifi_conn_handle_event(uint32_t code, uint16_t status_code);
-
-/**
- * @brief Fail a join that has been connected without an IP address for
- * WIFI_CONN_DHCP_TIMEOUT_MS, see wifi_conn_check_dhcp_timeout().
- *
- * Called in the WiFi event task, after the on_dhcp_timeout of
- * wifi_conn_init().
- */
-void wifi_conn_handle_dhcp_timeout(void);

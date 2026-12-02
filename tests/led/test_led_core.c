@@ -13,14 +13,18 @@ static void assert_output(led_core_output_t output,
     assert(output.orange_on == orange_on);
 }
 
+/* For the tests: connected, and the network has an address. */
+#define WIFI_GOT_IP ((wifi_conn_state_t)100)
+
 static led_core_snapshot_t snapshot_of(wifi_conn_state_t wifi_state,
                                        bool camera_capturing,
                                        mjpegstreamer_state_t streamer_state)
 {
+    const bool got_ip = wifi_state == WIFI_GOT_IP;
     led_core_snapshot_t snapshot = {
-        false, wifi_state,
+        false, got_ip ? WIFI_CONN_STATE_CONNECTED : wifi_state,
         camera_capturing ? CAMERA_STATE_CAPTURING : CAMERA_STATE_STARTING,
-        streamer_state,
+        streamer_state, got_ip,
     };
     return snapshot;
 }
@@ -80,7 +84,7 @@ static void test_system_init_failure_pattern(void)
 {
     led_core_t core;
     led_core_snapshot_t snapshot =
-        snapshot_of(WIFI_CONN_STATE_GOT_IP, true, MJPEGSTREAMER_STATE_STREAMING);
+        snapshot_of(WIFI_GOT_IP, true, MJPEGSTREAMER_STATE_STREAMING);
 
     snapshot.system_init_failed = true;
     led_core_init(&core);
@@ -106,7 +110,7 @@ static void test_orange_shows_wifi_state(void)
 
     led_core_init(&core);
 
-    snapshot = wifi_only(WIFI_CONN_STATE_DISCONNECTED);
+    snapshot = wifi_only(WIFI_CONN_STATE_IDLE);
     led_core_update(&core, &snapshot);
     assert_orange_blink(&core, 1000u, 100u, 900u);
 
@@ -122,7 +126,7 @@ static void test_orange_shows_wifi_state(void)
     led_core_update(&core, &snapshot);
     assert_orange_blink(&core, 5000u, 500u, 500u);
 
-    snapshot = wifi_only(WIFI_CONN_STATE_GOT_IP);
+    snapshot = wifi_only(WIFI_GOT_IP);
     led_core_update(&core, &snapshot);
     assert(led_core_get_output(&core, 9000u).orange_on);
     assert(led_core_get_output(&core, 12345u).orange_on);
@@ -173,7 +177,7 @@ static void test_red_green_errors(void)
     assert(led_core_get_output(&core, 1700u).red_green == LED_CORE_RED);
 
     /* No camera sensor */
-    snapshot = snapshot_of(WIFI_CONN_STATE_GOT_IP, false,
+    snapshot = snapshot_of(WIFI_GOT_IP, false,
                            MJPEGSTREAMER_STATE_WAITING_FOR_CLIENT);
     snapshot.camera_state = CAMERA_STATE_ERROR;
     led_core_update(&core, &snapshot);
@@ -181,13 +185,13 @@ static void test_red_green_errors(void)
     assert(led_core_get_output(&core, 1700u).red_green == LED_CORE_RED);
 
     /* Stream failed */
-    snapshot = snapshot_of(WIFI_CONN_STATE_GOT_IP, true, MJPEGSTREAMER_STATE_FAILED);
+    snapshot = snapshot_of(WIFI_GOT_IP, true, MJPEGSTREAMER_STATE_FAILED);
     led_core_update(&core, &snapshot);
     assert_output(led_core_get_output(&core, 1000u), LED_CORE_RED, true);
     assert_output(led_core_get_output(&core, 1700u), LED_CORE_RED, true);
 
     /* Back to green when the error ends */
-    snapshot = snapshot_of(WIFI_CONN_STATE_GOT_IP, true, MJPEGSTREAMER_STATE_STREAMING);
+    snapshot = snapshot_of(WIFI_GOT_IP, true, MJPEGSTREAMER_STATE_STREAMING);
     led_core_update(&core, &snapshot);
     assert(led_core_get_output(&core, 1000u).red_green == LED_CORE_GREEN);
 }
@@ -196,14 +200,14 @@ static void test_leds_are_independent(void)
 {
     led_core_t core;
     led_core_snapshot_t snapshot =
-        snapshot_of(WIFI_CONN_STATE_DISCONNECTED, true, MJPEGSTREAMER_STATE_STREAMING);
+        snapshot_of(WIFI_CONN_STATE_IDLE, true, MJPEGSTREAMER_STATE_STREAMING);
 
     led_core_init(&core);
     led_core_update(&core, &snapshot);
     assert_output(led_core_get_output(&core, 2000u), LED_CORE_GREEN, true);
     assert_output(led_core_get_output(&core, 2100u), LED_CORE_GREEN, false);
 
-    snapshot = snapshot_of(WIFI_CONN_STATE_GOT_IP, false,
+    snapshot = snapshot_of(WIFI_GOT_IP, false,
                            MJPEGSTREAMER_STATE_WAITING_FOR_NETWORK);
     led_core_update(&core, &snapshot);
     assert_output(led_core_get_output(&core, 2000u), LED_CORE_GREEN, true);

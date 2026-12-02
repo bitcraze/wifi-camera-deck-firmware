@@ -43,3 +43,11 @@ The scanner writes `init_list` as one uninterrupted I2C burst and has no way to 
 Adds a weak byte-output hook to the SDK libc console path. The Camera Deck
 overrides it to retain stdout independently of the optional connector UART2
 mirror. The hook also works while no UART console device is configured.
+
+### `0003-dhcp-client-hostname.patch`
+
+Sets `LWIP_NETIF_HOSTNAME` in the lwIP options of the WiFi adapter, so that
+the DHCP client sends the deck's hostname (`network.hostname`) as option 12.
+It adds a `hostname` field to `struct netif`. The prebuilt WiFi libraries only
+hold `net_al_if_t`, a pointer, and the netif storage and all lwIP code are
+built from source, so the layout change stays inside the source build.

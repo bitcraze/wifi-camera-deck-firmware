@@ -4,6 +4,7 @@ set -eu
 cc -Wall -Wextra -Werror -std=c11 \
     -Isrc/led \
     -Isrc/wifi \
+    -Isrc/network \
     -Isrc/mjpegstreamer \
     -Isrc/camera \
     tests/led/test_led_core.c \

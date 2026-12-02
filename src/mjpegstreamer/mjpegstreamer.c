@@ -1,5 +1,6 @@
 #include "mjpegstreamer.h"
 #include "app_config.h"
+#include "network.h"
 #include "wifi.h"
 #include "camera.h"
 #include "udp_registration.h"
@@ -81,9 +82,9 @@ static void mjpegstreamer_task(void *arg)
     udp_client_endpoint_t client;
     err_t           err;
 
-    printf("[UDP] Waiting for WiFi to be ready...\r\n");
+    printf("[UDP] Waiting for the network to be up...\r\n");
     s_state = MJPEGSTREAMER_STATE_WAITING_FOR_NETWORK;
-    while (!wifi_get_network_ready()) {
+    while (!network_get_ready()) {
         vTaskDelay(pdMS_TO_TICKS(100));
     }
     printf("[UDP] Starting UDP server on port %d\r\n", MJPEGSTREAMER_UDP_PORT);
@@ -139,11 +140,11 @@ static void mjpegstreamer_task(void *arg)
 
     while (1) {
         total_frames_captured++;
-        if (!wifi_get_network_ready() || !wifi_get_connected()) {
-            CONSOLE_INFO(STREAM, "Paused, WiFi disconnected");
+        if (!network_get_ready()) {
+            CONSOLE_INFO(STREAM, "Paused, network down");
             camera_set_client_connected(false);
             s_state = MJPEGSTREAMER_STATE_WAITING_FOR_NETWORK;
-            while (!wifi_get_network_ready() || !wifi_get_connected()) {
+            while (!network_get_ready()) {
                 vTaskDelay(pdMS_TO_TICKS(100));
             }
             CONSOLE_INFO(STREAM, "Resumed");

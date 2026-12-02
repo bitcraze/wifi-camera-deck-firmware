@@ -9,6 +9,7 @@ trap 'rm -rf "$workspace"' EXIT
 cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -Itests/wifi/fakes \
     -Isrc/wifi \
+    -Isrc/network \
     -Isrc/apiservice \
     -Isrc/consoleservice \
     tests/wifi/test_wifi_scan.c \
@@ -21,6 +22,7 @@ cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -Itests/wifi/fakes \
     -Isrc/wifi \
+    -Isrc/network \
     -Isrc/apiservice \
     -Isrc/consoleservice \
     tests/wifi/test_wifi_conn.c \

@@ -15,18 +15,19 @@
 #include "consoleservice.h"
 #include "mdnsmessage.h"
 #include "mjpegstreamer.h"
-#include "wifi.h"
+#include "network.h"
 
 /*
  * Leaves out probing for and resolving name conflicts (RFC 6762 sections 8.1
- * and 9), as the name comes from the MAC address, and the random 20-120 ms
- * delay before answers that other responders may also give (section 6).
+ * and 9), as the default name comes from the MAC address and a client that
+ * sets network.hostname chooses it, and the random 20-120 ms delay before
+ * answers that other responders may also give (section 6).
  */
 
 #define MDNSRESPONDER_STACK_SIZE (1024)
 
-/* The host label ends with the last three bytes of the MAC address */
-#define MDNSRESPONDER_MAC_ID_OFFSET 3U
+/* The netifs that can carry the network: the station's and the AP's */
+#define MDNSRESPONDER_NETIF_COUNT 2U
 
 /* RFC 6762 section 8.3: at least two announcements, one second apart */
 #define MDNSRESPONDER_ANNOUNCE_COUNT 2U
@@ -172,22 +173,36 @@ static void handle_query(struct netconn *conn, const struct netif *netif, const 
     }
 }
 
+#if LWIP_IGMP
+/* Built without IGMP, lwIP takes in all multicast. With it the group must be
+ * joined on each netif that carries the network: the station's or the AP's. */
+static void join_group(struct netconn *conn, const struct netif *netif)
+{
+    static const struct netif *s_joined[MDNSRESPONDER_NETIF_COUNT];
+
+    for (size_t i = 0U; i < MDNSRESPONDER_NETIF_COUNT; i++) {
+        if (s_joined[i] == netif) {
+            return;
+        }
+    }
+    ip_addr_t interface;
+    ip_addr_copy_from_ip4(interface, *netif_ip4_addr(netif));
+    if (netconn_join_leave_group(conn, &s_group, &interface, NETCONN_JOIN) != ERR_OK) {
+        printf("[MDNSRESPONDER] Group not joined\r\n");
+        return;
+    }
+    for (size_t i = 0U; i < MDNSRESPONDER_NETIF_COUNT; i++) {
+        if (s_joined[i] == NULL) {
+            s_joined[i] = netif;
+            return;
+        }
+    }
+}
+#endif
+
 static void mdnsresponder_task(void *arg)
 {
     (void)arg;
-
-    while (!wifi_get_network_ready()) {
-        vTaskDelay(pdMS_TO_TICKS(100));
-    }
-
-    const struct netif *netif = wifi_get_netif();
-    if (netif == NULL) {
-        CONSOLE_ERROR(NET, "Name not announced, no WiFi interface");
-        vTaskDelete(NULL);
-        return;
-    }
-    mdnsmessage_host_init(&s_host, &netif->hwaddr[MDNSRESPONDER_MAC_ID_OFFSET],
-                          MJPEGSTREAMER_UDP_PORT);
 
     struct netconn *conn = netconn_new(NETCONN_UDP);
     if (conn == NULL) {
@@ -202,25 +217,40 @@ static void mdnsresponder_task(void *arg)
         vTaskDelete(NULL);
         return;
     }
-#if LWIP_IGMP
-    /* Built without IGMP, lwIP takes in all multicast. With it the group must be joined. */
-    netconn_join_leave_group(conn, &s_group, IP_ADDR_ANY, NETCONN_JOIN);
-#endif
     /* Wake up for the announcements when no queries come in */
     netconn_set_recvtimeout(conn, MDNSRESPONDER_ANNOUNCE_INTERVAL_MS);
 
+    const struct netif *netif = NULL;
+    uint32_t generation = 0U;
     uint32_t announcements_left = 0U;
     TickType_t last_announcement = 0;
 
     while (1) {
-        if (!wifi_get_network_ready()) {
-            /* Announce again on reconnecting, even at the same address */
+        const uint32_t ready_generation = network_get_link_generation();
+        const struct netif *ready_netif = network_get_ready() ? network_get_netif() : NULL;
+
+        if (ready_netif == NULL) {
+            /* Announce again once up, even at the same address */
+            netif = NULL;
             ip4_addr_set_zero(&s_address);
             announcements_left = 0U;
-        } else if (!ip4_addr_isany(netif_ip4_addr(netif)) &&
-                   !ip4_addr_eq(netif_ip4_addr(netif), &s_address)) {
+        } else if (ready_netif != netif || ready_generation != generation ||
+                   (!ip4_addr_isany(netif_ip4_addr(ready_netif)) &&
+                    !ip4_addr_eq(netif_ip4_addr(ready_netif), &s_address))) {
+            /* Up, on a new link (also a restarted one) or at a new address: the hostname may have
+             * changed with it, since the link applies it. */
+            char hostname[MDNSMESSAGE_LABEL_MAX_LEN + 1U];
+            netif = ready_netif;
+            generation = ready_generation;
+            if (network_get_hostname(hostname, sizeof(hostname)) != 0) {
+                hostname[0] = '\0';
+            }
+            mdnsmessage_host_init(&s_host, hostname, MJPEGSTREAMER_UDP_PORT);
             ip4_addr_copy(s_address, *netif_ip4_addr(netif));
             memcpy(s_host.address, &s_address.addr, sizeof(s_host.address));
+#if LWIP_IGMP
+            join_group(conn, netif);
+#endif
             announcements_left = MDNSRESPONDER_ANNOUNCE_COUNT;
             /* host_name ends with ".local". */
             CONSOLE_INFO(NET, "Reachable as %s", s_host.host_name);
@@ -243,7 +273,7 @@ static void mdnsresponder_task(void *arg)
             const u16_t port = netbuf_fromport(inbuf);
             netbuf_delete(inbuf);
 
-            if (!ip4_addr_isany_val(s_address)) {
+            if (netif != NULL && !ip4_addr_isany_val(s_address)) {
                 handle_query(conn, netif, s_rx_buffer, len, &from, port);
             }
         } else if (err != ERR_TIMEOUT && err != ERR_WOULDBLOCK) {

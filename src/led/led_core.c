@@ -80,13 +80,16 @@ static const led_core_pattern_t *orange_pattern(const led_core_snapshot_t *snaps
         return &pattern_off;
     }
     switch (snapshot->wifi_state) {
-        case WIFI_CONN_STATE_DISCONNECTED:
+        case WIFI_CONN_STATE_IDLE:
             return &pattern_slow_blink;
         case WIFI_CONN_STATE_CONNECTING:
-        case WIFI_CONN_STATE_CONNECTED:
         case WIFI_CONN_STATE_FAILED:
             return &pattern_blink;
-        case WIFI_CONN_STATE_GOT_IP:
+        case WIFI_CONN_STATE_CONNECTED:
+            /* Steady once the deck also has an address */
+            if (!snapshot->network_ready) {
+                return &pattern_blink;
+            }
             return &pattern_on;
         default:
             return &pattern_off;

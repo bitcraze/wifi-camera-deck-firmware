@@ -383,15 +383,19 @@ static bool read_known_answer(const mdnsmessage_host_t *host, const uint8_t *mes
     return true;
 }
 
-void mdnsmessage_host_init(mdnsmessage_host_t *host, const uint8_t id[MDNSMESSAGE_ID_SIZE],
-                           uint16_t service_port)
+void mdnsmessage_host_init(mdnsmessage_host_t *host, const char *label, uint16_t service_port)
 {
-    char label[sizeof(MDNSMESSAGE_LABEL_EXAMPLE)];
+    char lower[MDNSMESSAGE_LABEL_MAX_LEN + 1U];
+    size_t len = 0U;
 
-    snprintf(label, sizeof(label), MDNSMESSAGE_HOST_PREFIX "%02x%02x%02x", id[0], id[1], id[2]);
-    snprintf(host->host_name, sizeof(host->host_name), "%s." MDNSMESSAGE_DOMAIN, label);
+    while (len < MDNSMESSAGE_LABEL_MAX_LEN && label[len] != '\0') {
+        lower[len] = (char)tolower((unsigned char)label[len]);
+        len++;
+    }
+    lower[len] = '\0';
+    snprintf(host->host_name, sizeof(host->host_name), "%s." MDNSMESSAGE_DOMAIN, lower);
     snprintf(host->instance_name, sizeof(host->instance_name), "%s." MDNSMESSAGE_SERVICE_NAME,
-             label);
+             lower);
     memset(host->address, 0, sizeof(host->address));
     host->service_port = service_port;
 }

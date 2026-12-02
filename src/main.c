@@ -10,6 +10,7 @@
 #include "led.h"
 #include "mdnsresponder.h"
 #include "mjpegstreamer.h"
+#include "network.h"
 #include "uartruntime.h"
 #include "wifi.h"
 
@@ -40,6 +41,7 @@ int main(void)
      * the startup, so that the failure can be shown on the LEDs. */
     init_ok &= check_init(led_init(), "LED");
     init_ok &= check_init(camera_init(), "Camera");
+    init_ok &= check_init(network_init(), "Network");
     init_ok &= check_init(wifi_init(), "WiFi");
     init_ok &= check_init(mjpegstreamer_init(), "MJPEG streamer");
     init_ok &= check_init(apiservice_init(), "API Service");

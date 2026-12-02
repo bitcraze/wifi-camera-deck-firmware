@@ -7,17 +7,20 @@
 #include "FreeRTOS.h"
 #include "semphr.h"
 #include "task.h"
-#include "timers.h"
 #include "wifi_mgmr_ext.h"
 #include "fhost_wpa.h"
 
 #include "apiservice.h"
 #include "consoleservice.h"
+#include "network.h"
+#include "wifi_internal.h"
 
-/* The WiFi manager is initialized and can join a network. */
+#define WIFI_CONN_AKM_WPA2 "WPA2"
+
+/* The WiFi manager is initialized and can start a link. */
 static volatile bool s_ready;
 
-/* Guards the SDK calls that leave and join a network, so that they are not
+/* Guards the SDK calls that start and stop the link, so that they are not
  * interleaved. */
 static SemaphoreHandle_t s_network_lock;
 static StaticSemaphore_t s_network_lock_storage;
@@ -26,12 +29,6 @@ static StaticSemaphore_t s_network_lock_storage;
 static SemaphoreHandle_t s_conn_lock;
 static StaticSemaphore_t s_conn_lock_storage;
 static wifi_conn_t       s_conn;
-
-/* Runs out when a join has been connected without an IP address for
- * WIFI_CONN_DHCP_TIMEOUT_MS. */
-static TimerHandle_t     s_dhcp_timer;
-static StaticTimer_t     s_dhcp_timer_storage;
-static wifi_conn_dhcp_timeout_fn_t s_on_dhcp_timeout;
 
 static uint8_t set_state(wifi_conn_t *conn, uint8_t state)
 {
@@ -51,20 +48,41 @@ static uint8_t set_fail_reason(wifi_conn_t *conn, uint8_t reason)
     return WIFI_CONN_CHANGED_FAIL_REASON;
 }
 
+static uint8_t set_ap_clients(wifi_conn_t *conn, uint8_t count)
+{
+    if (conn->ap_clients == count) {
+        return 0;
+    }
+    conn->ap_clients = count;
+    return WIFI_CONN_CHANGED_AP_CLIENTS;
+}
+
+/* Set the fail reason before the state, so that a client that sees failed
+ * reads the reason of this failure. */
+static uint8_t fail(wifi_conn_t *conn, uint8_t reason)
+{
+    return set_fail_reason(conn, reason) | set_state(conn, WIFI_CONN_STATE_FAILED);
+}
+
 void wifi_conn_reset(wifi_conn_t *conn)
 {
     memset(conn, 0, sizeof(*conn));
-    conn->state = WIFI_CONN_STATE_DISCONNECTED;
+    conn->mode = WIFI_MODE_STATION;
+    conn->ap_channel = WIFI_CONN_AP_CHANNEL_DEFAULT;
+    conn->running_mode = WIFI_MODE_STATION;
+    conn->state = WIFI_CONN_STATE_IDLE;
     conn->fail_reason = WIFI_CONN_FAIL_NONE;
 }
 
 int32_t wifi_conn_store_ssid(wifi_conn_t *conn, const uint8_t *ssid, size_t ssid_len)
 {
-    if (ssid == NULL || ssid_len == 0 || ssid_len > WIFI_CONN_SSID_MAX_LEN) {
+    if (ssid_len > WIFI_CONN_SSID_MAX_LEN || (ssid == NULL && ssid_len > 0)) {
         return -EINVAL;
     }
     memset(conn->ssid, 0, sizeof(conn->ssid));
-    memcpy(conn->ssid, ssid, ssid_len);
+    if (ssid_len > 0) {
+        memcpy(conn->ssid, ssid, ssid_len);
+    }
     conn->ssid_len = (uint8_t)ssid_len;
     return 0;
 }
@@ -84,6 +102,44 @@ int32_t wifi_conn_store_password(wifi_conn_t *conn, const char *password, size_t
     return 0;
 }
 
+int32_t wifi_conn_store_mode(wifi_conn_t *conn, uint8_t mode)
+{
+    if (mode >= WIFI_MODE_COUNT) {
+        return -EINVAL;
+    }
+    conn->mode = mode;
+    return 0;
+}
+
+int32_t wifi_conn_store_ap_channel(wifi_conn_t *conn, uint8_t channel)
+{
+    if (channel < WIFI_CONN_AP_CHANNEL_MIN || channel > WIFI_CONN_AP_CHANNEL_MAX) {
+        return -EINVAL;
+    }
+    conn->ap_channel = channel;
+    return 0;
+}
+
+int32_t wifi_conn_check(const wifi_conn_t *conn, uint8_t channel_count, const char **why)
+{
+    if (conn->ssid_len == 0) {
+        *why = "no SSID set";
+        return -ENOENT;
+    }
+    if (conn->mode == WIFI_MODE_AP) {
+        if (conn->ap_channel > channel_count) {
+            *why = "AP channel not allowed in this country";
+            return -EINVAL;
+        }
+        /* The SDK takes the SSID of an AP as a C string */
+        if (memchr(conn->ssid, '\0', conn->ssid_len) != NULL) {
+            *why = "AP SSID with a NUL byte";
+            return -EINVAL;
+        }
+    }
+    return 0;
+}
+
 int32_t wifi_conn_begin(wifi_conn_t *conn)
 {
     if (conn->ssid_len == 0) {
@@ -91,94 +147,165 @@ int32_t wifi_conn_begin(wifi_conn_t *conn)
     }
     conn->active = true;
     conn->joined = false;
-    return set_fail_reason(conn, WIFI_CONN_FAIL_NONE) | set_state(conn, WIFI_CONN_STATE_CONNECTING);
+    conn->running_mode = conn->mode;
+    conn->running_channel = conn->ap_channel;
+    if (conn->running_mode != WIFI_MODE_AP) {
+        /* A stop asked for that gave no event is forgotten. AP events do
+         * not apply to a station link. */
+        conn->ap_stops_requested = 0;
+    }
+    return set_ap_clients(conn, 0) | set_fail_reason(conn, WIFI_CONN_FAIL_NONE) |
+           set_state(conn, WIFI_CONN_STATE_CONNECTING);
 }
 
 uint8_t wifi_conn_end(wifi_conn_t *conn)
 {
     conn->active = false;
     conn->joined = false;
-    return set_state(conn, WIFI_CONN_STATE_DISCONNECTED);
+    return set_ap_clients(conn, 0) | set_state(conn, WIFI_CONN_STATE_IDLE);
+}
+
+/* Whether a station event applies: a station link is active. Otherwise the
+ * state goes to idle when no link is active. */
+static bool station_event(wifi_conn_t *conn, uint8_t *changed)
+{
+    *changed = 0;
+    if (!conn->active) {
+        *changed = set_state(conn, WIFI_CONN_STATE_IDLE);
+        return false;
+    }
+    return conn->running_mode == WIFI_MODE_STATION;
+}
+
+static bool ap_event(wifi_conn_t *conn, uint8_t *changed)
+{
+    *changed = 0;
+    if (!conn->active) {
+        *changed = set_state(conn, WIFI_CONN_STATE_IDLE);
+        return false;
+    }
+    return conn->running_mode == WIFI_MODE_AP;
 }
 
 uint8_t wifi_conn_on_connecting(wifi_conn_t *conn)
 {
-    if (!conn->active) {
-        return set_state(conn, WIFI_CONN_STATE_DISCONNECTED);
+    uint8_t changed;
+
+    if (!station_event(conn, &changed)) {
+        return changed;
     }
     conn->joined = false;
-    /* Failed means trying to reconnect (auto-reconnect is assumed on while a
-     * join is active), so a rejoin keeps it. */
+    /* Failed means trying to reconnect: the SDK joins again on its own
+     * while the link is active, so a rejoin keeps it. */
     if (conn->state == WIFI_CONN_STATE_FAILED) {
         return 0;
     }
     return set_state(conn, WIFI_CONN_STATE_CONNECTING);
 }
 
-uint8_t wifi_conn_on_connected(wifi_conn_t *conn, uint32_t now_ms)
+uint8_t wifi_conn_on_connected(wifi_conn_t *conn)
 {
-    if (!conn->active) {
-        return set_state(conn, WIFI_CONN_STATE_DISCONNECTED);
+    uint8_t changed;
+
+    if (!station_event(conn, &changed)) {
+        return changed;
     }
     conn->joined = true;
-    conn->connected_ms = now_ms;
-    return set_state(conn, WIFI_CONN_STATE_CONNECTED);
-}
-
-uint8_t wifi_conn_on_got_ip(wifi_conn_t *conn)
-{
-    if (!conn->active) {
-        return set_state(conn, WIFI_CONN_STATE_DISCONNECTED);
-    }
-    /* A late address after a DHCP timeout clears the failure. */
-    return set_fail_reason(conn, WIFI_CONN_FAIL_NONE) | set_state(conn, WIFI_CONN_STATE_GOT_IP);
-}
-
-uint8_t wifi_conn_on_lost_ip(wifi_conn_t *conn, uint32_t now_ms)
-{
-    if (!conn->active) {
-        return set_state(conn, WIFI_CONN_STATE_DISCONNECTED);
-    }
-    if (conn->state != WIFI_CONN_STATE_GOT_IP) {
-        return 0;
-    }
-    conn->connected_ms = now_ms;
-    return set_state(conn, WIFI_CONN_STATE_CONNECTED);
+    /* A join after a failure clears it. */
+    return set_fail_reason(conn, WIFI_CONN_FAIL_NONE) | set_state(conn, WIFI_CONN_STATE_CONNECTED);
 }
 
 uint8_t wifi_conn_on_disconnect(wifi_conn_t *conn, uint16_t status_code)
 {
-    if (!conn->active) {
-        return set_state(conn, WIFI_CONN_STATE_DISCONNECTED);
+    uint8_t changed;
+
+    if (!station_event(conn, &changed)) {
+        return changed;
     }
     if (status_code == WIFI_CONN_CODE_DISCONNECT_BY_USER_WITH_DEAUTH ||
         status_code == WIFI_CONN_CODE_DISCONNECT_BY_USER_NO_DEAUTH) {
         return 0;
     }
-    /* Assumes auto-reconnect is on while a join is active, so that failed
-     * means trying to reconnect. Set the reason before the state, so that a
-     * client that sees failed reads the reason of this failure. */
-    uint8_t changed = set_fail_reason(conn, wifi_conn_fail_reason_of(status_code, conn->joined));
+    changed = fail(conn, wifi_conn_fail_reason_of(status_code, conn->joined));
     conn->joined = false;
-    return changed | set_state(conn, WIFI_CONN_STATE_FAILED);
+    return changed;
 }
 
-uint8_t wifi_conn_check_dhcp_timeout(wifi_conn_t *conn, uint32_t now_ms)
+void wifi_conn_expect_ap_stop(wifi_conn_t *conn)
 {
-    if (!conn->active || conn->state != WIFI_CONN_STATE_CONNECTED ||
-        (uint32_t)(now_ms - conn->connected_ms) < WIFI_CONN_DHCP_TIMEOUT_MS) {
+    if (conn->ap_stops_requested < UINT8_MAX) {
+        conn->ap_stops_requested++;
+    }
+}
+
+void wifi_conn_cancel_ap_stop(wifi_conn_t *conn)
+{
+    if (conn->ap_stops_requested > 0) {
+        conn->ap_stops_requested--;
+    }
+}
+
+uint8_t wifi_conn_on_ap_started(wifi_conn_t *conn)
+{
+    uint8_t changed;
+
+    if (!ap_event(conn, &changed)) {
+        return changed;
+    }
+    return set_state(conn, WIFI_CONN_STATE_CONNECTED);
+}
+
+uint8_t wifi_conn_on_ap_stopped(wifi_conn_t *conn)
+{
+    uint8_t changed;
+
+    if (conn->ap_stops_requested > 0) {
+        conn->ap_stops_requested--;
         return 0;
     }
-    /* Assumes auto-reconnect is on while a join is active, so that failed
-     * means trying to reconnect. */
-    return set_fail_reason(conn, WIFI_CONN_FAIL_NO_IP) | set_state(conn, WIFI_CONN_STATE_FAILED);
+    if (!ap_event(conn, &changed)) {
+        return changed;
+    }
+    const uint8_t reason =
+        conn->state == WIFI_CONN_STATE_CONNECTED ? WIFI_CONN_FAIL_OTHER : WIFI_CONN_FAIL_AP_START;
+    return set_ap_clients(conn, 0) | fail(conn, reason);
+}
+
+uint8_t wifi_conn_on_ap_start_failed(wifi_conn_t *conn)
+{
+    uint8_t changed;
+
+    if (!ap_event(conn, &changed)) {
+        return changed;
+    }
+    return fail(conn, WIFI_CONN_FAIL_AP_START);
+}
+
+uint8_t wifi_conn_on_ap_station_joined(wifi_conn_t *conn)
+{
+    uint8_t changed;
+
+    if (!ap_event(conn, &changed) || conn->ap_clients == UINT8_MAX) {
+        return changed;
+    }
+    return set_ap_clients(conn, (uint8_t)(conn->ap_clients + 1));
+}
+
+uint8_t wifi_conn_on_ap_station_left(wifi_conn_t *conn)
+{
+    uint8_t changed;
+
+    if (!ap_event(conn, &changed) || conn->ap_clients == 0) {
+        return changed;
+    }
+    return set_ap_clients(conn, (uint8_t)(conn->ap_clients - 1));
 }
 
 wifi_conn_fail_reason_t wifi_conn_fail_reason_of(uint16_t status_code, bool joined)
 {
     switch (status_code) {
     case WIFI_CONN_CODE_SCAN_NO_BSSID_AND_CHANNEL:
-        return WIFI_CONN_FAIL_AP_NOT_FOUND;
+        return WIFI_CONN_FAIL_NOT_FOUND;
     case WIFI_CONN_CODE_DEAUTH_BY_AP_WHEN_CONNECTION:
         /* Sent by the AP for a wrong password, before the join completes. */
         return joined ? WIFI_CONN_FAIL_OTHER : WIFI_CONN_FAIL_AUTH;
@@ -226,11 +353,6 @@ const char *wifi_conn_status_text(uint16_t status_code)
     }
 }
 
-static uint32_t now_ms(void)
-{
-    return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
-}
-
 static void notify_changes(uint8_t changed)
 {
     if (changed & WIFI_CONN_CHANGED_FAIL_REASON) {
@@ -239,30 +361,14 @@ static void notify_changes(uint8_t changed)
     if (changed & WIFI_CONN_CHANGED_STATE) {
         apiservice_notify("wifi.state");
     }
-}
-
-/* Runs in the timer task: hand the timeout over, without blocking. */
-static void dhcp_timer_expired(TimerHandle_t timer)
-{
-    (void)timer;
-    s_on_dhcp_timeout();
-}
-
-void wifi_conn_handle_dhcp_timeout(void)
-{
-    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
-    uint8_t changed = wifi_conn_check_dhcp_timeout(&s_conn, now_ms());
-    xSemaphoreGive(s_conn_lock);
-    if (changed) {
-        CONSOLE_ERROR(WIFI, "No IP address received");
+    if (changed & WIFI_CONN_CHANGED_AP_CLIENTS) {
+        apiservice_notify("wifi.ap_clients");
     }
-    notify_changes(changed);
 }
 
-int32_t wifi_conn_init(wifi_conn_dhcp_timeout_fn_t on_dhcp_timeout)
+int32_t wifi_conn_init(void)
 {
     s_ready = false;
-    s_on_dhcp_timeout = on_dhcp_timeout;
     s_network_lock = xSemaphoreCreateMutexStatic(&s_network_lock_storage);
     if (s_network_lock == NULL) {
         CONSOLE_ERROR(WIFI, "Failed to create the network lock");
@@ -274,12 +380,6 @@ int32_t wifi_conn_init(wifi_conn_dhcp_timeout_fn_t on_dhcp_timeout)
         return -1;
     }
     wifi_conn_reset(&s_conn);
-    s_dhcp_timer = xTimerCreateStatic("dhcp", pdMS_TO_TICKS(WIFI_CONN_DHCP_TIMEOUT_MS), pdFALSE, NULL,
-                                      dhcp_timer_expired, &s_dhcp_timer_storage);
-    if (s_dhcp_timer == NULL) {
-        CONSOLE_ERROR(WIFI, "Failed to create the DHCP timer");
-        return -1;
-    }
     return 0;
 }
 
@@ -316,6 +416,44 @@ int32_t wifi_conn_set_password(const char *password, size_t len)
     return err;
 }
 
+int32_t wifi_conn_set_mode(uint8_t mode)
+{
+    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+    int32_t err = wifi_conn_store_mode(&s_conn, mode);
+    xSemaphoreGive(s_conn_lock);
+    return err;
+}
+
+int32_t wifi_conn_get_mode(uint8_t *mode)
+{
+    if (mode == NULL) {
+        return -EINVAL;
+    }
+    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+    *mode = s_conn.mode;
+    xSemaphoreGive(s_conn_lock);
+    return 0;
+}
+
+int32_t wifi_conn_set_ap_channel(uint8_t channel)
+{
+    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+    int32_t err = wifi_conn_store_ap_channel(&s_conn, channel);
+    xSemaphoreGive(s_conn_lock);
+    return err;
+}
+
+int32_t wifi_conn_get_ap_channel(uint8_t *channel)
+{
+    if (channel == NULL) {
+        return -EINVAL;
+    }
+    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+    *channel = s_conn.ap_channel;
+    xSemaphoreGive(s_conn_lock);
+    return 0;
+}
+
 /* Leave the network, or stop a join that is running. Called with
  * s_network_lock held. */
 static void leave(void)
@@ -326,56 +464,148 @@ static void leave(void)
     }
 }
 
-int32_t wifi_conn_connect(void)
+/* Stop the running link. Called with s_network_lock held, not the
+ * connection lock. */
+static int32_t stop_link(uint8_t mode)
 {
-    wifi_mgmr_sta_connect_params_t conn_param = { 0 };
-    bool was_active;
-    int32_t changed;
     int32_t err = 0;
 
+    if (mode == WIFI_MODE_AP) {
+        xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+        wifi_conn_expect_ap_stop(&s_conn);
+        xSemaphoreGive(s_conn_lock);
+        if (wifi_mgmr_ap_stop() != 0) {
+            /* No stop event will come */
+            xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+            wifi_conn_cancel_ap_stop(&s_conn);
+            xSemaphoreGive(s_conn_lock);
+            err = -EIO;
+        }
+    } else {
+        if (wifi_mgmr_sta_autoconnect_disable() != 0) {
+            err = -EIO;
+        }
+        leave();
+    }
+    return err;
+}
+
+/* Clear a copy of the password, also where the compiler sees no later read. */
+static void wipe(void *data, size_t size)
+{
+    volatile uint8_t *bytes = data;
+    while (size-- > 0) {
+        *bytes++ = 0;
+    }
+}
+
+static int32_t start_station(const wifi_conn_t *settings)
+{
+    wifi_mgmr_sta_connect_params_t params = { 0 };
+    int32_t err = 0;
+
+    memcpy(params.ssid, settings->ssid, settings->ssid_len);
+    params.ssid_len = settings->ssid_len;
+    memcpy(params.key, settings->password, settings->password_len);
+    params.key_len = settings->password_len;
+    /* The network module runs DHCP, so that it keeps asking without dropping
+     * the link, and sends the hostname. */
+    params.use_dhcp = 0;
+    /* Full scan so the best AP is picked, not the first SSID match */
+    params.scan_mode = 1;
+
+    CONSOLE_INFO(WIFI, "Connecting to \"%.*s\"", (int)params.ssid_len, (const char *)params.ssid);
+    if (wifi_mgmr_sta_connect(&params) != 0) {
+        err = -EIO;
+    } else if (wifi_mgmr_sta_autoconnect_enable() != 0) {
+        leave();
+        err = -EIO;
+    }
+    wipe(&params, sizeof(params));
+    return err;
+}
+
+static int32_t start_ap(const wifi_conn_t *settings)
+{
+    wifi_mgmr_ap_params_t params = { 0 };
+    char ssid[WIFI_CONN_SSID_MAX_LEN + 1] = { 0 };
+
+    memcpy(ssid, settings->ssid, settings->ssid_len);
+    params.ssid = ssid;
+    if (settings->password_len > 0) {
+        /* wifi_conn_t keeps the password NUL-terminated */
+        params.key = (char *)settings->password;
+        params.akm = WIFI_CONN_AKM_WPA2;
+    }
+    params.channel = settings->running_channel;
+    /* The network module sets the address and runs the DHCP server. */
+    params.use_dhcpd = false;
+
+    CONSOLE_INFO(WIFI, "Starting the access point \"%s\" on channel %u", ssid,
+                 (unsigned)params.channel);
+    int ret = wifi_mgmr_ap_start(&params);
+    memset(&params, 0, sizeof(params));
+    return ret == 0 ? 0 : -EIO;
+}
+
+int32_t wifi_conn_connect(const char **why)
+{
+    static const char *s_unused_why;
+    wifi_conn_t settings;
+    bool was_active;
+    uint8_t was_mode;
+    int32_t changed;
+    int32_t err;
+
+    if (why == NULL) {
+        why = &s_unused_why;
+    }
     if (!s_ready) {
         return -EAGAIN;
     }
     xSemaphoreTake(s_network_lock, portMAX_DELAY);
 
     xSemaphoreTake(s_conn_lock, portMAX_DELAY);
-    was_active = s_conn.active;
-    changed = wifi_conn_begin(&s_conn);
-    if (changed >= 0) {
-        memcpy(conn_param.ssid, s_conn.ssid, s_conn.ssid_len);
-        conn_param.ssid_len = s_conn.ssid_len;
-        memcpy(conn_param.key, s_conn.password, s_conn.password_len);
-        conn_param.key_len = s_conn.password_len;
-    }
+    err = wifi_conn_check(&s_conn, wifi_get_country_channel_count(), why);
+    const uint8_t mode = s_conn.mode;
     xSemaphoreGive(s_conn_lock);
-    xTimerStop(s_dhcp_timer, 0);
-
-    if (changed < 0) {
-        xSemaphoreGive(s_network_lock);
-        return changed;
+    if (err == 0) {
+        err = network_prepare(mode == WIFI_MODE_AP ? NETWORK_LINK_AP : NETWORK_LINK_STATION, why);
     }
+    if (err != 0) {
+        xSemaphoreGive(s_network_lock);
+        return err;
+    }
+
+    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+    was_active = s_conn.active;
+    was_mode = s_conn.running_mode;
+    changed = wifi_conn_begin(&s_conn);
+    settings = s_conn;
+    xSemaphoreGive(s_conn_lock);
 
     if (was_active) {
-        leave();
+        network_set_link_down();
+        stop_link(was_mode);
     }
-    conn_param.use_dhcp = 1;
-    /* Full scan so the best AP is picked, not the first SSID match */
-    conn_param.scan_mode = 1;
 
-    CONSOLE_INFO(WIFI, "Connecting to \"%.*s\"", (int)conn_param.ssid_len, (const char *)conn_param.ssid);
-    if (wifi_mgmr_sta_connect(&conn_param) != 0) {
-        err = -EIO;
-    } else if (wifi_mgmr_sta_autoconnect_enable() != 0) {
-        leave();
-        err = -EIO;
+    if (settings.running_mode == WIFI_MODE_AP) {
+        if (start_ap(&settings) != 0) {
+            /* Reported on the state, as a failure after the start */
+            xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+            changed |= wifi_conn_on_ap_start_failed(&s_conn);
+            xSemaphoreGive(s_conn_lock);
+            CONSOLE_ERROR(WIFI, "The access point could not start");
+        }
+    } else {
+        err = start_station(&settings);
+        if (err != 0) {
+            xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+            changed |= wifi_conn_end(&s_conn);
+            xSemaphoreGive(s_conn_lock);
+        }
     }
-    memset(&conn_param, 0, sizeof(conn_param));
-
-    if (err != 0) {
-        xSemaphoreTake(s_conn_lock, portMAX_DELAY);
-        changed |= wifi_conn_end(&s_conn);
-        xSemaphoreGive(s_conn_lock);
-    }
+    wipe(&settings, sizeof(settings));
     xSemaphoreGive(s_network_lock);
 
     notify_changes((uint8_t)changed);
@@ -386,23 +616,22 @@ int32_t wifi_conn_disconnect(void)
 {
     uint8_t changed;
     bool was_active;
+    uint8_t was_mode;
     int32_t err = 0;
 
     xSemaphoreTake(s_network_lock, portMAX_DELAY);
 
     xSemaphoreTake(s_conn_lock, portMAX_DELAY);
     was_active = s_conn.active;
+    was_mode = s_conn.running_mode;
     changed = wifi_conn_end(&s_conn);
     xSemaphoreGive(s_conn_lock);
-    xTimerStop(s_dhcp_timer, 0);
 
-    if (s_ready) {
-        if (wifi_mgmr_sta_autoconnect_disable() != 0) {
-            err = -EIO;
-        }
-        if (was_active) {
-            leave();
-        }
+    network_set_link_down();
+    if (s_ready && was_active) {
+        err = stop_link(was_mode);
+    } else if (s_ready && wifi_mgmr_sta_autoconnect_disable() != 0) {
+        err = -EIO;
     }
     xSemaphoreGive(s_network_lock);
 
@@ -433,58 +662,113 @@ int32_t wifi_conn_get_fail_reason(uint8_t *reason)
     return 0;
 }
 
+int32_t wifi_conn_get_ap_clients(uint8_t *count)
+{
+    if (count == NULL) {
+        return -EINVAL;
+    }
+    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+    *count = s_conn.ap_clients;
+    xSemaphoreGive(s_conn_lock);
+    return 0;
+}
+
+int32_t wifi_conn_get_link(uint8_t *mode, uint8_t *channel, bool *connected)
+{
+    if (mode == NULL || channel == NULL || connected == NULL) {
+        return -EINVAL;
+    }
+    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+    *mode = s_conn.running_mode;
+    *channel = s_conn.running_channel;
+    *connected = s_conn.active && s_conn.state == WIFI_CONN_STATE_CONNECTED;
+    xSemaphoreGive(s_conn_lock);
+    return 0;
+}
+
+bool wifi_conn_get_ap_active(void)
+{
+    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+    bool active = s_conn.active && s_conn.running_mode == WIFI_MODE_AP;
+    xSemaphoreGive(s_conn_lock);
+    return active;
+}
+
+static void report_disconnect(uint16_t status_code, uint8_t state, uint8_t changed, bool was_joined,
+                              const uint8_t *ssid, uint8_t ssid_len)
+{
+    if (state != WIFI_CONN_STATE_FAILED || (changed & WIFI_CONN_CHANGED_STATE) == 0) {
+        return;
+    }
+    if (was_joined) {
+        CONSOLE_WARN(WIFI, "Disconnected, %s (%u)", wifi_conn_status_text(status_code),
+                     (unsigned)status_code);
+    } else {
+        CONSOLE_ERROR(WIFI, "Connecting to \"%.*s\" failed, %s (%u)", (int)ssid_len, (const char *)ssid,
+                      wifi_conn_status_text(status_code), (unsigned)status_code);
+    }
+}
+
 void wifi_conn_handle_event(uint32_t code, uint16_t status_code)
 {
     uint8_t changed = 0;
-    bool was_joined;
     uint8_t ssid[WIFI_CONN_SSID_MAX_LEN];
-    uint8_t ssid_len;
 
+    /* Serialized with the start and the stop, so that the network follows
+     * the link in order. */
+    xSemaphoreTake(s_network_lock, portMAX_DELAY);
     xSemaphoreTake(s_conn_lock, portMAX_DELAY);
-    was_joined = s_conn.joined;
-    memcpy(ssid, s_conn.ssid, s_conn.ssid_len);
-    ssid_len = s_conn.ssid_len;
+    const bool was_joined = s_conn.joined;
+    const uint8_t old_state = s_conn.state;
+    const uint8_t ssid_len = s_conn.ssid_len;
+    memcpy(ssid, s_conn.ssid, ssid_len);
     switch (code) {
     case CODE_WIFI_ON_CONNECTING:
         changed = wifi_conn_on_connecting(&s_conn);
         break;
     case CODE_WIFI_ON_CONNECTED:
-        changed = wifi_conn_on_connected(&s_conn, now_ms());
-        break;
-    case CODE_WIFI_ON_GOT_IP:
-        changed = wifi_conn_on_got_ip(&s_conn);
-        break;
-    case CODE_WIFI_ON_LOST_IP:
-        changed = wifi_conn_on_lost_ip(&s_conn, now_ms());
+        changed = wifi_conn_on_connected(&s_conn);
         break;
     case CODE_WIFI_ON_DISCONNECT:
         changed = wifi_conn_on_disconnect(&s_conn, status_code);
         break;
+    case CODE_WIFI_ON_AP_STARTED:
+        changed = wifi_conn_on_ap_started(&s_conn);
+        break;
+    case CODE_WIFI_ON_AP_STOPPED:
+        changed = wifi_conn_on_ap_stopped(&s_conn);
+        break;
+    case CODE_WIFI_ON_AP_STA_ADD:
+        changed = wifi_conn_on_ap_station_joined(&s_conn);
+        break;
+    case CODE_WIFI_ON_AP_STA_DEL:
+        changed = wifi_conn_on_ap_station_left(&s_conn);
+        break;
     default:
         break;
     }
-    uint8_t state = s_conn.state;
-    uint8_t reason = s_conn.fail_reason;
+    const uint8_t state = s_conn.state;
+    const uint8_t mode = s_conn.running_mode;
     xSemaphoreGive(s_conn_lock);
 
-    if (state == WIFI_CONN_STATE_CONNECTED) {
-        xTimerReset(s_dhcp_timer, 0);
-    } else {
-        xTimerStop(s_dhcp_timer, 0);
-    }
-    if (code == CODE_WIFI_ON_DISCONNECT) {
-        printf("[WIFI] Status code %u, state %u, fail reason %u\r\n", status_code, state, reason);
-        if (state == WIFI_CONN_STATE_FAILED && (changed & WIFI_CONN_CHANGED_STATE) != 0) {
-            if (was_joined) {
-                CONSOLE_WARN(WIFI, "Disconnected, %s (%u)", wifi_conn_status_text(status_code),
-                             (unsigned)status_code);
-            } else {
-                CONSOLE_ERROR(WIFI, "Connecting to \"%.*s\" failed, %s (%u)", (int)ssid_len,
-                              (const char *)ssid, wifi_conn_status_text(status_code), (unsigned)status_code);
-            }
+    /* The network follows the link. */
+    if (state == WIFI_CONN_STATE_CONNECTED && old_state != WIFI_CONN_STATE_CONNECTED) {
+        if (mode == WIFI_MODE_AP) {
+            CONSOLE_INFO(WIFI, "Access point started");
+        } else {
+            CONSOLE_INFO(WIFI, "Connected to \"%.*s\"", (int)ssid_len, (const char *)ssid);
         }
-    } else if (code == CODE_WIFI_ON_LOST_IP && (changed & WIFI_CONN_CHANGED_STATE) != 0) {
-        CONSOLE_WARN(WIFI, "IP address lost");
+        network_set_link_up(wifi_get_netif(mode));
+    } else if (state != WIFI_CONN_STATE_CONNECTED && old_state == WIFI_CONN_STATE_CONNECTED) {
+        network_set_link_down();
+    }
+    xSemaphoreGive(s_network_lock);
+
+    if (code == CODE_WIFI_ON_DISCONNECT) {
+        report_disconnect(status_code, state, changed, was_joined, ssid, ssid_len);
+    } else if (code == CODE_WIFI_ON_AP_STOPPED && state == WIFI_CONN_STATE_FAILED &&
+               (changed & WIFI_CONN_CHANGED_STATE) != 0) {
+        CONSOLE_ERROR(WIFI, "The access point stopped");
     }
     notify_changes(changed);
 }

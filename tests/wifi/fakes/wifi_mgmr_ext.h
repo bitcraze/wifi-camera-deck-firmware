@@ -22,6 +22,10 @@
 #define CODE_WIFI_ON_GOT_IP 7
 #define CODE_WIFI_ON_CONNECTING 8
 #define CODE_WIFI_ON_SCAN_DONE 9
+#define CODE_WIFI_ON_AP_STARTED 11
+#define CODE_WIFI_ON_AP_STOPPED 12
+#define CODE_WIFI_ON_AP_STA_ADD 21
+#define CODE_WIFI_ON_AP_STA_DEL 22
 #define CODE_WIFI_ON_LOST_IP 26
 
 typedef struct wifi_mgmr_scan_item {
@@ -83,3 +87,27 @@ int wifi_mgmr_sta_connect(const wifi_mgmr_sta_connect_params_t *config);
 int wifi_sta_disconnect(void);
 int wifi_mgmr_sta_autoconnect_enable(void);
 int wifi_mgmr_sta_autoconnect_disable(void);
+
+typedef struct wifi_mgmr_ap_params {
+    char *ssid;
+    char *key;
+    char *akm;
+    uint8_t channel;
+    uint8_t type;
+    bool use_dhcpd;
+    int start;
+    int limit;
+    uint32_t ap_ipaddr;
+    uint32_t ap_mask;
+    uint32_t ap_max_inactivity;
+    bool hidden_ssid;
+    bool isolation;
+    int bcn_interval;
+    char *ap_vendor_elements;
+    uint8_t bcn_mode;
+    int bcn_timer;
+    bool disable_wmm;
+} wifi_mgmr_ap_params_t;
+
+int wifi_mgmr_ap_start(const wifi_mgmr_ap_params_t *config);
+int wifi_mgmr_ap_stop(void);

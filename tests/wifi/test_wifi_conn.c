@@ -8,11 +8,12 @@
 #include "FreeRTOS.h"
 #include "semphr.h"
 #include "task.h"
-#include "timers.h"
 #include "wifi_mgmr_ext.h"
 #include "fhost_wpa.h"
 
 #include "apiservice.h"
+#include "network.h"
+#include "wifi_internal.h"
 
 static int s_failures;
 
@@ -26,16 +27,19 @@ static int s_failures;
 
 #define STATE_AND_REASON (WIFI_CONN_CHANGED_STATE | WIFI_CONN_CHANGED_FAIL_REASON)
 
+/* Only its address is used. */
+struct netif {
+    int id;
+};
 
-/* Fakes of the SDK, FreeRTOS and the API Service, set up and inspected by
- * the tests of the connection runtime. */
+
+/* Fakes of the SDK, FreeRTOS, the API Service, the network module and wifi.c,
+ * set up and inspected by the tests of the connection runtime. */
 
 #define FAKE_MAX_NOTIFY 16
+#define FAKE_KEY_SIZE 80
 
 static int s_fake_locks_held;
-static TickType_t s_fake_tick;
-static StaticTimer_t *s_fake_timer;
-static int s_fake_dhcp_timeout_calls;
 static int s_fake_sta_connect_result;
 static int s_fake_sta_connect_calls;
 static wifi_mgmr_sta_connect_params_t s_fake_sta_connect_params;
@@ -46,8 +50,27 @@ static int s_fake_autoconnect_enable_result;
 static int s_fake_autoconnect_enable_calls;
 static int s_fake_autoconnect_disable_result;
 static int s_fake_autoconnect_disable_calls;
+static int s_fake_ap_start_result;
+static int s_fake_ap_start_calls;
+static char s_fake_ap_ssid[WIFI_CONN_SSID_MAX_LEN + 1];
+static char s_fake_ap_key[FAKE_KEY_SIZE];
+static bool s_fake_ap_key_null;
+static char s_fake_ap_akm[FAKE_KEY_SIZE];
+static bool s_fake_ap_akm_null;
+static uint8_t s_fake_ap_channel;
+static bool s_fake_ap_use_dhcpd;
+static int s_fake_ap_stop_result;
+static int s_fake_ap_stop_calls;
 static const char *s_fake_notify_paths[FAKE_MAX_NOTIFY];
 static int s_fake_notify_calls;
+static int32_t s_fake_prepare_result;
+static int s_fake_prepare_calls;
+static network_link_t s_fake_prepare_link;
+static int s_fake_link_up_calls;
+static struct netif *s_fake_link_up_netif;
+static int s_fake_link_down_calls;
+static uint8_t s_fake_channel_count;
+static struct netif s_fake_netifs[WIFI_MODE_COUNT];
 
 SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *storage)
 {
@@ -74,38 +97,11 @@ BaseType_t xSemaphoreGive(SemaphoreHandle_t semaphore)
 
 TickType_t xTaskGetTickCount(void)
 {
-    return s_fake_tick;
+    return 0;
 }
 
-TimerHandle_t xTimerCreateStatic(const char *name, TickType_t period, BaseType_t auto_reload, void *id,
-                                 TimerCallbackFunction_t callback, StaticTimer_t *storage)
-{
-    (void)name;
-    (void)id;
-    CHECK(auto_reload == pdFALSE);
-    storage->callback = callback;
-    storage->period = period;
-    storage->running = false;
-    s_fake_timer = storage;
-    return storage;
-}
-
-BaseType_t xTimerStop(TimerHandle_t timer, TickType_t wait)
-{
-    (void)wait;
-    timer->running = false;
-    return pdPASS;
-}
-
-BaseType_t xTimerReset(TimerHandle_t timer, TickType_t wait)
-{
-    (void)wait;
-    timer->running = true;
-    return pdPASS;
-}
-
-/* The SDK is called with the network lock held, but not the connection
- * lock. */
+/* The SDK and the network module are called with the network lock held, but
+ * not the connection lock. */
 int wifi_mgmr_sta_connect(const wifi_mgmr_sta_connect_params_t *config)
 {
     CHECK(config != NULL);
@@ -144,6 +140,39 @@ int wifi_mgmr_sta_autoconnect_disable(void)
     return s_fake_autoconnect_disable_result;
 }
 
+static void copy_string(char *dst, size_t size, const char *src, bool *was_null)
+{
+    *was_null = src == NULL;
+    memset(dst, 0, size);
+    if (src != NULL) {
+        CHECK(strlen(src) < size);
+        strncpy(dst, src, size - 1);
+    }
+}
+
+int wifi_mgmr_ap_start(const wifi_mgmr_ap_params_t *config)
+{
+    bool ssid_null;
+
+    CHECK(config != NULL);
+    CHECK(s_fake_locks_held == 1);
+    s_fake_ap_start_calls++;
+    copy_string(s_fake_ap_ssid, sizeof(s_fake_ap_ssid), config->ssid, &ssid_null);
+    CHECK(!ssid_null);
+    copy_string(s_fake_ap_key, sizeof(s_fake_ap_key), config->key, &s_fake_ap_key_null);
+    copy_string(s_fake_ap_akm, sizeof(s_fake_ap_akm), config->akm, &s_fake_ap_akm_null);
+    s_fake_ap_channel = config->channel;
+    s_fake_ap_use_dhcpd = config->use_dhcpd;
+    return s_fake_ap_start_result;
+}
+
+int wifi_mgmr_ap_stop(void)
+{
+    CHECK(s_fake_locks_held == 1);
+    s_fake_ap_stop_calls++;
+    return s_fake_ap_stop_result;
+}
+
 void apiservice_notify(const char *path)
 {
     CHECK(s_fake_locks_held == 0);
@@ -153,12 +182,45 @@ void apiservice_notify(const char *path)
     s_fake_notify_calls++;
 }
 
+int32_t network_prepare(network_link_t link, const char **why)
+{
+    CHECK(s_fake_locks_held == 1);
+    CHECK(why != NULL);
+    s_fake_prepare_calls++;
+    s_fake_prepare_link = link;
+    if (s_fake_prepare_result != 0) {
+        *why = "network says no";
+    }
+    return s_fake_prepare_result;
+}
+
+void network_set_link_up(struct netif *netif)
+{
+    CHECK(s_fake_locks_held == 1);
+    s_fake_link_up_calls++;
+    s_fake_link_up_netif = netif;
+}
+
+void network_set_link_down(void)
+{
+    CHECK(s_fake_locks_held == 1);
+    s_fake_link_down_calls++;
+}
+
+struct netif *wifi_get_netif(uint8_t mode)
+{
+    CHECK(mode < WIFI_MODE_COUNT);
+    return &s_fake_netifs[mode];
+}
+
+uint8_t wifi_get_country_channel_count(void)
+{
+    return s_fake_channel_count;
+}
+
 static void fake_reset(void)
 {
     s_fake_locks_held = 0;
-    s_fake_tick = 0;
-    s_fake_timer = NULL;
-    s_fake_dhcp_timeout_calls = 0;
     s_fake_sta_connect_result = 0;
     s_fake_sta_connect_calls = 0;
     memset(&s_fake_sta_connect_params, 0, sizeof(s_fake_sta_connect_params));
@@ -169,8 +231,26 @@ static void fake_reset(void)
     s_fake_autoconnect_enable_calls = 0;
     s_fake_autoconnect_disable_result = 0;
     s_fake_autoconnect_disable_calls = 0;
+    s_fake_ap_start_result = 0;
+    s_fake_ap_start_calls = 0;
+    memset(s_fake_ap_ssid, 0, sizeof(s_fake_ap_ssid));
+    memset(s_fake_ap_key, 0, sizeof(s_fake_ap_key));
+    s_fake_ap_key_null = false;
+    memset(s_fake_ap_akm, 0, sizeof(s_fake_ap_akm));
+    s_fake_ap_akm_null = false;
+    s_fake_ap_channel = 0;
+    s_fake_ap_use_dhcpd = true;
+    s_fake_ap_stop_result = 0;
+    s_fake_ap_stop_calls = 0;
     memset(s_fake_notify_paths, 0, sizeof(s_fake_notify_paths));
     s_fake_notify_calls = 0;
+    s_fake_prepare_result = 0;
+    s_fake_prepare_calls = 0;
+    s_fake_prepare_link = (network_link_t)0xff;
+    s_fake_link_up_calls = 0;
+    s_fake_link_up_netif = NULL;
+    s_fake_link_down_calls = 0;
+    s_fake_channel_count = 11;
 }
 
 static bool notified(int index, const char *path)
@@ -193,21 +273,20 @@ static uint8_t conn_fail_reason(void)
     return reason;
 }
 
-/* The on_dhcp_timeout of wifi_conn_init(), which queues the timeout to the
- * WiFi event task in the firmware. */
-static void fake_on_dhcp_timeout(void)
+static uint8_t conn_ap_clients(void)
 {
-    s_fake_dhcp_timeout_calls++;
+    uint8_t count = 0xff;
+    CHECK(wifi_conn_get_ap_clients(&count) == 0);
+    return count;
 }
 
 static void setup_runtime(void)
 {
     fake_reset();
-    wifi_conn_init(fake_on_dhcp_timeout);
-    s_fake_tick = 1000;
+    wifi_conn_init();
 }
 
-/* Ready, with a network stored. */
+/* Ready, with a network stored, in station mode. */
 static void setup_runtime_with_network(void)
 {
     setup_runtime();
@@ -216,13 +295,34 @@ static void setup_runtime_with_network(void)
     wifi_conn_set_ready();
 }
 
-/* Joined, with the state connecting. */
+/* A station join started, with the state connecting. */
 static void setup_runtime_connecting(void)
 {
     setup_runtime_with_network();
-    CHECK(wifi_conn_connect() == 0);
+    CHECK(wifi_conn_connect(NULL) == 0);
     s_fake_notify_calls = 0;
 }
+
+/* An AP start asked for, on channel 11, with the state connecting. */
+static void setup_runtime_ap_starting(void)
+{
+    setup_runtime_with_network();
+    CHECK(wifi_conn_set_mode(WIFI_MODE_AP) == 0);
+    CHECK(wifi_conn_set_ap_channel(11) == 0);
+    CHECK(wifi_conn_connect(NULL) == 0);
+    s_fake_notify_calls = 0;
+}
+
+/* The AP running. */
+static void setup_runtime_ap_started(void)
+{
+    setup_runtime_ap_starting();
+    wifi_conn_handle_event(CODE_WIFI_ON_AP_STARTED, 0);
+    s_fake_notify_calls = 0;
+}
+
+
+/* The connection struct, without the runtime. */
 
 static wifi_conn_t s_conn;
 
@@ -233,25 +333,41 @@ static void init_with_network(void)
     CHECK(wifi_conn_store_password(&s_conn, "password", 8) == 0);
 }
 
-/* wifi_conn_state_t is public in wifi.h. Its values are the protocol values
- * of wifi.state and must not change. */
-static void test_state_values_are_the_protocol_values(void)
+static void init_ap(void)
 {
-    CHECK(WIFI_CONN_STATE_DISCONNECTED == 0);
-    CHECK(WIFI_CONN_STATE_CONNECTING == 1);
-    CHECK(WIFI_CONN_STATE_CONNECTED == 2);
-    CHECK(WIFI_CONN_STATE_GOT_IP == 3);
-    CHECK(WIFI_CONN_STATE_FAILED == 4);
+    init_with_network();
+    CHECK(wifi_conn_store_mode(&s_conn, WIFI_MODE_AP) == 0);
+    CHECK(wifi_conn_begin(&s_conn) == WIFI_CONN_CHANGED_STATE);
 }
 
-static void test_init_is_disconnected_without_network(void)
+/* The enum values are the protocol values of wifi.state, wifi.mode and
+ * wifi.fail_reason and must not change. */
+static void test_values_are_the_protocol_values(void)
+{
+    CHECK(WIFI_CONN_STATE_IDLE == 0);
+    CHECK(WIFI_CONN_STATE_CONNECTING == 1);
+    CHECK(WIFI_CONN_STATE_CONNECTED == 2);
+    CHECK(WIFI_CONN_STATE_FAILED == 3);
+    CHECK(WIFI_MODE_STATION == 0);
+    CHECK(WIFI_MODE_AP == 1);
+    CHECK(WIFI_CONN_FAIL_NONE == 0);
+    CHECK(WIFI_CONN_FAIL_NOT_FOUND == 1);
+    CHECK(WIFI_CONN_FAIL_AUTH == 2);
+    CHECK(WIFI_CONN_FAIL_AP_START == 3);
+    CHECK(WIFI_CONN_FAIL_OTHER == 4);
+}
+
+static void test_reset_gives_the_defaults(void)
 {
     wifi_conn_reset(&s_conn);
-    CHECK(s_conn.state == WIFI_CONN_STATE_DISCONNECTED);
+    CHECK(s_conn.state == WIFI_CONN_STATE_IDLE);
     CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_NONE);
+    CHECK(s_conn.mode == WIFI_MODE_STATION);
+    CHECK(s_conn.ap_channel == WIFI_CONN_AP_CHANNEL_DEFAULT);
     CHECK(s_conn.ssid_len == 0);
+    CHECK(s_conn.password_len == 0);
     CHECK(wifi_conn_begin(&s_conn) == -ENOENT);
-    CHECK(s_conn.state == WIFI_CONN_STATE_DISCONNECTED);
+    CHECK(s_conn.state == WIFI_CONN_STATE_IDLE);
 }
 
 static void test_ssid_length(void)
@@ -260,10 +376,13 @@ static void test_ssid_length(void)
     memset(ssid, 'a', sizeof(ssid));
 
     wifi_conn_reset(&s_conn);
-    CHECK(wifi_conn_store_ssid(&s_conn, ssid, 0) == -EINVAL);
     CHECK(wifi_conn_store_ssid(&s_conn, ssid, WIFI_CONN_SSID_MAX_LEN + 1) == -EINVAL);
     CHECK(wifi_conn_store_ssid(&s_conn, ssid, WIFI_CONN_SSID_MAX_LEN) == 0);
     CHECK(s_conn.ssid_len == WIFI_CONN_SSID_MAX_LEN);
+    /* An empty SSID clears it. */
+    CHECK(wifi_conn_store_ssid(&s_conn, NULL, 0) == 0);
+    CHECK(s_conn.ssid_len == 0);
+    CHECK(s_conn.ssid[0] == 0);
 }
 
 static void test_ssid_is_bytes(void)
@@ -304,15 +423,68 @@ static void test_password_with_nul_is_refused(void)
     CHECK(wifi_conn_store_password(&s_conn, "pass\0word", 9) == -EINVAL);
 }
 
+static void test_mode(void)
+{
+    wifi_conn_reset(&s_conn);
+    CHECK(wifi_conn_store_mode(&s_conn, WIFI_MODE_AP) == 0);
+    CHECK(s_conn.mode == WIFI_MODE_AP);
+    CHECK(wifi_conn_store_mode(&s_conn, WIFI_MODE_COUNT) == -EINVAL);
+    CHECK(s_conn.mode == WIFI_MODE_AP);
+    CHECK(wifi_conn_store_mode(&s_conn, WIFI_MODE_STATION) == 0);
+    CHECK(s_conn.mode == WIFI_MODE_STATION);
+}
+
+static void test_ap_channel(void)
+{
+    wifi_conn_reset(&s_conn);
+    CHECK(wifi_conn_store_ap_channel(&s_conn, 0) == -EINVAL);
+    CHECK(wifi_conn_store_ap_channel(&s_conn, WIFI_CONN_AP_CHANNEL_MAX + 1) == -EINVAL);
+    CHECK(s_conn.ap_channel == WIFI_CONN_AP_CHANNEL_DEFAULT);
+    CHECK(wifi_conn_store_ap_channel(&s_conn, WIFI_CONN_AP_CHANNEL_MIN) == 0);
+    CHECK(wifi_conn_store_ap_channel(&s_conn, WIFI_CONN_AP_CHANNEL_MAX) == 0);
+    CHECK(s_conn.ap_channel == WIFI_CONN_AP_CHANNEL_MAX);
+}
+
+static void test_check(void)
+{
+    const uint8_t ssid_with_nul[] = { 'a', 0x00, 'b' };
+    const char *why = NULL;
+
+    wifi_conn_reset(&s_conn);
+    CHECK(wifi_conn_check(&s_conn, 11, &why) == -ENOENT);
+    CHECK(why != NULL && strcmp(why, "no SSID set") == 0);
+
+    init_with_network();
+    why = NULL;
+    CHECK(wifi_conn_check(&s_conn, 11, &why) == 0);
+    CHECK(why == NULL);
+
+    /* A station joins whatever channel the AP uses, and takes any SSID. */
+    CHECK(wifi_conn_store_ap_channel(&s_conn, 13) == 0);
+    CHECK(wifi_conn_store_ssid(&s_conn, ssid_with_nul, sizeof(ssid_with_nul)) == 0);
+    CHECK(wifi_conn_check(&s_conn, 11, &why) == 0);
+
+    /* An AP needs a channel of the country, and an SSID without NUL. */
+    CHECK(wifi_conn_store_mode(&s_conn, WIFI_MODE_AP) == 0);
+    CHECK(wifi_conn_check(&s_conn, 13, &why) == -EINVAL);
+    CHECK(why != NULL && strstr(why, "AP SSID") != NULL);
+    CHECK(wifi_conn_store_ssid(&s_conn, (const uint8_t *)"net", 3) == 0);
+    why = NULL;
+    CHECK(wifi_conn_check(&s_conn, 11, &why) == -EINVAL);
+    CHECK(why != NULL && strstr(why, "channel") != NULL);
+    CHECK(wifi_conn_check(&s_conn, 13, &why) == 0);
+    CHECK(wifi_conn_store_ap_channel(&s_conn, 11) == 0);
+    CHECK(wifi_conn_check(&s_conn, 11, &why) == 0);
+}
+
 static void test_successful_join(void)
 {
     init_with_network();
     CHECK(wifi_conn_begin(&s_conn) == WIFI_CONN_CHANGED_STATE);
     CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTING);
-    CHECK(wifi_conn_on_connected(&s_conn, 100) == WIFI_CONN_CHANGED_STATE);
+    CHECK(s_conn.running_mode == WIFI_MODE_STATION);
+    CHECK(wifi_conn_on_connected(&s_conn) == WIFI_CONN_CHANGED_STATE);
     CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTED);
-    CHECK(wifi_conn_on_got_ip(&s_conn) == WIFI_CONN_CHANGED_STATE);
-    CHECK(s_conn.state == WIFI_CONN_STATE_GOT_IP);
     CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_NONE);
 }
 
@@ -322,7 +494,7 @@ static void test_ap_not_found(void)
     wifi_conn_begin(&s_conn);
     CHECK(wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_SCAN_NO_BSSID_AND_CHANNEL) == STATE_AND_REASON);
     CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
-    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_AP_NOT_FOUND);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_NOT_FOUND);
 }
 
 static void test_wrong_password(void)
@@ -336,7 +508,7 @@ static void test_wrong_password(void)
 
 static void test_fail_reason_of(void)
 {
-    CHECK(wifi_conn_fail_reason_of(12, false) == WIFI_CONN_FAIL_AP_NOT_FOUND);
+    CHECK(wifi_conn_fail_reason_of(12, false) == WIFI_CONN_FAIL_NOT_FOUND);
     CHECK(wifi_conn_fail_reason_of(7, false) == WIFI_CONN_FAIL_AUTH);
     CHECK(wifi_conn_fail_reason_of(7, true) == WIFI_CONN_FAIL_OTHER);
     CHECK(wifi_conn_fail_reason_of(2, false) == WIFI_CONN_FAIL_AUTH);
@@ -350,8 +522,7 @@ static void test_deauth_after_connected_is_other(void)
 {
     init_with_network();
     wifi_conn_begin(&s_conn);
-    wifi_conn_on_connected(&s_conn, 0);
-    wifi_conn_on_got_ip(&s_conn);
+    wifi_conn_on_connected(&s_conn);
     wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_DEAUTH_BY_AP_WHEN_CONNECTION);
     CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
     CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_OTHER);
@@ -362,8 +533,7 @@ static void test_user_disconnect_is_not_a_failure(void)
     /* Joining another network: the old one is left with code 19. */
     init_with_network();
     wifi_conn_begin(&s_conn);
-    wifi_conn_on_connected(&s_conn, 0);
-    wifi_conn_on_got_ip(&s_conn);
+    wifi_conn_on_connected(&s_conn);
     wifi_conn_begin(&s_conn);
     CHECK(wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_DISCONNECT_BY_USER_WITH_DEAUTH) == 0);
     CHECK(wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_DISCONNECT_BY_USER_NO_DEAUTH) == 0);
@@ -388,28 +558,43 @@ static void test_retries_stay_failed(void)
     wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_SCAN_NO_BSSID_AND_CHANNEL);
     CHECK(wifi_conn_on_connecting(&s_conn) == 0);
     CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
-    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_AP_NOT_FOUND);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_NOT_FOUND);
     /* The same reason again changes nothing. */
     CHECK(wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_SCAN_NO_BSSID_AND_CHANNEL) == 0);
     CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
-    /* A rejoin that succeeds leaves failed. */
-    CHECK(wifi_conn_on_connected(&s_conn, 0u) == WIFI_CONN_CHANGED_STATE);
-    CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTED);
+    /* Another reason changes only the reason. */
+    CHECK(wifi_conn_on_connecting(&s_conn) == 0);
+    CHECK(wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_AUTHENTICATION_FAILURE) ==
+          WIFI_CONN_CHANGED_FAIL_REASON);
+    CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
 }
 
-static void test_end_disconnects_and_ignores_later_events(void)
+static void test_join_after_failure_clears_it(void)
 {
     init_with_network();
     wifi_conn_begin(&s_conn);
-    wifi_conn_on_connected(&s_conn, 0);
-    CHECK(wifi_conn_end(&s_conn) == WIFI_CONN_CHANGED_STATE);
-    CHECK(s_conn.state == WIFI_CONN_STATE_DISCONNECTED);
-    CHECK(wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_SCAN_NO_BSSID_AND_CHANNEL) == 0);
-    CHECK(wifi_conn_on_connected(&s_conn, 0) == 0);
-    CHECK(wifi_conn_on_got_ip(&s_conn) == 0);
-    CHECK(s_conn.state == WIFI_CONN_STATE_DISCONNECTED);
+    wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_SCAN_NO_BSSID_AND_CHANNEL);
+    wifi_conn_on_connecting(&s_conn);
+    CHECK(wifi_conn_on_connected(&s_conn) == STATE_AND_REASON);
+    CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTED);
     CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_NONE);
-    /* The network is kept for the next join. */
+}
+
+static void test_end_idles_and_ignores_later_events(void)
+{
+    init_with_network();
+    wifi_conn_begin(&s_conn);
+    wifi_conn_on_connected(&s_conn);
+    CHECK(wifi_conn_end(&s_conn) == WIFI_CONN_CHANGED_STATE);
+    CHECK(s_conn.state == WIFI_CONN_STATE_IDLE);
+    CHECK(wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_SCAN_NO_BSSID_AND_CHANNEL) == 0);
+    CHECK(wifi_conn_on_connected(&s_conn) == 0);
+    CHECK(wifi_conn_on_ap_started(&s_conn) == 0);
+    CHECK(wifi_conn_on_ap_station_joined(&s_conn) == 0);
+    CHECK(s_conn.state == WIFI_CONN_STATE_IDLE);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_NONE);
+    CHECK(s_conn.ap_clients == 0);
+    /* The settings are kept for the next start. */
     CHECK(wifi_conn_begin(&s_conn) == WIFI_CONN_CHANGED_STATE);
 }
 
@@ -422,164 +607,348 @@ static void test_end_keeps_fail_reason(void)
     CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_AUTH);
 }
 
-static void test_dhcp_timeout(void)
+static void test_begin_applies_mode_and_channel(void)
 {
-    const uint32_t t0 = 0xfffff000u; /* wraps during the timeout */
-
     init_with_network();
+    CHECK(wifi_conn_store_mode(&s_conn, WIFI_MODE_AP) == 0);
+    CHECK(wifi_conn_store_ap_channel(&s_conn, 3) == 0);
     wifi_conn_begin(&s_conn);
-    CHECK(wifi_conn_check_dhcp_timeout(&s_conn, t0 + WIFI_CONN_DHCP_TIMEOUT_MS) == 0);
-    wifi_conn_on_connected(&s_conn, t0);
-    CHECK(wifi_conn_check_dhcp_timeout(&s_conn, t0 + WIFI_CONN_DHCP_TIMEOUT_MS - 1) == 0);
+    /* A SET after the start changes only the stored settings. */
+    CHECK(wifi_conn_store_mode(&s_conn, WIFI_MODE_STATION) == 0);
+    CHECK(wifi_conn_store_ap_channel(&s_conn, 9) == 0);
+    CHECK(s_conn.running_mode == WIFI_MODE_AP);
+    CHECK(s_conn.running_channel == 3);
+}
+
+static void test_ap_start(void)
+{
+    init_ap();
+    CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTING);
+    /* Station events do not apply to an AP. */
+    CHECK(wifi_conn_on_connected(&s_conn) == 0);
+    CHECK(wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_SCAN_NO_BSSID_AND_CHANNEL) == 0);
+    CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTING);
+    CHECK(wifi_conn_on_ap_started(&s_conn) == WIFI_CONN_CHANGED_STATE);
     CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTED);
-    CHECK(wifi_conn_check_dhcp_timeout(&s_conn, t0 + WIFI_CONN_DHCP_TIMEOUT_MS) == STATE_AND_REASON);
-    CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
-    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_NO_IP);
-    /* A late address clears the failure. */
-    CHECK(wifi_conn_on_got_ip(&s_conn) == STATE_AND_REASON);
-    CHECK(s_conn.state == WIFI_CONN_STATE_GOT_IP);
     CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_NONE);
 }
 
-static void test_no_dhcp_timeout_with_ip(void)
+static void test_ap_events_do_not_apply_to_a_station(void)
 {
     init_with_network();
     wifi_conn_begin(&s_conn);
-    wifi_conn_on_connected(&s_conn, 0);
-    wifi_conn_on_got_ip(&s_conn);
-    CHECK(wifi_conn_check_dhcp_timeout(&s_conn, WIFI_CONN_DHCP_TIMEOUT_MS * 2) == 0);
-    CHECK(s_conn.state == WIFI_CONN_STATE_GOT_IP);
+    CHECK(wifi_conn_on_ap_started(&s_conn) == 0);
+    CHECK(wifi_conn_on_ap_stopped(&s_conn) == 0);
+    CHECK(wifi_conn_on_ap_station_joined(&s_conn) == 0);
+    CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTING);
+    CHECK(s_conn.ap_clients == 0);
 }
 
-static void test_lost_ip_restarts_dhcp_timeout(void)
+static void test_ap_clients(void)
 {
-    init_with_network();
-    wifi_conn_begin(&s_conn);
-    wifi_conn_on_connected(&s_conn, 0);
-    wifi_conn_on_got_ip(&s_conn);
-    CHECK(wifi_conn_on_lost_ip(&s_conn, 50000) == WIFI_CONN_CHANGED_STATE);
-    CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTED);
-    CHECK(wifi_conn_check_dhcp_timeout(&s_conn, 50000 + WIFI_CONN_DHCP_TIMEOUT_MS - 1) == 0);
-    CHECK(wifi_conn_check_dhcp_timeout(&s_conn, 50000 + WIFI_CONN_DHCP_TIMEOUT_MS) == STATE_AND_REASON);
+    init_ap();
+    wifi_conn_on_ap_started(&s_conn);
+    CHECK(wifi_conn_on_ap_station_joined(&s_conn) == WIFI_CONN_CHANGED_AP_CLIENTS);
+    CHECK(wifi_conn_on_ap_station_joined(&s_conn) == WIFI_CONN_CHANGED_AP_CLIENTS);
+    CHECK(s_conn.ap_clients == 2);
+    CHECK(wifi_conn_on_ap_station_left(&s_conn) == WIFI_CONN_CHANGED_AP_CLIENTS);
+    CHECK(wifi_conn_on_ap_station_left(&s_conn) == WIFI_CONN_CHANGED_AP_CLIENTS);
+    CHECK(s_conn.ap_clients == 0);
+    /* A leave without a join does not go below 0. */
+    CHECK(wifi_conn_on_ap_station_left(&s_conn) == 0);
+    CHECK(s_conn.ap_clients == 0);
+    /* A new start counts from 0. */
+    wifi_conn_on_ap_station_joined(&s_conn);
+    CHECK(wifi_conn_begin(&s_conn) == (WIFI_CONN_CHANGED_AP_CLIENTS | WIFI_CONN_CHANGED_STATE));
+    CHECK(s_conn.ap_clients == 0);
 }
 
-static void test_runtime_init_is_disconnected(void)
+static void test_ap_stop_after_start_is_other(void)
+{
+    init_ap();
+    wifi_conn_on_ap_started(&s_conn);
+    wifi_conn_on_ap_station_joined(&s_conn);
+    CHECK(wifi_conn_on_ap_stopped(&s_conn) == (STATE_AND_REASON | WIFI_CONN_CHANGED_AP_CLIENTS));
+    CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_OTHER);
+    CHECK(s_conn.ap_clients == 0);
+}
+
+static void test_ap_stop_before_start_is_ap_start(void)
+{
+    init_ap();
+    CHECK(wifi_conn_on_ap_stopped(&s_conn) == STATE_AND_REASON);
+    CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_AP_START);
+}
+
+static void test_ap_start_failed(void)
+{
+    init_ap();
+    CHECK(wifi_conn_on_ap_start_failed(&s_conn) == STATE_AND_REASON);
+    CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_AP_START);
+}
+
+static void test_expected_ap_stops_are_not_failures(void)
+{
+    init_ap();
+    wifi_conn_on_ap_started(&s_conn);
+    /* Two restarts: their stop events come after the new start. */
+    wifi_conn_expect_ap_stop(&s_conn);
+    wifi_conn_begin(&s_conn);
+    wifi_conn_expect_ap_stop(&s_conn);
+    wifi_conn_begin(&s_conn);
+    CHECK(wifi_conn_on_ap_stopped(&s_conn) == 0);
+    CHECK(wifi_conn_on_ap_stopped(&s_conn) == 0);
+    CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTING);
+    CHECK(s_conn.ap_stops_requested == 0);
+    /* The next one is not expected. */
+    CHECK(wifi_conn_on_ap_stopped(&s_conn) == STATE_AND_REASON);
+}
+
+static void test_ap_stop_without_event(void)
+{
+    init_ap();
+    wifi_conn_on_ap_started(&s_conn);
+    /* The stop failed: no event comes. */
+    wifi_conn_expect_ap_stop(&s_conn);
+    wifi_conn_cancel_ap_stop(&s_conn);
+    CHECK(s_conn.ap_stops_requested == 0);
+    wifi_conn_cancel_ap_stop(&s_conn);
+    CHECK(s_conn.ap_stops_requested == 0);
+
+    /* The stop gave no event: forgotten when a station link begins. */
+    wifi_conn_expect_ap_stop(&s_conn);
+    wifi_conn_end(&s_conn);
+    CHECK(wifi_conn_store_mode(&s_conn, WIFI_MODE_STATION) == 0);
+    CHECK(wifi_conn_begin(&s_conn) >= 0);
+    CHECK(s_conn.ap_stops_requested == 0);
+}
+
+static void test_expected_ap_stop_after_end(void)
+{
+    init_ap();
+    wifi_conn_on_ap_started(&s_conn);
+    wifi_conn_expect_ap_stop(&s_conn);
+    wifi_conn_end(&s_conn);
+    CHECK(wifi_conn_on_ap_stopped(&s_conn) == 0);
+    CHECK(s_conn.ap_stops_requested == 0);
+    CHECK(s_conn.state == WIFI_CONN_STATE_IDLE);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_NONE);
+}
+
+
+/* The runtime, with the fakes. */
+
+static void test_runtime_init_is_idle(void)
 {
     uint8_t ssid[WIFI_CONN_SSID_MAX_LEN];
     size_t len = 0xff;
+    uint8_t value = 0xff;
 
     setup_runtime();
-    CHECK(conn_state() == WIFI_CONN_STATE_DISCONNECTED);
+    CHECK(conn_state() == WIFI_CONN_STATE_IDLE);
     CHECK(conn_fail_reason() == WIFI_CONN_FAIL_NONE);
+    CHECK(conn_ap_clients() == 0);
     CHECK(wifi_conn_get_ssid(ssid, sizeof(ssid), &len) == 0);
     CHECK(len == 0);
-    CHECK(s_fake_timer != NULL);
-    CHECK(s_fake_timer->period == pdMS_TO_TICKS(WIFI_CONN_DHCP_TIMEOUT_MS));
-    CHECK(!s_fake_timer->running);
+    CHECK(wifi_conn_get_mode(&value) == 0 && value == WIFI_MODE_STATION);
+    CHECK(wifi_conn_get_ap_channel(&value) == 0 && value == WIFI_CONN_AP_CHANNEL_DEFAULT);
+    CHECK(!wifi_conn_get_ap_active());
     CHECK(s_fake_notify_calls == 0);
+    CHECK(s_fake_locks_held == 0);
 }
 
-static void test_runtime_set_and_get_ssid(void)
+static void test_runtime_set_and_get(void)
 {
     uint8_t ssid[WIFI_CONN_SSID_MAX_LEN];
     size_t len = 0;
+    uint8_t value = 0;
 
     setup_runtime();
-    CHECK(wifi_conn_set_ssid((const uint8_t *)"net", 0) == -EINVAL);
     CHECK(wifi_conn_set_ssid((const uint8_t *)"my-net", 6) == 0);
     CHECK(wifi_conn_get_ssid(ssid, sizeof(ssid), &len) == 0);
     CHECK(len == 6 && memcmp(ssid, "my-net", 6) == 0);
     CHECK(wifi_conn_get_ssid(ssid, WIFI_CONN_SSID_MAX_LEN - 1, &len) == -EINVAL);
     CHECK(wifi_conn_set_password("short", 5) == -EINVAL);
+    CHECK(wifi_conn_set_mode(2) == -EINVAL);
+    CHECK(wifi_conn_set_mode(WIFI_MODE_AP) == 0);
+    CHECK(wifi_conn_get_mode(&value) == 0 && value == WIFI_MODE_AP);
+    CHECK(wifi_conn_set_ap_channel(14) == -EINVAL);
+    CHECK(wifi_conn_set_ap_channel(1) == 0);
+    CHECK(wifi_conn_get_ap_channel(&value) == 0 && value == 1);
+    /* Setting is not applying. */
+    CHECK(s_fake_sta_connect_calls == 0 && s_fake_ap_start_calls == 0);
+    CHECK(s_fake_notify_calls == 0);
+    CHECK(s_fake_locks_held == 0);
 }
 
 static void test_runtime_connect_before_ready(void)
 {
     setup_runtime();
     CHECK(wifi_conn_set_ssid((const uint8_t *)"net", 3) == 0);
-    CHECK(wifi_conn_connect() == -EAGAIN);
+    CHECK(wifi_conn_connect(NULL) == -EAGAIN);
     CHECK(s_fake_sta_connect_calls == 0);
+    CHECK(s_fake_prepare_calls == 0);
     CHECK(s_fake_notify_calls == 0);
-    CHECK(conn_state() == WIFI_CONN_STATE_DISCONNECTED);
+    CHECK(conn_state() == WIFI_CONN_STATE_IDLE);
 }
 
 static void test_runtime_connect_without_ssid(void)
 {
+    const char *why = NULL;
+
     setup_runtime();
     wifi_conn_set_ready();
-    CHECK(wifi_conn_connect() == -ENOENT);
+    CHECK(wifi_conn_connect(&why) == -ENOENT);
+    CHECK(why != NULL && strcmp(why, "no SSID set") == 0);
+    CHECK(s_fake_prepare_calls == 0);
     CHECK(s_fake_sta_connect_calls == 0);
     CHECK(s_fake_notify_calls == 0);
     CHECK(s_fake_locks_held == 0);
 }
 
-static void test_runtime_connect_flow(void)
+static void test_runtime_connect_ap_channel_not_in_country(void)
+{
+    const char *why = NULL;
+
+    setup_runtime_with_network();
+    CHECK(wifi_conn_set_mode(WIFI_MODE_AP) == 0);
+    CHECK(wifi_conn_set_ap_channel(12) == 0);
+    CHECK(wifi_conn_connect(&why) == -EINVAL);
+    CHECK(why != NULL && strstr(why, "channel") != NULL);
+    CHECK(s_fake_prepare_calls == 0);
+    CHECK(s_fake_ap_start_calls == 0);
+    CHECK(conn_state() == WIFI_CONN_STATE_IDLE);
+    CHECK(s_fake_notify_calls == 0);
+    CHECK(s_fake_locks_held == 0);
+}
+
+/* Settings the network module refuses change nothing, not even the running
+ * link. */
+static void test_runtime_connect_refused_by_network(void)
+{
+    const char *why = NULL;
+
+    setup_runtime_connecting();
+    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
+    s_fake_notify_calls = 0;
+    s_fake_link_down_calls = 0;
+    s_fake_prepare_result = -EINVAL;
+    CHECK(wifi_conn_connect(&why) == -EINVAL);
+    CHECK(why != NULL && strcmp(why, "network says no") == 0);
+    CHECK(s_fake_sta_connect_calls == 1);
+    CHECK(s_fake_sta_disconnect_calls == 0);
+    CHECK(s_fake_link_down_calls == 0);
+    CHECK(conn_state() == WIFI_CONN_STATE_CONNECTED);
+    CHECK(s_fake_notify_calls == 0);
+    CHECK(s_fake_locks_held == 0);
+}
+
+static void test_runtime_station_flow(void)
 {
     setup_runtime_with_network();
-    CHECK(wifi_conn_connect() == 0);
+    CHECK(wifi_conn_connect(NULL) == 0);
+    CHECK(s_fake_prepare_calls == 1);
+    CHECK(s_fake_prepare_link == NETWORK_LINK_STATION);
     CHECK(s_fake_sta_connect_calls == 1);
     CHECK(s_fake_sta_connect_params.ssid_len == 3);
     CHECK(memcmp(s_fake_sta_connect_params.ssid, "net", 3) == 0);
     CHECK(s_fake_sta_connect_params.key_len == 8);
     CHECK(memcmp(s_fake_sta_connect_params.key, "password", 8) == 0);
-    CHECK(s_fake_sta_connect_params.use_dhcp == 1);
+    /* The network module runs DHCP. */
+    CHECK(s_fake_sta_connect_params.use_dhcp == 0);
     CHECK(s_fake_sta_connect_params.scan_mode == 1);
     CHECK(s_fake_autoconnect_enable_calls == 1);
+    CHECK(s_fake_ap_start_calls == 0);
     /* Nothing to leave on the first join. */
     CHECK(s_fake_sta_disconnect_calls == 0);
+    CHECK(s_fake_link_down_calls == 0);
     CHECK(s_fake_notify_calls == 1 && notified(0, "wifi.state"));
     CHECK(conn_state() == WIFI_CONN_STATE_CONNECTING);
+    CHECK(!wifi_conn_get_ap_active());
 
     wifi_conn_handle_event(CODE_WIFI_ON_CONNECTING, 0);
     CHECK(s_fake_notify_calls == 1);
+    CHECK(s_fake_link_up_calls == 0);
     wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
     CHECK(conn_state() == WIFI_CONN_STATE_CONNECTED);
-    CHECK(s_fake_timer->running);
+    CHECK(s_fake_link_up_calls == 1);
+    CHECK(s_fake_link_up_netif == &s_fake_netifs[WIFI_MODE_STATION]);
+    CHECK(s_fake_notify_calls == 2 && notified(1, "wifi.state"));
+    CHECK(s_fake_locks_held == 0);
+}
+
+static void test_runtime_station_lost(void)
+{
+    setup_runtime_connecting();
+    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
+    s_fake_notify_calls = 0;
+    wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, 16);
+    CHECK(conn_state() == WIFI_CONN_STATE_FAILED);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_OTHER);
+    CHECK(s_fake_link_down_calls == 1);
     CHECK(s_fake_notify_calls == 2);
-    wifi_conn_handle_event(CODE_WIFI_ON_GOT_IP, 0);
-    CHECK(conn_state() == WIFI_CONN_STATE_GOT_IP);
-    CHECK(!s_fake_timer->running);
-    CHECK(s_fake_notify_calls == 3);
+    CHECK(notified(0, "wifi.fail_reason"));
+    CHECK(notified(1, "wifi.state"));
+
+    /* The rejoin brings the network up again. */
+    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTING, 0);
+    CHECK(s_fake_link_down_calls == 1);
+    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
+    CHECK(s_fake_link_up_calls == 2);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_NONE);
     CHECK(s_fake_locks_held == 0);
 }
 
 static void test_runtime_connect_while_active_leaves_first(void)
 {
     setup_runtime_connecting();
-    CHECK(wifi_conn_connect() == 0);
+    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
+    CHECK(wifi_conn_connect(NULL) == 0);
+    CHECK(s_fake_link_down_calls == 1);
+    CHECK(s_fake_autoconnect_disable_calls == 1);
     CHECK(s_fake_sta_disconnect_calls == 1);
     CHECK(s_fake_remove_vif_calls == 0);
     CHECK(s_fake_sta_connect_calls == 2);
+    CHECK(conn_state() == WIFI_CONN_STATE_CONNECTING);
+
+    /* The old network is left on request: not a failure. */
+    wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, WIFI_CONN_CODE_DISCONNECT_BY_USER_WITH_DEAUTH);
+    CHECK(conn_state() == WIFI_CONN_STATE_CONNECTING);
 
     /* Not connected yet: the running join is stopped instead. */
     s_fake_sta_disconnect_result = -1;
-    CHECK(wifi_conn_connect() == 0);
+    CHECK(wifi_conn_connect(NULL) == 0);
     CHECK(s_fake_sta_disconnect_calls == 2);
     CHECK(s_fake_remove_vif_calls == 1);
+    CHECK(s_fake_locks_held == 0);
 }
 
 static void test_runtime_connect_rejected_by_sdk(void)
 {
     setup_runtime_with_network();
     s_fake_sta_connect_result = -1;
-    CHECK(wifi_conn_connect() == -EIO);
+    CHECK(wifi_conn_connect(NULL) == -EIO);
     CHECK(s_fake_autoconnect_enable_calls == 0);
-    CHECK(conn_state() == WIFI_CONN_STATE_DISCONNECTED);
+    CHECK(conn_state() == WIFI_CONN_STATE_IDLE);
     CHECK(s_fake_locks_held == 0);
 
     /* Later events of the refused join are ignored. */
     wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
-    CHECK(conn_state() == WIFI_CONN_STATE_DISCONNECTED);
+    CHECK(conn_state() == WIFI_CONN_STATE_IDLE);
+    CHECK(s_fake_link_up_calls == 0);
 }
 
 static void test_runtime_autoconnect_rejected_by_sdk(void)
 {
     setup_runtime_with_network();
     s_fake_autoconnect_enable_result = -1;
-    CHECK(wifi_conn_connect() == -EIO);
+    CHECK(wifi_conn_connect(NULL) == -EIO);
     CHECK(s_fake_sta_connect_calls == 1);
     CHECK(s_fake_sta_disconnect_calls == 1);
-    CHECK(conn_state() == WIFI_CONN_STATE_DISCONNECTED);
+    CHECK(conn_state() == WIFI_CONN_STATE_IDLE);
 }
 
 static void test_runtime_disconnect(void)
@@ -588,17 +957,24 @@ static void test_runtime_disconnect(void)
     wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
     s_fake_notify_calls = 0;
     CHECK(wifi_conn_disconnect() == 0);
+    CHECK(s_fake_link_down_calls == 1);
     CHECK(s_fake_autoconnect_disable_calls == 1);
     CHECK(s_fake_sta_disconnect_calls == 1);
-    CHECK(!s_fake_timer->running);
-    CHECK(conn_state() == WIFI_CONN_STATE_DISCONNECTED);
+    CHECK(conn_state() == WIFI_CONN_STATE_IDLE);
     CHECK(s_fake_notify_calls == 1 && notified(0, "wifi.state"));
+
+    /* The leave event changes nothing. */
+    wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, WIFI_CONN_CODE_DISCONNECT_BY_USER_WITH_DEAUTH);
+    CHECK(conn_state() == WIFI_CONN_STATE_IDLE);
+    CHECK(s_fake_link_down_calls == 1);
 
     /* Not active: autoconnect is disabled, but there is nothing to leave. */
     CHECK(wifi_conn_disconnect() == 0);
     CHECK(s_fake_autoconnect_disable_calls == 2);
     CHECK(s_fake_sta_disconnect_calls == 1);
+    CHECK(s_fake_ap_stop_calls == 0);
     CHECK(s_fake_notify_calls == 1);
+    CHECK(s_fake_locks_held == 0);
 }
 
 static void test_runtime_disconnect_before_ready(void)
@@ -607,6 +983,7 @@ static void test_runtime_disconnect_before_ready(void)
     CHECK(wifi_conn_disconnect() == 0);
     CHECK(s_fake_autoconnect_disable_calls == 0);
     CHECK(s_fake_sta_disconnect_calls == 0);
+    CHECK(s_fake_locks_held == 0);
 }
 
 static void test_runtime_disconnect_rejected_by_sdk(void)
@@ -615,7 +992,7 @@ static void test_runtime_disconnect_rejected_by_sdk(void)
     s_fake_autoconnect_disable_result = -1;
     CHECK(wifi_conn_disconnect() == -EIO);
     CHECK(s_fake_sta_disconnect_calls == 1);
-    CHECK(conn_state() == WIFI_CONN_STATE_DISCONNECTED);
+    CHECK(conn_state() == WIFI_CONN_STATE_IDLE);
 }
 
 static void test_runtime_failed_join_notifies_reason_first(void)
@@ -624,91 +1001,225 @@ static void test_runtime_failed_join_notifies_reason_first(void)
     wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, WIFI_CONN_CODE_AUTHENTICATION_FAILURE);
     CHECK(conn_state() == WIFI_CONN_STATE_FAILED);
     CHECK(conn_fail_reason() == WIFI_CONN_FAIL_AUTH);
+    /* The network was never up. */
+    CHECK(s_fake_link_down_calls == 0);
     CHECK(s_fake_notify_calls == 2);
     CHECK(notified(0, "wifi.fail_reason"));
     CHECK(notified(1, "wifi.state"));
 }
 
-static void test_runtime_dhcp_timeout(void)
+static void test_runtime_ap_flow(void)
 {
-    setup_runtime_connecting();
-    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
-    CHECK(s_fake_timer->running);
-    s_fake_notify_calls = 0;
+    uint8_t mode = 0xff;
+    uint8_t channel = 0xff;
+    bool connected = true;
 
-    /* Handled early, for example after a stale timer: no change. */
-    s_fake_tick += WIFI_CONN_DHCP_TIMEOUT_MS - 1;
-    wifi_conn_handle_dhcp_timeout();
+    setup_runtime_with_network();
+    CHECK(wifi_conn_set_mode(WIFI_MODE_AP) == 0);
+    CHECK(wifi_conn_set_ap_channel(11) == 0);
+    CHECK(wifi_conn_connect(NULL) == 0);
+    CHECK(s_fake_prepare_calls == 1);
+    CHECK(s_fake_prepare_link == NETWORK_LINK_AP);
+    CHECK(s_fake_sta_connect_calls == 0);
+    CHECK(s_fake_autoconnect_enable_calls == 0);
+    CHECK(s_fake_ap_start_calls == 1);
+    CHECK(strcmp(s_fake_ap_ssid, "net") == 0);
+    CHECK(!s_fake_ap_key_null && strcmp(s_fake_ap_key, "password") == 0);
+    CHECK(!s_fake_ap_akm_null && strcmp(s_fake_ap_akm, "WPA2") == 0);
+    CHECK(s_fake_ap_channel == 11);
+    /* The network module runs the DHCP server. */
+    CHECK(!s_fake_ap_use_dhcpd);
+    CHECK(conn_state() == WIFI_CONN_STATE_CONNECTING);
+    CHECK(wifi_conn_get_ap_active());
+    CHECK(wifi_conn_get_link(&mode, &channel, &connected) == 0);
+    CHECK(mode == WIFI_MODE_AP && channel == 11 && !connected);
+    CHECK(s_fake_notify_calls == 1 && notified(0, "wifi.state"));
+
+    wifi_conn_handle_event(CODE_WIFI_ON_AP_STARTED, 0);
     CHECK(conn_state() == WIFI_CONN_STATE_CONNECTED);
-    CHECK(s_fake_notify_calls == 0);
+    CHECK(s_fake_link_up_calls == 1);
+    CHECK(s_fake_link_up_netif == &s_fake_netifs[WIFI_MODE_AP]);
+    CHECK(wifi_conn_get_link(&mode, &channel, &connected) == 0);
+    CHECK(connected);
+    CHECK(s_fake_notify_calls == 2 && notified(1, "wifi.state"));
 
-    s_fake_tick += 1;
-    wifi_conn_handle_dhcp_timeout();
+    wifi_conn_handle_event(CODE_WIFI_ON_AP_STA_ADD, 0);
+    CHECK(conn_ap_clients() == 1);
+    CHECK(s_fake_notify_calls == 3 && notified(2, "wifi.ap_clients"));
+    wifi_conn_handle_event(CODE_WIFI_ON_AP_STA_DEL, 0);
+    CHECK(conn_ap_clients() == 0);
+    CHECK(s_fake_notify_calls == 4 && notified(3, "wifi.ap_clients"));
+    CHECK(s_fake_locks_held == 0);
+}
+
+static void test_runtime_open_ap(void)
+{
+    setup_runtime_with_network();
+    CHECK(wifi_conn_set_password(NULL, 0) == 0);
+    CHECK(wifi_conn_set_mode(WIFI_MODE_AP) == 0);
+    CHECK(wifi_conn_connect(NULL) == 0);
+    CHECK(s_fake_ap_start_calls == 1);
+    CHECK(s_fake_ap_key_null);
+    CHECK(s_fake_ap_akm_null);
+    CHECK(s_fake_ap_channel == WIFI_CONN_AP_CHANNEL_DEFAULT);
+}
+
+/* A refused AP start is reported on the state, like a station that cannot
+ * join. */
+static void test_runtime_ap_start_rejected_by_sdk(void)
+{
+    setup_runtime_with_network();
+    CHECK(wifi_conn_set_mode(WIFI_MODE_AP) == 0);
+    s_fake_ap_start_result = -1;
+    CHECK(wifi_conn_connect(NULL) == 0);
     CHECK(conn_state() == WIFI_CONN_STATE_FAILED);
-    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_NO_IP);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_AP_START);
+    CHECK(s_fake_notify_calls == 2);
+    CHECK(notified(0, "wifi.fail_reason"));
+    CHECK(notified(1, "wifi.state"));
+    CHECK(s_fake_locks_held == 0);
+}
+
+static void test_runtime_ap_disconnect(void)
+{
+    setup_runtime_ap_started();
+    wifi_conn_handle_event(CODE_WIFI_ON_AP_STA_ADD, 0);
+    s_fake_notify_calls = 0;
+    CHECK(wifi_conn_disconnect() == 0);
+    CHECK(s_fake_link_down_calls == 1);
+    CHECK(s_fake_ap_stop_calls == 1);
+    CHECK(s_fake_autoconnect_disable_calls == 0);
+    CHECK(s_fake_sta_disconnect_calls == 0);
+    CHECK(conn_state() == WIFI_CONN_STATE_IDLE);
+    CHECK(conn_ap_clients() == 0);
+    CHECK(!wifi_conn_get_ap_active());
+    CHECK(s_fake_notify_calls == 2);
+    CHECK(notified(0, "wifi.state"));
+    CHECK(notified(1, "wifi.ap_clients"));
+
+    /* The stop event that follows is not a failure. */
+    wifi_conn_handle_event(CODE_WIFI_ON_AP_STOPPED, 0);
+    CHECK(conn_state() == WIFI_CONN_STATE_IDLE);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_NONE);
+    CHECK(s_fake_link_down_calls == 1);
     CHECK(s_fake_notify_calls == 2);
     CHECK(s_fake_locks_held == 0);
 }
 
-static void test_runtime_lost_ip_restarts_dhcp_timer(void)
+static void test_runtime_ap_stop_rejected_by_sdk(void)
 {
-    setup_runtime_connecting();
-    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
-    wifi_conn_handle_event(CODE_WIFI_ON_GOT_IP, 0);
-    CHECK(!s_fake_timer->running);
-    s_fake_tick += 5000;
-    wifi_conn_handle_event(CODE_WIFI_ON_LOST_IP, 0);
-    CHECK(conn_state() == WIFI_CONN_STATE_CONNECTED);
-    CHECK(s_fake_timer->running);
+    setup_runtime_ap_started();
+    s_fake_ap_stop_result = -1;
+    CHECK(wifi_conn_disconnect() == -EIO);
+    CHECK(conn_state() == WIFI_CONN_STATE_IDLE);
 
-    s_fake_tick += WIFI_CONN_DHCP_TIMEOUT_MS - 1;
-    wifi_conn_handle_dhcp_timeout();
-    CHECK(conn_state() == WIFI_CONN_STATE_CONNECTED);
+    /* No stop is expected any more: a new AP that stops fails. */
+    s_fake_ap_stop_result = 0;
+    CHECK(wifi_conn_connect(NULL) == 0);
+    wifi_conn_handle_event(CODE_WIFI_ON_AP_STARTED, 0);
+    wifi_conn_handle_event(CODE_WIFI_ON_AP_STOPPED, 0);
+    CHECK(conn_state() == WIFI_CONN_STATE_FAILED);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_OTHER);
 }
 
-/* The timer runs in the timer task, so it only hands the timeout over. */
-static void test_runtime_dhcp_timer_only_hands_over(void)
+static void test_runtime_ap_stops_unexpectedly(void)
+{
+    setup_runtime_ap_started();
+    wifi_conn_handle_event(CODE_WIFI_ON_AP_STOPPED, 0);
+    CHECK(conn_state() == WIFI_CONN_STATE_FAILED);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_OTHER);
+    CHECK(s_fake_link_down_calls == 1);
+    CHECK(s_fake_notify_calls == 2);
+    CHECK(notified(0, "wifi.fail_reason"));
+    CHECK(notified(1, "wifi.state"));
+    /* The AP is still asked for, until a disconnect. */
+    CHECK(wifi_conn_get_ap_active());
+    CHECK(s_fake_locks_held == 0);
+}
+
+static void test_runtime_ap_to_station(void)
+{
+    setup_runtime_ap_started();
+    CHECK(wifi_conn_set_mode(WIFI_MODE_STATION) == 0);
+    CHECK(wifi_conn_connect(NULL) == 0);
+    CHECK(s_fake_prepare_link == NETWORK_LINK_STATION);
+    CHECK(s_fake_link_down_calls == 1);
+    CHECK(s_fake_ap_stop_calls == 1);
+    /* The AP is stopped, not the station. */
+    CHECK(s_fake_autoconnect_disable_calls == 0);
+    CHECK(s_fake_sta_disconnect_calls == 0);
+    CHECK(s_fake_sta_connect_calls == 1);
+    CHECK(!wifi_conn_get_ap_active());
+
+    /* The stop of the old AP comes in during the join. */
+    wifi_conn_handle_event(CODE_WIFI_ON_AP_STOPPED, 0);
+    CHECK(conn_state() == WIFI_CONN_STATE_CONNECTING);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_NONE);
+    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
+    CHECK(conn_state() == WIFI_CONN_STATE_CONNECTED);
+    CHECK(s_fake_link_up_netif == &s_fake_netifs[WIFI_MODE_STATION]);
+    CHECK(s_fake_locks_held == 0);
+}
+
+static void test_runtime_station_to_ap(void)
 {
     setup_runtime_connecting();
     wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
-    s_fake_notify_calls = 0;
-    s_fake_tick += WIFI_CONN_DHCP_TIMEOUT_MS;
+    CHECK(wifi_conn_set_mode(WIFI_MODE_AP) == 0);
+    CHECK(wifi_conn_connect(NULL) == 0);
+    CHECK(s_fake_link_down_calls == 1);
+    CHECK(s_fake_autoconnect_disable_calls == 1);
+    CHECK(s_fake_sta_disconnect_calls == 1);
+    CHECK(s_fake_ap_stop_calls == 0);
+    CHECK(s_fake_ap_start_calls == 1);
 
-    s_fake_timer->callback(s_fake_timer);
-    CHECK(s_fake_dhcp_timeout_calls == 1);
+    /* The leave of the old network is ignored by the AP. */
+    wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, WIFI_CONN_CODE_SCAN_NO_BSSID_AND_CHANNEL);
+    CHECK(conn_state() == WIFI_CONN_STATE_CONNECTING);
+    wifi_conn_handle_event(CODE_WIFI_ON_AP_STARTED, 0);
     CHECK(conn_state() == WIFI_CONN_STATE_CONNECTED);
-    CHECK(s_fake_notify_calls == 0);
-    CHECK(s_fake_locks_held == 0);
+    CHECK(s_fake_link_up_netif == &s_fake_netifs[WIFI_MODE_AP]);
 }
 
 static void test_runtime_other_event_is_ignored(void)
 {
     setup_runtime_connecting();
     wifi_conn_handle_event(CODE_WIFI_ON_SCAN_DONE, 0);
+    wifi_conn_handle_event(CODE_WIFI_ON_GOT_IP, 0);
     CHECK(conn_state() == WIFI_CONN_STATE_CONNECTING);
     CHECK(s_fake_notify_calls == 0);
+    CHECK(s_fake_link_up_calls == 0);
 }
 
 static void test_runtime_get_rejects_null(void)
 {
     uint8_t ssid[WIFI_CONN_SSID_MAX_LEN];
     size_t len;
+    uint8_t value;
+    bool connected;
 
     setup_runtime();
     CHECK(wifi_conn_get_state(NULL) == -EINVAL);
     CHECK(wifi_conn_get_fail_reason(NULL) == -EINVAL);
+    CHECK(wifi_conn_get_ap_clients(NULL) == -EINVAL);
+    CHECK(wifi_conn_get_mode(NULL) == -EINVAL);
+    CHECK(wifi_conn_get_ap_channel(NULL) == -EINVAL);
     CHECK(wifi_conn_get_ssid(NULL, sizeof(ssid), &len) == -EINVAL);
     CHECK(wifi_conn_get_ssid(ssid, sizeof(ssid), NULL) == -EINVAL);
+    CHECK(wifi_conn_get_link(NULL, &value, &connected) == -EINVAL);
 }
 
 int main(void)
 {
-    test_state_values_are_the_protocol_values();
-    test_init_is_disconnected_without_network();
+    test_values_are_the_protocol_values();
+    test_reset_gives_the_defaults();
     test_ssid_length();
     test_ssid_is_bytes();
     test_password_length();
     test_password_with_nul_is_refused();
+    test_mode();
+    test_ap_channel();
+    test_check();
     test_successful_join();
     test_ap_not_found();
     test_wrong_password();
@@ -717,16 +1228,27 @@ int main(void)
     test_user_disconnect_is_not_a_failure();
     test_begin_resets_fail_reason();
     test_retries_stay_failed();
-    test_end_disconnects_and_ignores_later_events();
+    test_join_after_failure_clears_it();
+    test_end_idles_and_ignores_later_events();
     test_end_keeps_fail_reason();
-    test_dhcp_timeout();
-    test_no_dhcp_timeout_with_ip();
-    test_lost_ip_restarts_dhcp_timeout();
-    test_runtime_init_is_disconnected();
-    test_runtime_set_and_get_ssid();
+    test_begin_applies_mode_and_channel();
+    test_ap_start();
+    test_ap_events_do_not_apply_to_a_station();
+    test_ap_clients();
+    test_ap_stop_after_start_is_other();
+    test_ap_stop_before_start_is_ap_start();
+    test_ap_start_failed();
+    test_expected_ap_stops_are_not_failures();
+    test_expected_ap_stop_after_end();
+    test_ap_stop_without_event();
+    test_runtime_init_is_idle();
+    test_runtime_set_and_get();
     test_runtime_connect_before_ready();
     test_runtime_connect_without_ssid();
-    test_runtime_connect_flow();
+    test_runtime_connect_ap_channel_not_in_country();
+    test_runtime_connect_refused_by_network();
+    test_runtime_station_flow();
+    test_runtime_station_lost();
     test_runtime_connect_while_active_leaves_first();
     test_runtime_connect_rejected_by_sdk();
     test_runtime_autoconnect_rejected_by_sdk();
@@ -734,9 +1256,14 @@ int main(void)
     test_runtime_disconnect_before_ready();
     test_runtime_disconnect_rejected_by_sdk();
     test_runtime_failed_join_notifies_reason_first();
-    test_runtime_dhcp_timeout();
-    test_runtime_dhcp_timer_only_hands_over();
-    test_runtime_lost_ip_restarts_dhcp_timer();
+    test_runtime_ap_flow();
+    test_runtime_open_ap();
+    test_runtime_ap_start_rejected_by_sdk();
+    test_runtime_ap_disconnect();
+    test_runtime_ap_stop_rejected_by_sdk();
+    test_runtime_ap_stops_unexpectedly();
+    test_runtime_ap_to_station();
+    test_runtime_station_to_ap();
     test_runtime_other_event_is_ignored();
     test_runtime_get_rejects_null();
 

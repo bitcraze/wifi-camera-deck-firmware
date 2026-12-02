@@ -32,6 +32,7 @@ typedef struct {
     wifi_conn_state_t wifi_state;
     camera_state_t camera_state;
     mjpegstreamer_state_t streamer_state;
+    bool network_ready; /* the deck has an IPv4 address */
 } led_core_snapshot_t;
 
 typedef enum {

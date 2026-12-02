@@ -1,3 +1,7 @@
+/* The paths of the bitcraze.wifi contract, 0.1, at the namespace wifi. The
+ * settings are staged: a SET stores a value and checks it alone, and
+ * wifi.connect applies them, with the settings of bitcraze.network. */
+
 #include "wifi.h"
 
 #include <errno.h>
@@ -20,6 +24,9 @@ static uint8_t cmd_scan(const apiservice_value_t *arg, apiservice_value_t *out)
     case -EAGAIN:
         apiservice_error_detail("WiFi busy, try again");
         return APISERVICE_ERROR_BUSY;
+    case -EPERM:
+        apiservice_error_detail("no scan while the AP runs, disconnect first");
+        return APISERVICE_ERROR_COMMAND_REJECTED;
     default:
         return APISERVICE_ERROR_INTERNAL_ERROR;
     }
@@ -64,11 +71,27 @@ APISERVICE_STATE_FN("wifi.scan_state", APISERVICE_VALUE_TYPE_U8, get_scan_state,
 APISERVICE_STATE_FN("wifi.scan_count", APISERVICE_VALUE_TYPE_U8, get_scan_count, NULL);
 APISERVICE_CMD("wifi.scan_result", APISERVICE_VALUE_TYPE_U8, APISERVICE_VALUE_TYPE_BYTES, cmd_scan_result);
 
+static uint8_t get_mode(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return wifi_get_mode(&out->u8) == 0 ? 0 : APISERVICE_ERROR_INTERNAL_ERROR;
+}
+
+static uint8_t set_mode(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    if (wifi_set_mode(in->u8) != 0) {
+        apiservice_error_detail("0 station, 1 access point");
+        return APISERVICE_ERROR_INVALID_VALUE;
+    }
+    return 0;
+}
+
 static uint8_t set_ssid(void *ctx, const apiservice_value_t *in)
 {
     (void)ctx;
     if (wifi_set_ssid(in->data, in->len) != 0) {
-        apiservice_error_detail("SSID must be 1 to %d bytes", WIFI_CONN_SSID_MAX_LEN);
+        apiservice_error_detail("SSID must be 0 to %d bytes", WIFI_CONN_SSID_MAX_LEN);
         return APISERVICE_ERROR_INVALID_VALUE;
     }
     return 0;
@@ -100,15 +123,35 @@ static uint8_t set_password(void *ctx, const apiservice_value_t *in)
     return 0;
 }
 
+static uint8_t get_ap_channel(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return wifi_get_ap_channel(&out->u8) == 0 ? 0 : APISERVICE_ERROR_INTERNAL_ERROR;
+}
+
+static uint8_t set_ap_channel(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    if (wifi_set_ap_channel(in->u8) != 0) {
+        apiservice_error_detail("channel must be %u to %u", (unsigned)WIFI_CONN_AP_CHANNEL_MIN,
+                                (unsigned)WIFI_CONN_AP_CHANNEL_MAX);
+        return APISERVICE_ERROR_INVALID_VALUE;
+    }
+    return 0;
+}
+
 static uint8_t cmd_connect(const apiservice_value_t *arg, apiservice_value_t *out)
 {
+    const char *why = NULL;
+
     (void)arg;
     (void)out;
-    switch (wifi_connect()) {
+    switch (wifi_connect(&why)) {
     case 0:
         return 0;
     case -ENOENT:
-        apiservice_error_detail("no SSID set");
+    case -EINVAL:
+        apiservice_error_detail("%s", why != NULL ? why : "settings cannot be applied");
         return APISERVICE_ERROR_COMMAND_REJECTED;
     case -EAGAIN:
         apiservice_error_detail("WiFi not started yet, try again");
@@ -144,51 +187,68 @@ static uint8_t get_fail_reason(const void *ctx, apiservice_value_t *out)
     return wifi_get_fail_reason(&out->u8) == 0 ? 0 : APISERVICE_ERROR_INTERNAL_ERROR;
 }
 
-/* One of the addresses of wifi_get_ip_info(), 4 bytes. */
-static uint8_t get_ip_info_field(size_t field, apiservice_value_t *out)
+static uint8_t get_rssi(const void *ctx, apiservice_value_t *out)
 {
-    /* Static: the handler copies the bytes after this function returns. */
-    static uint8_t s_addr[4][4];
+    int rssi = 0;
 
-    if (wifi_get_ip_info(s_addr[0], s_addr[1], s_addr[2], s_addr[3]) != 0) {
-        return APISERVICE_ERROR_INTERNAL_ERROR;
+    (void)ctx;
+    /* 0 when not connected */
+    if (wifi_get_rssi(&rssi) != 0 || rssi < INT8_MIN || rssi > INT8_MAX) {
+        rssi = 0;
     }
-    out->data = s_addr[field];
-    out->len = sizeof(s_addr[field]);
+    out->i8 = (int8_t)rssi;
     return 0;
 }
 
-static uint8_t get_ip(const void *ctx, apiservice_value_t *out)
+static uint8_t get_channel(const void *ctx, apiservice_value_t *out)
 {
     (void)ctx;
-    return get_ip_info_field(0, out);
+    return wifi_get_channel(&out->u8) == 0 ? 0 : APISERVICE_ERROR_INTERNAL_ERROR;
 }
 
-static uint8_t get_netmask(const void *ctx, apiservice_value_t *out)
+static uint8_t get_bssid(const void *ctx, apiservice_value_t *out)
+{
+    /* Static: the handler copies the bytes after this function returns. */
+    static uint8_t s_bssid[WIFI_MAC_LEN];
+
+    (void)ctx;
+    /* Zeros when it cannot be read */
+    (void)wifi_get_bssid(s_bssid);
+    out->data = s_bssid;
+    out->len = sizeof(s_bssid);
+    return 0;
+}
+
+static uint8_t get_mac(const void *ctx, apiservice_value_t *out)
+{
+    /* Static: the handler copies the bytes after this function returns. */
+    static uint8_t s_mac[WIFI_MAC_LEN];
+
+    (void)ctx;
+    if (wifi_get_mac(s_mac) != 0) {
+        return APISERVICE_ERROR_INTERNAL_ERROR;
+    }
+    out->data = s_mac;
+    out->len = sizeof(s_mac);
+    return 0;
+}
+
+static uint8_t get_ap_clients(const void *ctx, apiservice_value_t *out)
 {
     (void)ctx;
-    return get_ip_info_field(1, out);
+    return wifi_get_ap_clients(&out->u8) == 0 ? 0 : APISERVICE_ERROR_INTERNAL_ERROR;
 }
 
-static uint8_t get_gateway(const void *ctx, apiservice_value_t *out)
-{
-    (void)ctx;
-    return get_ip_info_field(2, out);
-}
-
-static uint8_t get_dns(const void *ctx, apiservice_value_t *out)
-{
-    (void)ctx;
-    return get_ip_info_field(3, out);
-}
-
+APISERVICE_STATE_FN("wifi.mode", APISERVICE_VALUE_TYPE_U8, get_mode, set_mode);
 APISERVICE_STATE_FN("wifi.ssid", APISERVICE_VALUE_TYPE_BYTES, get_ssid, set_ssid);
 APISERVICE_STATE_FN("wifi.password", APISERVICE_VALUE_TYPE_STRING, NULL, set_password);
+APISERVICE_STATE_FN("wifi.ap_channel", APISERVICE_VALUE_TYPE_U8, get_ap_channel, set_ap_channel);
 APISERVICE_CMD("wifi.connect", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE, cmd_connect);
 APISERVICE_CMD("wifi.disconnect", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE, cmd_disconnect);
 APISERVICE_STATE_FN("wifi.state", APISERVICE_VALUE_TYPE_U8, get_state, NULL);
 APISERVICE_STATE_FN("wifi.fail_reason", APISERVICE_VALUE_TYPE_U8, get_fail_reason, NULL);
-APISERVICE_STATE_FN("wifi.ip", APISERVICE_VALUE_TYPE_BYTES, get_ip, NULL);
-APISERVICE_STATE_FN("wifi.netmask", APISERVICE_VALUE_TYPE_BYTES, get_netmask, NULL);
-APISERVICE_STATE_FN("wifi.gateway", APISERVICE_VALUE_TYPE_BYTES, get_gateway, NULL);
-APISERVICE_STATE_FN("wifi.dns", APISERVICE_VALUE_TYPE_BYTES, get_dns, NULL);
+APISERVICE_STATE_FN("wifi.rssi", APISERVICE_VALUE_TYPE_I8, get_rssi, NULL);
+APISERVICE_STATE_FN("wifi.channel", APISERVICE_VALUE_TYPE_U8, get_channel, NULL);
+APISERVICE_STATE_FN("wifi.bssid", APISERVICE_VALUE_TYPE_BYTES, get_bssid, NULL);
+APISERVICE_STATE_FN("wifi.mac", APISERVICE_VALUE_TYPE_BYTES, get_mac, NULL);
+APISERVICE_STATE_FN("wifi.ap_clients", APISERVICE_VALUE_TYPE_U8, get_ap_clients, NULL);

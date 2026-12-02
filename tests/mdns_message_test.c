@@ -180,19 +180,32 @@ static void write_response(uint32_t answers, uint32_t additionals, const message
 
 static void setup(void)
 {
-    const uint8_t id[] = { 0x16, 0x3b, 0x68 };
-
-    mdnsmessage_host_init(&s_host, id, 5005U);
+    mdnsmessage_host_init(&s_host, "bccam-163b68", 5005U);
     s_host.address[0] = 192U;
     s_host.address[1] = 168U;
     s_host.address[2] = 1U;
     s_host.address[3] = 250U;
 }
 
-static void test_host_is_named_after_its_id(void)
+static void test_host_is_named_after_its_hostname(void)
 {
     assert(strcmp(s_host.host_name, HOST_NAME) == 0);
     assert(strcmp(s_host.instance_name, INSTANCE_NAME) == 0);
+}
+
+static void test_hostname_is_lowered_and_cut(void)
+{
+    mdnsmessage_host_t host;
+    char label[MDNSMESSAGE_LABEL_MAX_LEN + 2U];
+
+    mdnsmessage_host_init(&host, "Lab-Cam", 5005U);
+    assert(strcmp(host.host_name, "lab-cam.local") == 0);
+    assert(strcmp(host.instance_name, "lab-cam._bccam._udp.local") == 0);
+
+    memset(label, 'a', sizeof(label) - 1U);
+    label[sizeof(label) - 1U] = '\0';
+    mdnsmessage_host_init(&host, label, 5005U);
+    assert(strlen(host.host_name) == MDNSMESSAGE_LABEL_MAX_LEN + sizeof(".local") - 1U);
 }
 
 static void test_address_query_is_answered_with_no_ipv6_address(void)
@@ -587,7 +600,8 @@ int main(void)
 {
     setup();
 
-    test_host_is_named_after_its_id();
+    test_host_is_named_after_its_hostname();
+    test_hostname_is_lowered_and_cut();
     test_address_query_is_answered_with_no_ipv6_address();
     test_ipv6_query_is_answered_with_nsec_and_address();
     test_names_match_whatever_their_case();
