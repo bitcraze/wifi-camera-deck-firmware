@@ -15,7 +15,6 @@
 #include "consoleservice.h"
 #include "wifi_conn.h"
 #include "wifi_scan.h"
-#include "wifi_dev_credentials.h" /* TEMPORARY: dev credentials */
 #include <string.h>
 #include <stdbool.h>
 #include <errno.h>
@@ -33,7 +32,6 @@ typedef enum {
     WIFI_EVENT_CONN,         /* an SDK event for wifi_conn */
     WIFI_EVENT_SCAN_DONE,    /* the SDK reported CODE_WIFI_ON_SCAN_DONE */
     WIFI_EVENT_DHCP_TIMEOUT, /* the DHCP timer of wifi_conn ran out */
-    WIFI_EVENT_DEV_CONNECT,  /* TEMPORARY: dev credentials */
 } wifi_event_kind_t;
 
 typedef struct {
@@ -183,9 +181,6 @@ static void wifi_event_task(void *arg)
         case WIFI_EVENT_DHCP_TIMEOUT:
             wifi_conn_handle_dhcp_timeout();
             break;
-        case WIFI_EVENT_DEV_CONNECT: /* TEMPORARY: dev credentials */
-            wifi_dev_credentials_connect();
-            break;
         default:
             break;
         }
@@ -253,7 +248,6 @@ void wifi_event_handler(uint32_t code)
         case CODE_WIFI_ON_MGMR_DONE: {
             /* No network is joined until a client invokes wifi.connect. */
             wifi_conn_set_ready();
-            post_event(WIFI_EVENT_DEV_CONNECT, 0, 0); /* TEMPORARY: dev credentials */
         } break;
         case CODE_WIFI_ON_CONNECTED: {
             wifi_connected = true;
