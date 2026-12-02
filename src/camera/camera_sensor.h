@@ -11,6 +11,7 @@ struct image_sensor_config_s;
 #define CAMERA_SENSOR_COLOR_COUNT 3
 #define CAMERA_SENSOR_COLOR_MATRIX_COUNT 9
 #define CAMERA_SENSOR_GAMMA_COUNT 15
+#define CAMERA_SENSOR_LENS_SHADING_GAIN_COUNT 16
 
 /* Relative to the upright picture. */
 typedef struct {
@@ -125,6 +126,14 @@ int32_t                       camera_sensor_get_noise_reduction_strength(uint8_t
  * brightness before the curve, so a curve changes the brightness of the picture. */
 int32_t                       camera_sensor_set_gamma(const uint8_t *curve);
 int32_t                       camera_sensor_get_gamma(uint8_t *curve);
+int32_t                       camera_sensor_set_lens_shading(bool enable);
+int32_t                       camera_sensor_get_lens_shading(bool *enable);
+/* Four gains for each of the sensor's colors R, Gr, Gb and B, one per quadrant around the middle
+ * of the view: top left, top right, bottom right, bottom left with mirror and flip off. They brighten
+ * their quadrant more the further from the middle. Mirror and flip don't change which part of the
+ * sensor a gain covers, so a calibration stays right for the lens. */
+int32_t                       camera_sensor_set_lens_shading_gains(const uint8_t *gains);
+int32_t                       camera_sensor_get_lens_shading_gains(uint8_t *gains);
 
 /* Crop, skipping, binning and scaling are set together. -EINVAL if the sensor can't do it.
  * A manual exposure keeps its time, rounded to the rows of the new framing, so the exposure that

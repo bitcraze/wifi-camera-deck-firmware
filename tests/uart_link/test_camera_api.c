@@ -21,6 +21,7 @@ static camera_framing_t s_set_framing;
 static uint8_t s_set_zone_weights[CAMERA_SENSOR_ZONE_COUNT];
 static int16_t s_set_matrix[CAMERA_SENSOR_COLOR_MATRIX_COUNT];
 static uint8_t s_set_gamma[CAMERA_SENSOR_GAMMA_COUNT];
+static uint8_t s_set_lens_shading_gains[CAMERA_SENSOR_LENS_SHADING_GAIN_COUNT];
 
 static const char k_detail[] = "why";
 static const uint8_t k_zone_weights[CAMERA_SENSOR_ZONE_COUNT] = { 0u, 1u, 2u, 3u, 3u, 2u, 1u, 0u,
@@ -34,6 +35,9 @@ static const uint8_t k_matrix_bytes[CAMERA_SENSOR_COLOR_MATRIX_COUNT * 2] = {
 static const uint8_t k_scene_color[CAMERA_SENSOR_COLOR_COUNT] = { 0x12u, 0x34u, 0x56u };
 static const uint8_t k_gamma[CAMERA_SENSOR_GAMMA_COUNT] = { 0x00u, 0x1Fu, 0x2Du, 0x3Fu, 0x4Eu, 0x5Au, 0x6Eu, 0x7Eu,
                                                             0x8Eu, 0x9Cu, 0xB4u, 0xC9u, 0xDDu, 0xEEu, 0xFFu };
+static const uint8_t k_lens_shading_gains[CAMERA_SENSOR_LENS_SHADING_GAIN_COUNT] = { 0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u,
+                                                                                     8u, 9u, 10u, 11u, 12u, 13u, 14u,
+                                                                                     0x7Fu };
 
 static int32_t stub(const char *name)
 {
@@ -199,6 +203,18 @@ int32_t camera_sensor_set_gamma(const uint8_t *curve)
     memcpy(s_set_gamma, curve, sizeof(s_set_gamma));
     return stub("set_gamma");
 }
+int32_t camera_sensor_get_lens_shading(bool *enable) { *enable = true; return stub("get_lens_shading"); }
+int32_t camera_sensor_set_lens_shading(bool enable) { s_set_arg = enable; return stub("set_lens_shading"); }
+int32_t camera_sensor_get_lens_shading_gains(uint8_t *gains)
+{
+    memcpy(gains, k_lens_shading_gains, sizeof(k_lens_shading_gains));
+    return stub("get_lens_shading_gains");
+}
+int32_t camera_sensor_set_lens_shading_gains(const uint8_t *gains)
+{
+    memcpy(s_set_lens_shading_gains, gains, sizeof(s_set_lens_shading_gains));
+    return stub("set_lens_shading_gains");
+}
 
 /* The value each path is set to and read back: a bool true, the u8 0x5A, the u16
  * 0x1234, the u32 0x12345678, the 14 framing bytes or the 16 zone weights. The get
@@ -287,6 +303,10 @@ static const camera_path_t k_paths[] = {
     { "camera.noise_reduction_strength", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au,
       "get_noise_reduction_strength", "set_noise_reduction_strength" },
     { "camera.gamma", APISERVICE_VALUE_TYPE_BYTES, k_gamma, sizeof(k_gamma), 0u, "get_gamma", "set_gamma" },
+    { "camera.lens_shading", APISERVICE_VALUE_TYPE_BOOL, k_bool, sizeof(k_bool), 1u, "get_lens_shading",
+      "set_lens_shading" },
+    { "camera.lens_shading_gains", APISERVICE_VALUE_TYPE_BYTES, k_lens_shading_gains, sizeof(k_lens_shading_gains),
+      0u, "get_lens_shading_gains", "set_lens_shading_gains" },
 };
 
 #define PATH_COUNT (sizeof(k_paths) / sizeof(k_paths[0]))
@@ -430,6 +450,7 @@ static void test_success_on_every_path(void)
         memset(s_set_zone_weights, 0, sizeof(s_set_zone_weights));
         memset(s_set_matrix, 0, sizeof(s_set_matrix));
         memset(s_set_gamma, 0, sizeof(s_set_gamma));
+        memset(s_set_lens_shading_gains, 0, sizeof(s_set_lens_shading_gains));
         len = handle(request, make_request(APISERVICE_OP_SET, path, path->value, path->value_len, request),
                      response);
         expect_called(path->set_fn);
@@ -443,6 +464,8 @@ static void test_success_on_every_path(void)
             TEST_ASSERT_BYTES_EQ((const uint8_t *)k_matrix, (const uint8_t *)s_set_matrix, sizeof(k_matrix));
         } else if (path->value == k_gamma) {
             TEST_ASSERT_BYTES_EQ(k_gamma, s_set_gamma, sizeof(k_gamma));
+        } else if (path->value == k_lens_shading_gains) {
+            TEST_ASSERT_BYTES_EQ(k_lens_shading_gains, s_set_lens_shading_gains, sizeof(k_lens_shading_gains));
         } else {
             TEST_ASSERT_EQ_INT(0x0102u, s_set_framing.crop.x);
             TEST_ASSERT_EQ_INT(0x0304u, s_set_framing.crop.y);
@@ -561,6 +584,26 @@ static void test_gamma_length_is_checked(void)
     expect_error(response, len, APISERVICE_ERROR_INVALID_VALUE, "gamma takes 15 bytes, got 16");
 }
 
+/* camera.lens_shading_gains takes exactly 16 bytes, checked before the camera is asked. */
+static void test_lens_shading_gains_length_is_checked(void)
+{
+    uint8_t request[APISERVICE_MAX_MESSAGE_BYTES];
+    uint8_t response[APISERVICE_MAX_MESSAGE_BYTES];
+    const camera_path_t gains = { "camera.lens_shading_gains", APISERVICE_VALUE_TYPE_BYTES, k_lens_shading_gains,
+                                  sizeof(k_lens_shading_gains), 0u, NULL, NULL };
+
+    s_err = 0;
+    size_t len = handle(request, make_request(APISERVICE_OP_SET, &gains, k_lens_shading_gains, 15u, request),
+                        response);
+    TEST_ASSERT_TRUE(s_called == NULL);
+    expect_error(response, len, APISERVICE_ERROR_INVALID_VALUE, "lens shading gains take 16 bytes, got 15");
+
+    static const uint8_t too_long[17] = { 0 };
+    len = handle(request, make_request(APISERVICE_OP_SET, &gains, too_long, sizeof(too_long), request), response);
+    TEST_ASSERT_TRUE(s_called == NULL);
+    expect_error(response, len, APISERVICE_ERROR_INVALID_VALUE, "lens shading gains take 16 bytes, got 17");
+}
+
 /* camera.exposure is a u32 of microseconds: a client that still sends the
  * former u16 is refused before the camera is asked. */
 static void test_exposure_takes_a_u32(void)
@@ -588,6 +631,7 @@ int main(void)
     test_zone_weights_length_is_checked();
     test_color_matrix_length_is_checked();
     test_gamma_length_is_checked();
+    test_lens_shading_gains_length_is_checked();
     test_exposure_takes_a_u32();
     return 0;
 }
