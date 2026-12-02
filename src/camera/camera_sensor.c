@@ -134,6 +134,27 @@
 #define NT99141_COLOR_MATRIX_MAX   1023
 #define NT99141_REG_SATURATION     0x32F3
 
+#define NT99141_REG_MODE_CONTROL_0 0x3200
+#define NT99141_LENS_SHADING_EN    0x20
+#define NT99141_NOISE_REDUCTION_EN 0x08
+/* The top two bits of the sharpness, then the noise reduction strength. */
+#define NT99141_REG_NOISE_SHARPNESS 0x3300
+#define NT99141_SHARPNESS_H        0xC0
+#define NT99141_SHARPNESS_H_SHIFT  6
+#define NT99141_NOISE_STRENGTH     0x3F
+#define NT99141_REG_SHARPNESS_L    0x3301
+#define NT99141_SHARPNESS_MAX      0x3FF
+#define NT99141_REG_GAMMA          0x3270
+/* Four gains per color, the colors in the order the API uses. */
+#define NT99141_REG_LENS_SHADING_GAINS 0x3210
+#define NT99141_LENS_SHADING_GAIN_MAX  0x7F
+#define NT99141_QUADRANT_COUNT     4
+/* The vertical centers of the four colors, each a high and a low register. 180 is the middle of
+ * the full view. */
+#define NT99141_REG_LENS_SHADING_Y 0x3228
+#define NT99141_LENS_SHADING_Y_FULL 180
+#define NT99141_LENS_SHADING_Y_MAX 0x1FF
+
 static struct qcc74x_device_s *i2c0;
 static struct image_sensor_config_s *s_sensor_config = NULL;
 static camera_scan_state_t s_scan_state;
@@ -1303,6 +1324,211 @@ int32_t camera_sensor_get_saturation(uint8_t *saturation)
     return nt99141_get_field(NT99141_REG_SATURATION, 0xFF, 0, saturation);
 }
 
+int32_t camera_sensor_set_sharpness(uint16_t sharpness)
+{
+    uint8_t high;
+    int32_t err = sensor_check_nt99141();
+
+    if (err != 0) {
+        return err;
+    }
+    if (sharpness > NT99141_SHARPNESS_MAX) {
+        apiservice_error_detail("sharpness max %u", NT99141_SHARPNESS_MAX);
+        return -EINVAL;
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    err = sensor_read_reg(NT99141_REG_NOISE_SHARPNESS, &high);
+    if (err == 0) {
+        high = (high & ~NT99141_SHARPNESS_H) | (sharpness >> 8) << NT99141_SHARPNESS_H_SHIFT;
+        err  = sensor_write_reg(NT99141_REG_NOISE_SHARPNESS, high);
+    }
+    if (err == 0) {
+        err = sensor_write_reg(NT99141_REG_SHARPNESS_L, sharpness & 0xFF);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
+int32_t camera_sensor_get_sharpness(uint16_t *sharpness)
+{
+    uint8_t high;
+    uint8_t low;
+    int32_t err;
+
+    if (sharpness == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    err = sensor_read_reg(NT99141_REG_NOISE_SHARPNESS, &high);
+    if (err == 0) {
+        err = sensor_read_reg(NT99141_REG_SHARPNESS_L, &low);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    if (err == 0) {
+        *sharpness = (uint16_t)((high & NT99141_SHARPNESS_H) >> NT99141_SHARPNESS_H_SHIFT) << 8 | low;
+    }
+    return err;
+}
+
+int32_t camera_sensor_set_noise_reduction(bool enable)
+{
+    const int32_t err = sensor_check_nt99141();
+
+    if (err != 0) {
+        return err;
+    }
+    return sensor_write_masked(NT99141_REG_MODE_CONTROL_1, NT99141_NOISE_REDUCTION_EN,
+                               enable ? NT99141_NOISE_REDUCTION_EN : 0);
+}
+
+int32_t camera_sensor_get_noise_reduction(bool *enable)
+{
+    uint8_t bits;
+    int32_t err;
+
+    if (enable == NULL) {
+        return -EINVAL;
+    }
+    err = nt99141_get_field(NT99141_REG_MODE_CONTROL_1, NT99141_NOISE_REDUCTION_EN, 0, &bits);
+    if (err == 0) {
+        *enable = bits != 0;
+    }
+    return err;
+}
+
+int32_t camera_sensor_set_noise_reduction_strength(uint8_t strength)
+{
+    return nt99141_set_field(NT99141_REG_NOISE_SHARPNESS, NT99141_NOISE_STRENGTH, 0, strength, "strength");
+}
+
+int32_t camera_sensor_get_noise_reduction_strength(uint8_t *strength)
+{
+    return nt99141_get_field(NT99141_REG_NOISE_SHARPNESS, NT99141_NOISE_STRENGTH, 0, strength);
+}
+
+int32_t camera_sensor_set_gamma(const uint8_t *curve)
+{
+    struct image_sensor_command_s regs[CAMERA_SENSOR_GAMMA_COUNT];
+    int32_t                       err;
+
+    if (curve == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    for (size_t i = 0; i < CAMERA_SENSOR_GAMMA_COUNT; i++) {
+        regs[i].address  = NT99141_REG_GAMMA + i;
+        regs[i].paramete = curve[i];
+    }
+    return sensor_write_latched(regs, CAMERA_SENSOR_GAMMA_COUNT);
+}
+
+int32_t camera_sensor_get_gamma(uint8_t *curve)
+{
+    int32_t err;
+
+    if (curve == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    for (size_t i = 0; i < CAMERA_SENSOR_GAMMA_COUNT && err == 0; i++) {
+        err = sensor_read_reg(NT99141_REG_GAMMA + i, &curve[i]);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
+int32_t camera_sensor_set_lens_shading(bool enable)
+{
+    const int32_t err = sensor_check_nt99141();
+
+    if (err != 0) {
+        return err;
+    }
+    return sensor_write_masked(NT99141_REG_MODE_CONTROL_0, NT99141_LENS_SHADING_EN,
+                               enable ? NT99141_LENS_SHADING_EN : 0);
+}
+
+int32_t camera_sensor_get_lens_shading(bool *enable)
+{
+    uint8_t bits;
+    int32_t err;
+
+    if (enable == NULL) {
+        return -EINVAL;
+    }
+    err = nt99141_get_field(NT99141_REG_MODE_CONTROL_0, NT99141_LENS_SHADING_EN, 0, &bits);
+    if (err == 0) {
+        *enable = bits != 0;
+    }
+    return err;
+}
+
+/* The sensor numbers its quadrants from the bottom right of the picture with mirror and flip off,
+ * the API from the top left; both go round the same way. */
+static uint16_t nt99141_lens_shading_gain_reg(size_t i)
+{
+    const size_t color    = i / NT99141_QUADRANT_COUNT;
+    const size_t quadrant = (i + NT99141_QUADRANT_COUNT / 2) % NT99141_QUADRANT_COUNT;
+
+    return NT99141_REG_LENS_SHADING_GAINS + color * NT99141_QUADRANT_COUNT + quadrant;
+}
+
+int32_t camera_sensor_set_lens_shading_gains(const uint8_t *gains)
+{
+    int32_t err;
+
+    if (gains == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    for (size_t i = 0; i < CAMERA_SENSOR_LENS_SHADING_GAIN_COUNT; i++) {
+        if (gains[i] > NT99141_LENS_SHADING_GAIN_MAX) {
+            apiservice_error_detail("gains max %u", NT99141_LENS_SHADING_GAIN_MAX);
+            return -EINVAL;
+        }
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    for (size_t i = 0; i < CAMERA_SENSOR_LENS_SHADING_GAIN_COUNT && err == 0; i++) {
+        err = sensor_write_reg(nt99141_lens_shading_gain_reg(i), gains[i]);
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
+int32_t camera_sensor_get_lens_shading_gains(uint8_t *gains)
+{
+    int32_t err;
+
+    if (gains == NULL) {
+        return -EINVAL;
+    }
+    err = sensor_check_nt99141();
+    if (err != 0) {
+        return err;
+    }
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    for (size_t i = 0; i < CAMERA_SENSOR_LENS_SHADING_GAIN_COUNT && err == 0; i++) {
+        err = sensor_read_reg(nt99141_lens_shading_gain_reg(i), &gains[i]);
+        gains[i] &= NT99141_LENS_SHADING_GAIN_MAX;
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return err;
+}
+
 int32_t camera_sensor_set_max_frame_rate(uint16_t fps)
 {
     uint16_t line_total;
@@ -1493,6 +1719,13 @@ int32_t camera_sensor_set_framing(const camera_framing_t *framing, const camera_
     const uint16_t total      = nt99141_line_total(sent_x);
     const uint16_t frame      = nt99141_frame_lines(s_max_frame_rate, total, sent_y);
     const uint16_t exposure   = auto_exposure ? 0 : nt99141_exposure_at_line_total(old_exposure, old_total, total);
+    /* The sensor places the vertical lens shading relative to the rows it reads, so the center
+     * moves with the middle of those rows to stay where the lens is. Crops far from the middle
+     * get the nearest center the register holds. */
+    const int32_t  lsc_y      = NT99141_LENS_SHADING_Y_FULL + (crop_start - NT99141_VIEW_Y0) + crop->height / 2 -
+                          NT99141_VIEW_HEIGHT / 2;
+    const uint16_t lsc_center =
+        lsc_y < 0 ? 0 : lsc_y > NT99141_LENS_SHADING_Y_MAX ? NT99141_LENS_SHADING_Y_MAX : (uint16_t)lsc_y;
 
     const struct image_sensor_command_s regs[] = {
         { NT99141_REG_READ_MODE_0, read_mode_0 },
@@ -1509,6 +1742,10 @@ int32_t camera_sensor_set_framing(const camera_framing_t *framing, const camera_
         { NT99141_REG_SCALE_OUT_Y_H, out_y >> 8 },    { NT99141_REG_SCALE_OUT_Y_H + 1, out_y & 0xFF },
         { NT99141_REG_SCALE_FACTOR_X, scale->x - 1 }, { NT99141_REG_SCALE_FACTOR_X + 1, 0 },
         { NT99141_REG_SCALE_FACTOR_Y, scale->y - 1 }, { NT99141_REG_SCALE_FACTOR_Y + 1, 0 },
+        { NT99141_REG_LENS_SHADING_Y, lsc_center >> 8 },     { NT99141_REG_LENS_SHADING_Y + 1, lsc_center & 0xFF },
+        { NT99141_REG_LENS_SHADING_Y + 2, lsc_center >> 8 }, { NT99141_REG_LENS_SHADING_Y + 3, lsc_center & 0xFF },
+        { NT99141_REG_LENS_SHADING_Y + 4, lsc_center >> 8 }, { NT99141_REG_LENS_SHADING_Y + 5, lsc_center & 0xFF },
+        { NT99141_REG_LENS_SHADING_Y + 6, lsc_center >> 8 }, { NT99141_REG_LENS_SHADING_Y + 7, lsc_center & 0xFF },
         { NT99141_REG_EXPOSURE_H, exposure >> 8 },    { NT99141_REG_EXPOSURE_L, exposure & 0xFF },
     };
     /* The exposure is last so that it can be left out: with auto exposure on, the sensor sets it. */

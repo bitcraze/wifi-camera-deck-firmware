@@ -10,6 +10,8 @@ struct image_sensor_config_s;
 #define CAMERA_SENSOR_ZONE_COUNT 16
 #define CAMERA_SENSOR_COLOR_COUNT 3
 #define CAMERA_SENSOR_COLOR_MATRIX_COUNT 9
+#define CAMERA_SENSOR_GAMMA_COUNT 15
+#define CAMERA_SENSOR_LENS_SHADING_GAIN_COUNT 16
 
 /* Relative to the upright picture. */
 typedef struct {
@@ -112,6 +114,27 @@ int32_t                       camera_sensor_get_color_matrix(int16_t *matrix);
 /* Scales the color after the matrix: 128 leaves it as it is, 0 is gray. */
 int32_t                       camera_sensor_set_saturation(uint8_t saturation);
 int32_t                       camera_sensor_get_saturation(uint8_t *saturation);
+/* 0 gives the same picture as no sharpening. */
+int32_t                       camera_sensor_set_sharpness(uint16_t sharpness);
+int32_t                       camera_sensor_get_sharpness(uint16_t *sharpness);
+/* Strength 0 still smooths a little: only off leaves the pixels unfiltered. */
+int32_t                       camera_sensor_set_noise_reduction(bool enable);
+int32_t                       camera_sensor_get_noise_reduction(bool *enable);
+int32_t                       camera_sensor_set_noise_reduction_strength(uint8_t strength);
+int32_t                       camera_sensor_get_noise_reduction_strength(uint8_t *strength);
+/* The outputs for the sensor values 0, 16, 32, 64, 96, 128, 192, 256, 320, 384, 512, 640, 768, 896
+ * and 1023. A straight line gives the same picture as no curve. Auto exposure measures the
+ * brightness before the curve, so a curve changes the brightness of the picture. */
+int32_t                       camera_sensor_set_gamma(const uint8_t *curve);
+int32_t                       camera_sensor_get_gamma(uint8_t *curve);
+int32_t                       camera_sensor_set_lens_shading(bool enable);
+int32_t                       camera_sensor_get_lens_shading(bool *enable);
+/* Four gains for each of the sensor's colors R, Gr, Gb and B, one per quadrant around the middle
+ * of the view: top left, top right, bottom right, bottom left with mirror and flip off. They brighten
+ * their quadrant more the further from the middle. Mirror and flip don't change which part of the
+ * sensor a gain covers, so a calibration stays right for the lens. */
+int32_t                       camera_sensor_set_lens_shading_gains(const uint8_t *gains);
+int32_t                       camera_sensor_get_lens_shading_gains(uint8_t *gains);
 
 /* Crop, skipping, binning and scaling are set together. -EINVAL if the sensor can't do it.
  * A manual exposure keeps its time, rounded to the rows of the new framing, so the exposure that
