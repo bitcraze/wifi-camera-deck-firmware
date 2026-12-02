@@ -51,3 +51,13 @@ the DHCP client sends the deck's hostname (`network.hostname`) as option 12.
 It adds a `hostname` field to `struct netif`. The prebuilt WiFi libraries only
 hold `net_al_if_t`, a pointer, and the netif storage and all lwIP code are
 built from source, so the layout change stays inside the source build.
+
+### `0004-dhcp-client-no-acd.patch`
+
+Sets `LWIP_DHCP_DOES_ACD_CHECK` to 0 in the lwIP options of the WiFi adapter.
+With the check, lwIP probes a leased address with ARP before using it
+(RFC 5227: 3 probes and waits), which took about 7 s on every join in auto
+mode. The deck now uses the address as soon as the DHCP server acknowledges
+it. It removes the `acd` fields of `struct dhcp` and `struct netif`. No
+prebuilt library references lwIP symbols: the WiFi libraries only reach
+lwIP through the `net_al_*` functions, built from source.

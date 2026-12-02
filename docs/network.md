@@ -57,10 +57,12 @@ no lease within 15 s. The deck's client keeps asking while the link is up,
 with `ipv4.state` at 1 (configuring), and the link stays connected. A lease
 that is lost sets `ipv4.state` back to 1.
 
-Before it uses a lease, lwIP checks that no other host has the address
-(address conflict detection, RFC 5227, `LWIP_DHCP_DOES_ACD_CHECK`): 3 ARP
-probes and waits, about 7 s on hardware between the join and `ipv4.state` 2.
-The SDK's DHCP client did the same.
+The deck uses a lease as soon as the server acknowledges it, without first
+checking that no other host has the address (address conflict detection,
+RFC 5227). lwIP's check, which the SDK's DHCP client also made, sends 3 ARP
+probes with waits, and took about 7 s on hardware between the join and
+`ipv4.state` 2. If a DHCP server gives an address in use, the deck keeps it
+until the lease ends.
 
 ### Static and server
 
@@ -117,4 +119,6 @@ so the stations' lookups would time out.
 
 For the DHCP client to send the hostname, lwIP is built with
 `LWIP_NETIF_HOSTNAME`, set by the SDK patch
-`patches/qccsdk/0003-dhcp-client-hostname.patch`.
+`patches/qccsdk/0003-dhcp-client-hostname.patch`. The SDK patch
+`patches/qccsdk/0004-dhcp-client-no-acd.patch` turns the address conflict
+check off.
