@@ -124,13 +124,17 @@ int32_t led_init(void)
     }
     led_core_init(&led_core);
 
-    qcc74x_gpio_deinit(gpio, CAMERA_DECK_LED_RED_GREEN_PIN);
+    /* Green and orange solid on until the LED task applies its first output. */
+    qcc74x_gpio_set(gpio, CAMERA_DECK_LED_RED_GREEN_PIN);
+    qcc74x_gpio_init(gpio,
+                     CAMERA_DECK_LED_RED_GREEN_PIN,
+                     GPIO_OUTPUT | GPIO_FLOAT | GPIO_SMT_EN | GPIO_DRV_0);
     qcc74x_gpio_init(gpio,
                      CAMERA_DECK_LED_ORANGE_PIN,
                      GPIO_OUTPUT | GPIO_PULLDOWN | GPIO_SMT_EN | GPIO_DRV_0);
-    qcc74x_gpio_reset(gpio, CAMERA_DECK_LED_ORANGE_PIN);
-    applied_red_green = LED_CORE_RED_GREEN_OFF;
-    applied_orange = false;
+    qcc74x_gpio_set(gpio, CAMERA_DECK_LED_ORANGE_PIN);
+    applied_red_green = LED_CORE_GREEN;
+    applied_orange = true;
 
     if (xTaskCreate(led_task,
                     "led_manager",
