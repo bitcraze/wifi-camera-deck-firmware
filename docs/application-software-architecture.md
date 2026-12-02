@@ -25,9 +25,9 @@ This document can also be used by coding agents.
 ## Module interface rules
 
 1. A module exposes exactly one public header, with an accompanying `.c` file.
-1. A module that owns a FreeRTOS task must expose exactly one init function and one start function.
-   - `_init()` — initializes data structures; no RTOS resources created. Must be independent of other modules.
-   - `_start()` — creates tasks and enables interrupts.
+1. A module that owns or starts a FreeRTOS task must expose exactly one init function, and no start function.
+   - `_init()` — initializes data structures, creates RTOS objects and tasks, and registers interrupts.
+   - `_init()` returns `int32_t`: `0` on success, non-zero on failure. See [Error handling](coding-standard.md#error-handling).
 
 A hardware module may own separate TX and RX tasks behind that lifecycle
 interface. Interrupt-driven tasks block on queues or notifications and must not
@@ -39,6 +39,15 @@ the Link endpoint, UART queue, peripheral, or interrupt state directly.
 Blocking submitters reserve UART queue capacity before entering serialized Link
 state. RX dispatch and TX-capacity callbacks use only nonblocking queue
 admission, leaving protocol packets pending until the TX task reports capacity.
+
+## Startup
+
+1. `main()` calls the init function of each module, in dependency order.
+1. `main()` checks the result of each init function. A failed init does not stop the startup: `main()` continues with the remaining modules and always starts the scheduler, so that the failure can be shown on the LEDs and reported on the console.
+1. For each failed init function, `main()` prints `CONSOLE_ERROR(SYS, "<Module> init failed")`. This is printed even if the module printed its own error message, so the console always tells which module failed.
+1. After all init functions, and before starting the scheduler, `main()` calls `led_set_system_init_result()` with whether all of them succeeded. See [LEDs](leds.md#startup).
+1. Nothing runs until `vTaskStartScheduler()` is called. Tasks created by init functions start running then.
+1. Interrupts are masked from the first FreeRTOS call that enters a critical section (for example `xTaskCreate()` or `xQueueCreateStatic()`) until the scheduler starts. This is FreeRTOS behaviour: the critical nesting count starts at a non-zero value and is reset by `vTaskStartScheduler()`. An interrupt registered and enabled in an init function therefore does not fire before the scheduler has started.
 
 ## Inter-module dependencies
 

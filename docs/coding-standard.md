@@ -8,7 +8,7 @@ This document applies to application software.
 - Types use `snake_case_t`; functions use `snake_case`; macros and enum constants use `UPPER_SNAKE_CASE`.
 - Variables use `snake_case`. File-scope statics are prefixed `s_`; globals are prefixed `g_`. Struct members use plain `snake_case`.
 - Public functions follow `<module>_<verb>_<object>` (e.g. `camera_get_queue`, `camera_get_total_frames`). Use `get`/`set` for retrieval and configuration.
-  - Initialization functions named `<module>_init` or `<module>_init_<qualifier>` and functions named `<module>_start` are exempt from the verb-object suffix.
+  - Initialization functions named `<module>_init` or `<module>_init_<qualifier>` are exempt from the verb-object suffix.
   - SDK callouts are exempt.
 
 ## Files
@@ -61,13 +61,17 @@ This document applies to application software.
 
 ## Error handling
 
-Initialization failures that prevent required firmware operation (task creation, queue creation, mutex creation, etc.) must halt with `while (1) {}`. The task creation pattern extends to all critical init:
+In a module's `_init()` function, every call that can fail must be checked. A failure that prevents required firmware operation (task creation, queue creation, mutex creation, peripheral or SDK init, etc.) makes the function return a non-zero value. It must not halt. The task creation pattern extends to all critical init:
 ```c
 if (xTaskCreate(my_task, "my_task", STACK_SIZE, NULL, TASK_PRIORITY_MY_MODULE, NULL) != pdPASS) {
-    printf("Failed to create my_task!\r\n");
-    while (1) {}
+    CONSOLE_ERROR(MODULE, "Failed to create my_task");
+    return -1;
 }
 ```
+
+A console message explaining the failure is recommended, but not required.
+
+A unit inside a module that has its own init function returns its error the same way, and the module's `_init()` passes it on.
 
 An explicitly documented best-effort initialization may instead continue in its defined degraded mode. For example, if Console Service PSRAM promotion cannot allocate its larger spool, the service retains its functional 4 KiB on-chip spool.
 

@@ -11,8 +11,27 @@ Red and green share one pin, so they are never on at the same time.
 ## Startup
 
 At power on, the LEDs run a startup sequence of about 3 seconds: red, green,
-then orange, each on for 250 ms with 250 ms off in between, twice. After that
-the LEDs show the states below.
+then orange, each on for 250 ms with 250 ms off in between, twice.
+
+Before the scheduler starts, `main()` tells the LED module whether all
+modules initialized successfully, with `led_set_system_init_result()`. After
+the startup sequence:
+
+- **All modules initialized**: the LEDs show the states below.
+- **A module failed to initialize**: the LEDs show the system init failure
+  pattern, and keep showing it until the deck is restarted. The console tells
+  which module failed.
+
+The system init failure pattern is red and orange blinking together, 250 ms on
+and 250 ms off. No other state blinks red, or blinks both LEDs at the same
+time.
+
+The system init failure pattern covers only failures during initialization.
+Problems found while running are shown by the normal states below and reported
+on the console.
+
+If the LED module itself fails to initialize, the LEDs show nothing; the
+failure is only reported on the console.
 
 ## Red/green: WiFi
 
