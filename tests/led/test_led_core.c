@@ -138,13 +138,13 @@ static void test_red_green_shows_system_state(void)
     /* Not ready */
     snapshot = system_only(false, MJPEGSTREAMER_STATE_WAITING_FOR_NETWORK);
     led_core_update(&core, &snapshot);
-    assert_red_green_blink(&core, LED_CORE_GREEN, 1000u, 100u, 900u);
+    assert_red_green_blink(&core, LED_CORE_GREEN, 2000u, 100u, 1900u);
     snapshot = system_only(true, MJPEGSTREAMER_STATE_WAITING_FOR_NETWORK);
     led_core_update(&core, &snapshot);
-    assert_red_green_blink(&core, LED_CORE_GREEN, 1000u, 100u, 900u);
+    assert_red_green_blink(&core, LED_CORE_GREEN, 2000u, 100u, 1900u);
     snapshot = system_only(false, MJPEGSTREAMER_STATE_WAITING_FOR_CLIENT);
     led_core_update(&core, &snapshot);
-    assert_red_green_blink(&core, LED_CORE_GREEN, 1000u, 100u, 900u);
+    assert_red_green_blink(&core, LED_CORE_GREEN, 2000u, 100u, 1900u);
 
     /* Ready to stream */
     snapshot = system_only(true, MJPEGSTREAMER_STATE_WAITING_FOR_CLIENT);
@@ -237,11 +237,11 @@ static void test_next_transition_with_separate_on_and_off_times(void)
 
     led_core_init(&core);
     led_core_update(&core, &snapshot);
-    assert(led_core_next_transition_delay_ms(&core, 3000u) == 100u);
-    assert(led_core_next_transition_delay_ms(&core, 3099u) == 1u);
-    assert(led_core_next_transition_delay_ms(&core, 3100u) == 900u);
-    assert(led_core_next_transition_delay_ms(&core, 3999u) == 1u);
     assert(led_core_next_transition_delay_ms(&core, 4000u) == 100u);
+    assert(led_core_next_transition_delay_ms(&core, 4099u) == 1u);
+    assert(led_core_next_transition_delay_ms(&core, 4100u) == 1900u);
+    assert(led_core_next_transition_delay_ms(&core, 5999u) == 1u);
+    assert(led_core_next_transition_delay_ms(&core, 6000u) == 100u);
 
     /* The nearest transition of the two LEDs. */
     snapshot = snapshot_of(WIFI_CONN_STATE_CONNECTING, false,

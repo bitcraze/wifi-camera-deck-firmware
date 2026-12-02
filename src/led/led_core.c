@@ -7,6 +7,8 @@ static const led_core_pattern_t pattern_off = { LED_CORE_EFFECT_OFF, 0u, 0u };
 static const led_core_pattern_t pattern_on = { LED_CORE_EFFECT_ON, 0u, 0u };
 /* Waiting for something to happen */
 static const led_core_pattern_t pattern_slow_blink = { LED_CORE_EFFECT_BLINK, 100u, 900u };
+/* The system is not ready */
+static const led_core_pattern_t pattern_not_ready = { LED_CORE_EFFECT_BLINK, 100u, 1900u };
 /* Progressing, or ready */
 static const led_core_pattern_t pattern_blink = { LED_CORE_EFFECT_BLINK, 500u, 500u };
 /* A module failed to initialize */
@@ -69,7 +71,7 @@ static const led_core_pattern_t *red_green_pattern(const led_core_snapshot_t *sn
         snapshot->streamer_state == MJPEGSTREAMER_STATE_WAITING_FOR_CLIENT) {
         return &pattern_blink;
     }
-    return &pattern_slow_blink;
+    return &pattern_not_ready;
 }
 
 static const led_core_pattern_t *orange_pattern(const led_core_snapshot_t *snapshot)
