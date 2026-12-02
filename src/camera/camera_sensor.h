@@ -8,6 +8,8 @@
 struct image_sensor_config_s;
 
 #define CAMERA_SENSOR_ZONE_COUNT 16
+#define CAMERA_SENSOR_COLOR_COUNT 3
+#define CAMERA_SENSOR_COLOR_MATRIX_COUNT 9
 
 /* Relative to the upright picture. */
 typedef struct {
@@ -81,10 +83,34 @@ int32_t                       camera_sensor_set_auto_white_balance(bool enable);
 int32_t                       camera_sensor_get_auto_white_balance(bool *enable);
 /* Raw 10-bit gains, relative to green (reset value 0x100). Setting one returns -EPERM
  * while auto white balance is on, and -EINVAL above 0x3FF. */
-int32_t                       camera_sensor_set_red_gain(uint16_t gain);
-int32_t                       camera_sensor_get_red_gain(uint16_t *gain);
-int32_t                       camera_sensor_set_blue_gain(uint16_t gain);
-int32_t                       camera_sensor_get_blue_gain(uint16_t *gain);
+int32_t                       camera_sensor_set_white_balance_red_gain(uint16_t gain);
+int32_t                       camera_sensor_get_white_balance_red_gain(uint16_t *gain);
+int32_t                       camera_sensor_set_white_balance_blue_gain(uint16_t gain);
+int32_t                       camera_sensor_get_white_balance_blue_gain(uint16_t *gain);
+/* How auto white balance moves the gains: in fast steps while red or blue is far from green, in
+ * fine steps close to it, and not at all once both are within the tolerance. The sensor's own
+ * scales; a higher step is faster. */
+int32_t                       camera_sensor_set_auto_white_balance_speed(uint8_t speed);
+int32_t                       camera_sensor_get_auto_white_balance_speed(uint8_t *speed);
+int32_t                       camera_sensor_set_auto_white_balance_fine_speed(uint8_t speed);
+int32_t                       camera_sensor_get_auto_white_balance_fine_speed(uint8_t *speed);
+int32_t                       camera_sensor_set_auto_white_balance_tolerance(uint8_t tolerance);
+int32_t                       camera_sensor_get_auto_white_balance_tolerance(uint8_t *tolerance);
+/* Only pixels between these brightnesses count for auto white balance and the scene color. */
+int32_t                       camera_sensor_set_auto_white_balance_min_brightness(uint8_t brightness);
+int32_t                       camera_sensor_get_auto_white_balance_min_brightness(uint8_t *brightness);
+int32_t                       camera_sensor_set_auto_white_balance_max_brightness(uint8_t brightness);
+int32_t                       camera_sensor_get_auto_white_balance_max_brightness(uint8_t *brightness);
+/* The average red, green and blue that auto white balance steers by, before the white balance
+ * gains. The sensor keeps measuring while auto white balance is off. */
+int32_t                       camera_sensor_get_auto_white_balance_scene_color(uint8_t *rgb);
+/* Turns red, green and blue into brightness, blue difference and red difference: one row of
+ * three per output, 256 is 1. A difference row that does not add up to 0 tints gray. */
+int32_t                       camera_sensor_set_color_matrix(const int16_t *matrix);
+int32_t                       camera_sensor_get_color_matrix(int16_t *matrix);
+/* Scales the color after the matrix: 128 leaves it as it is, 0 is gray. */
+int32_t                       camera_sensor_set_saturation(uint8_t saturation);
+int32_t                       camera_sensor_get_saturation(uint8_t *saturation);
 
 /* Crop, skipping, binning and scaling are set together. -EINVAL if the sensor can't do it.
  * A manual exposure keeps its time, rounded to the rows of the new framing, so the exposure that
