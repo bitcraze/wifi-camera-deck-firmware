@@ -64,6 +64,13 @@ probes with waits, and took about 7 s on hardware between the join and
 `ipv4.state` 2. If a DHCP server gives an address in use, the deck keeps it
 until the lease ends.
 
+lwIP counts the lease in ticks of 60 s (`DHCP_COARSE_TIMER_SECS`). A lease
+of 5 min was renewed in place on hardware. A lease under about 2 min is not
+renewed: at the first tick after it ends, the deck drops the address and
+asks for a new one, which came back within about 20 ms on hardware, with
+`ipv4.state` going 2, 1, 2. When no server answers, lwIP asks again after
+pauses that double up to 64 s.
+
 ### Static and server
 
 The deck sets the address when the link is up, and `ipv4.state` goes to 2

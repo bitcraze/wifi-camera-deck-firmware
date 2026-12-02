@@ -38,8 +38,12 @@ typedef enum {
 #define WIFI_CONN_CODE_4WAY_HANDSHAKE_PSK_TIMEOUT 8u
 #define WIFI_CONN_CODE_SCAN_NO_BSSID_AND_CHANNEL 12u
 #define WIFI_CONN_CODE_NETWORK_SECURITY_NOMATCH 17u
+/* A leave by the WiFi stack while joined: asked for by the deck, or not. */
 #define WIFI_CONN_CODE_DISCONNECT_BY_USER_WITH_DEAUTH 19u
 #define WIFI_CONN_CODE_DISCONNECT_BY_USER_NO_DEAUTH 20u
+
+/* Station keep-alive period, in seconds */
+#define WIFI_CONN_KEEPALIVE_S 5u
 
 /* What an event changed: a mask of these, for the paths to notify. */
 #define WIFI_CONN_CHANGED_STATE 0x01u
@@ -61,6 +65,7 @@ typedef struct {
     uint8_t fail_reason;      // a wifi_conn_fail_reason_t
     uint8_t ap_clients;       // AP: stations joined
     uint8_t ap_stops_requested;  // AP stops asked for, whose event is not in yet
+    bool sta_leave_requested;    // station left by the deck, its disconnect not in yet
     bool active;              // a link was asked for and not stopped
     bool joined;              // station: the running attempt got CONNECTED
 } wifi_conn_t;
@@ -141,13 +146,23 @@ uint8_t wifi_conn_on_connected(wifi_conn_t *conn);
 /**
  * @brief The join failed, or the network was left.
  *
- * A disconnect that the deck asked for (status codes 19 and 20) is not a
- * failure: it leaves the state as it is, since a new join may already be
- * running. Any other code sets the fail reason and the state to failed.
+ * The first disconnect after wifi_conn_expect_sta_leave() is that leave, with
+ * any status code, and not a failure: it leaves the state as it is, since a
+ * new join may already be running. Any other disconnect sets the fail reason
+ * and the state to failed, including the codes 19 and 20: the WiFi stack
+ * also leaves on its own with them, for example when the AP does not answer
+ * the SA Query of protected management frames.
  *
  * @param status_code The SDK status code of the disconnect.
  */
 uint8_t wifi_conn_on_disconnect(wifi_conn_t *conn, uint16_t status_code);
+
+/**
+ * @brief The deck leaves the station link: the next disconnect is not a
+ * failure. Until the next join starts, at CONNECTING: a leave that gives no
+ * disconnect is then forgotten.
+ */
+void wifi_conn_expect_sta_leave(wifi_conn_t *conn);
 
 /**
  * @brief The AP was asked to stop: its stop event is not a failure. Pending

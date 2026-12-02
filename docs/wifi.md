@@ -31,6 +31,10 @@ needs for `SET wifi.password` with a 63-byte passphrase.
   them the AP refused the association (status code 5) on hardware.
 - The deck keeps joining again until `wifi.disconnect`: a wrong password is
   retried with growing pauses, an AP that is not found about every 7 s.
+  On hardware the deck rejoined by itself after a wrong password was fixed
+  on the AP, after AP outages of 5 to 90 s, and when the AP appeared after
+  the join had started.
+- The station keep-alive is 5 s, see [Short AP restarts](#short-ap-restarts).
 - `wifi.rssi` is the signal of the last beacon of the AP joined.
 
 ## Access point
@@ -95,9 +99,15 @@ stateDiagram-v2
 - Station: failed means that the last join failed and that the deck keeps
   trying. A rejoin (`ON_CONNECTING`) leaves the state at failed, until the
   join succeeds (`ON_CONNECTED`). A new failure updates `wifi.fail_reason`.
-- `ON_DISCONNECT` with the status code 19 or 20 is a disconnect that the deck
-  asked for, for example when it leaves one network for another, and does not
-  change the state.
+- The first `ON_DISCONNECT` after the deck leaves a network, on
+  `wifi.disconnect` or on a `wifi.connect` that restarts the link, does not
+  change the state, whatever its status code. It is forgotten when the next
+  join starts (`ON_CONNECTING`).
+- Any other `ON_DISCONNECT` is a failure, including the status codes 19 and
+  20 (`WLAN_FW_DISCONNECT_BY_USER_*`): the WiFi stack gives them to every
+  disconnect it makes while joined, also the ones the deck did not ask for,
+  such as after an SA Query that the AP does not answer (see
+  [Short AP restarts](#short-ap-restarts)).
 - `ON_AP_STOPPED` after the deck stopped the AP, on `wifi.disconnect` or on a
   `wifi.connect` that restarts the link, does not change the state either.
   The event may come after the new link has started. Stops asked for that
@@ -124,7 +134,7 @@ codes of `qcc74x_fw_api.h`):
 |---|---|
 | 1 not_found | 12 `SCAN_NO_BSSID_AND_CHANNEL` |
 | 2 auth | 7 `DEAUTH_BY_AP_WHEN_CONNECTION` before the join completed, 2, 8 and 17 |
-| 4 other | Any other code |
+| 4 other | Any other code, also 7 after the join completed and 19 or 20 |
 
 In AP mode: 3 (ap_start) when the SDK refuses the start or the AP stops
 before it has started, 4 (other) when it stops later.
@@ -168,6 +178,32 @@ Alternatives, not implemented:
   Service task or needs a pending state in the deck.
 - Use the scan results of the join: the supplicant's own scans only look for
   the configured SSID, so they do not give a full list.
+
+## Short AP restarts
+
+With protected management frames, which the deck uses whenever the AP
+offers them, a station ignores an unprotected deauthentication. When an AP
+restarts it has forgotten the deck, and nothing tells the deck at once:
+
+- The AP's goodbye when it stopped did not reach the deck on hardware, with
+  an ESP32-C5 AP in WPA2 (on an open AP it did, and the deck rejoined at
+  once).
+- An AP that is back within the beacon loss time, about 10 s, keeps the
+  link looking alive: the deck still sees its beacons.
+
+The deck finds out at its next frame to the AP: the restarted AP answers it
+with an unprotected deauthentication, the WiFi stack checks the link with
+an SA Query (802.11w), which the AP cannot answer, and leaves after about
+1 s with the status code 19. The deck then fails with `fail_reason` 4 and
+joins again.
+
+So that an idle deck sends frames, the station keep-alive of the SDK is set
+to 5 s (`wifi_mgmr_sta_keepalive_time_set()`). On hardware, after a 2 s
+restart of the AP, the deck failed 3 to 4 s after the AP was back and was
+connected again with its address 3 s later. Without the keep-alive, it
+still showed connected after 40 s with no link, and found out when its
+DHCP lease ran out. An AP that is down for longer than the beacon loss time
+is lost after about 10 s, with or without PMF.
 
 ## Implementation
 

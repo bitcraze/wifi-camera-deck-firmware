@@ -46,6 +46,7 @@ static wifi_mgmr_sta_connect_params_t s_fake_sta_connect_params;
 static int s_fake_sta_disconnect_result;
 static int s_fake_sta_disconnect_calls;
 static int s_fake_remove_vif_calls;
+static int s_fake_keepalive_s;
 static int s_fake_autoconnect_enable_result;
 static int s_fake_autoconnect_enable_calls;
 static int s_fake_autoconnect_disable_result;
@@ -123,6 +124,13 @@ int fhost_wpa_remove_vif(int fhost_vif_idx)
     CHECK(fhost_vif_idx == 0);
     CHECK(s_fake_locks_held == 1);
     s_fake_remove_vif_calls++;
+    return 0;
+}
+
+int wifi_mgmr_sta_keepalive_time_set(uint8_t time_seconds)
+{
+    CHECK(s_fake_locks_held == 1);
+    s_fake_keepalive_s = time_seconds;
     return 0;
 }
 
@@ -227,6 +235,7 @@ static void fake_reset(void)
     s_fake_sta_disconnect_result = 0;
     s_fake_sta_disconnect_calls = 0;
     s_fake_remove_vif_calls = 0;
+    s_fake_keepalive_s = 0;
     s_fake_autoconnect_enable_result = 0;
     s_fake_autoconnect_enable_calls = 0;
     s_fake_autoconnect_disable_result = 0;
@@ -535,10 +544,51 @@ static void test_user_disconnect_is_not_a_failure(void)
     wifi_conn_begin(&s_conn);
     wifi_conn_on_connected(&s_conn);
     wifi_conn_begin(&s_conn);
+    wifi_conn_expect_sta_leave(&s_conn);
     CHECK(wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_DISCONNECT_BY_USER_WITH_DEAUTH) == 0);
-    CHECK(wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_DISCONNECT_BY_USER_NO_DEAUTH) == 0);
     CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTING);
     CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_NONE);
+
+    /* Only the first disconnect is the leave. */
+    wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_DISCONNECT_BY_USER_NO_DEAUTH);
+    CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
+}
+
+static void test_leave_during_a_join_is_not_a_failure(void)
+{
+    /* A join that is stopped ends with the code of the step it was at. */
+    init_with_network();
+    wifi_conn_begin(&s_conn);
+    wifi_conn_begin(&s_conn);
+    wifi_conn_expect_sta_leave(&s_conn);
+    CHECK(wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_4WAY_HANDSHAKE_PSK_TIMEOUT) == 0);
+    CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTING);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_NONE);
+}
+
+static void test_stack_disconnect_is_a_failure(void)
+{
+    /* The WiFi stack also leaves with code 19, e.g. after an SA Query with
+     * no answer from an AP that restarted. */
+    init_with_network();
+    wifi_conn_begin(&s_conn);
+    wifi_conn_on_connected(&s_conn);
+    wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_DISCONNECT_BY_USER_WITH_DEAUTH);
+    CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_OTHER);
+}
+
+static void test_leave_is_forgotten_when_a_join_starts(void)
+{
+    /* A leave with no disconnect event: the next join clears it. */
+    init_with_network();
+    wifi_conn_begin(&s_conn);
+    wifi_conn_expect_sta_leave(&s_conn);
+    wifi_conn_on_connecting(&s_conn);
+    wifi_conn_on_connected(&s_conn);
+    wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_DISCONNECT_BY_USER_WITH_DEAUTH);
+    CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_OTHER);
 }
 
 static void test_begin_resets_fail_reason(void)
@@ -861,6 +911,7 @@ static void test_runtime_station_flow(void)
     CHECK(s_fake_sta_connect_params.use_dhcp == 0);
     CHECK(s_fake_sta_connect_params.scan_mode == 1);
     CHECK(s_fake_sta_connect_params.pmf_cfg == 1);
+    CHECK(s_fake_keepalive_s == WIFI_CONN_KEEPALIVE_S);
     CHECK(s_fake_autoconnect_enable_calls == 1);
     CHECK(s_fake_ap_start_calls == 0);
     /* Nothing to leave on the first join. */
@@ -900,6 +951,25 @@ static void test_runtime_station_lost(void)
     wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
     CHECK(s_fake_link_up_calls == 2);
     CHECK(conn_fail_reason() == WIFI_CONN_FAIL_NONE);
+    CHECK(s_fake_locks_held == 0);
+}
+
+static void test_runtime_station_left_by_the_stack(void)
+{
+    setup_runtime_connecting();
+    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
+    s_fake_notify_calls = 0;
+    wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, WIFI_CONN_CODE_DISCONNECT_BY_USER_WITH_DEAUTH);
+    CHECK(conn_state() == WIFI_CONN_STATE_FAILED);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_OTHER);
+    CHECK(s_fake_link_down_calls == 1);
+    CHECK(s_fake_notify_calls == 2);
+
+    /* The stack joins again: the network comes up again. */
+    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTING, 0);
+    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
+    CHECK(conn_state() == WIFI_CONN_STATE_CONNECTED);
+    CHECK(s_fake_link_up_calls == 2);
     CHECK(s_fake_locks_held == 0);
 }
 
@@ -1227,6 +1297,9 @@ int main(void)
     test_fail_reason_of();
     test_deauth_after_connected_is_other();
     test_user_disconnect_is_not_a_failure();
+    test_leave_during_a_join_is_not_a_failure();
+    test_stack_disconnect_is_a_failure();
+    test_leave_is_forgotten_when_a_join_starts();
     test_begin_resets_fail_reason();
     test_retries_stay_failed();
     test_join_after_failure_clears_it();
@@ -1250,6 +1323,7 @@ int main(void)
     test_runtime_connect_refused_by_network();
     test_runtime_station_flow();
     test_runtime_station_lost();
+    test_runtime_station_left_by_the_stack();
     test_runtime_connect_while_active_leaves_first();
     test_runtime_connect_rejected_by_sdk();
     test_runtime_autoconnect_rejected_by_sdk();

@@ -86,6 +86,7 @@ typedef struct wifi_mgmr_sta_connect_params {
 int wifi_mgmr_sta_connect(const wifi_mgmr_sta_connect_params_t *config);
 int wifi_sta_disconnect(void);
 int wifi_mgmr_sta_autoconnect_enable(void);
+int wifi_mgmr_sta_keepalive_time_set(uint8_t time_seconds);
 int wifi_mgmr_sta_autoconnect_disable(void);
 
 typedef struct wifi_mgmr_ap_params {

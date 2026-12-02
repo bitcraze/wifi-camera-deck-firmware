@@ -191,6 +191,8 @@ uint8_t wifi_conn_on_connecting(wifi_conn_t *conn)
 {
     uint8_t changed;
 
+    /* A join starts after the leave: its disconnect, if any, is in. */
+    conn->sta_leave_requested = false;
     if (!station_event(conn, &changed)) {
         return changed;
     }
@@ -218,17 +220,23 @@ uint8_t wifi_conn_on_connected(wifi_conn_t *conn)
 uint8_t wifi_conn_on_disconnect(wifi_conn_t *conn, uint16_t status_code)
 {
     uint8_t changed;
+    const bool requested = conn->sta_leave_requested;
 
+    conn->sta_leave_requested = false;
     if (!station_event(conn, &changed)) {
         return changed;
     }
-    if (status_code == WIFI_CONN_CODE_DISCONNECT_BY_USER_WITH_DEAUTH ||
-        status_code == WIFI_CONN_CODE_DISCONNECT_BY_USER_NO_DEAUTH) {
+    if (requested) {
         return 0;
     }
     changed = fail(conn, wifi_conn_fail_reason_of(status_code, conn->joined));
     conn->joined = false;
     return changed;
+}
+
+void wifi_conn_expect_sta_leave(wifi_conn_t *conn)
+{
+    conn->sta_leave_requested = true;
 }
 
 void wifi_conn_expect_ap_stop(wifi_conn_t *conn)
@@ -344,7 +352,9 @@ const char *wifi_conn_status_text(uint16_t status_code)
         return "wrong key length";
     case 19:
     case 20:
-        return "disconnected on request";
+        /* The supplicant left: also after a lost SA Query, when the AP
+         * restarted. The deck's own leave is not reported. */
+        return "left by the WiFi stack";
     case 21:
     case 22:
         return "connection lost";
@@ -482,6 +492,9 @@ static int32_t stop_link(uint8_t mode)
             err = -EIO;
         }
     } else {
+        xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+        wifi_conn_expect_sta_leave(&s_conn);
+        xSemaphoreGive(s_conn_lock);
         if (wifi_mgmr_sta_autoconnect_disable() != 0) {
             err = -EIO;
         }
@@ -519,6 +532,12 @@ static int32_t start_station(const wifi_conn_t *settings)
     params.pmf_cfg = 1;
 
     CONSOLE_INFO(WIFI, "Connecting to \"%.*s\"", (int)params.ssid_len, (const char *)params.ssid);
+    /* A frame to the AP at least every 5 s: an AP that restarted answers it
+     * with a deauthentication, so that the deck notices within seconds even
+     * when idle, also with protected management frames (see docs/wifi.md). */
+    if (wifi_mgmr_sta_keepalive_time_set(WIFI_CONN_KEEPALIVE_S) != 0) {
+        CONSOLE_WARN(WIFI, "Keep-alive not set");
+    }
     if (wifi_mgmr_sta_connect(&params) != 0) {
         err = -EIO;
     } else if (wifi_mgmr_sta_autoconnect_enable() != 0) {
