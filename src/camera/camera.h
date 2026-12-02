@@ -56,3 +56,10 @@ typedef struct {
  * combination or the result doesn't fit. Restarts the video. */
 int32_t  camera_set_framing(const camera_framing_t *framing);
 int32_t  camera_get_framing(camera_framing_t *framing);
+
+/* Left-right and top-bottom, relative to the upright picture. The crop is in the picture after
+ * this, so it stays the same part of the picture and not of the scene. Restarts the video. */
+int32_t  camera_set_mirror(bool enable);
+int32_t  camera_get_mirror(bool *enable);
+int32_t  camera_set_flip(bool enable);
+int32_t  camera_get_flip(bool *enable);
