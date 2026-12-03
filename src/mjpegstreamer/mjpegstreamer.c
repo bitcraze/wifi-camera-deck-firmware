@@ -13,6 +13,7 @@
 #include "qcc74x_mtimer.h"
 #include <string.h>
 #include <stdbool.h>
+#include <errno.h>
 
 #define MJPEG_SERVER_STACK_SIZE (4096)
 
@@ -177,31 +178,25 @@ static void mjpegstreamer_task(void *arg)
             last_report_time  = now;
         }
 
-        frame_info_t frame_info;
-        if (!camera_receive_frame(&frame_info, 1000)) {
-            continue;
-        }
-
-        uint32_t frame_len = frame_info.len;
-        if (frame_len == 0 || frame_len > MAX_JPEG_FRAME_SIZE) {
+        uint32_t      frame_len;
+        uint32_t      frame_number;
+        const int32_t taken = camera_take_frame(http_frame_buf, sizeof(http_frame_buf), &frame_len, &frame_number,
+                                                1000);
+        if (taken == -EMSGSIZE) {
             printf("[UDP] Invalid frame length: %u\r\n", frame_len);
             problems.invalid_frames++;
-            camera_release_frame(&frame_info);
+            continue;
+        }
+        if (taken != 0) {
             continue;
         }
 
-        /* Copy frame from MJPEG hardware buffer and release the slot */
-        memcpy(http_frame_buf, frame_info.data, frame_len);
-        if (!camera_release_frame(&frame_info)) {
-            continue;  /* a restart happened; the copy may be overwritten */
-        }
-
-        if (frame_info.frame_number % current_fps_divider != 0) {
+        if (frame_number % current_fps_divider != 0) {
             continue;
         }
 
         if (skip_next_frame) {
-            printf("[UDP] Skipping frame %u to adjust quality\r\n", frame_info.frame_number);
+            printf("[UDP] Skipping frame %u to adjust quality\r\n", frame_number);
             problems.skipped_frames++;
             skip_next_frame = 0;
             continue;
@@ -259,7 +254,7 @@ static void mjpegstreamer_task(void *arg)
             //     break;
             // }
 
-            pkt->frame_nmbr  = frame_info.frame_number;
+            pkt->frame_nmbr  = frame_number;
             pkt->packet_idx  = i;
             pkt->packet_nmbr = total_pkts;
             memset(pkt->payload, 0, CAMERA_DECK_PACKET_PAYLOAD_SIZE);
