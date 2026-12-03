@@ -174,3 +174,54 @@ just build
 just bootload
 just clean
 ```
+
+## Troubleshooting
+
+### Getting a smooth video stream
+
+The camera deck sends its video over WiFi. At the default settings one
+deck sends about 7 Mbit/s, which is a lot for a 2.4 GHz WiFi network to
+carry for one small device. Everything else on the same WiFi channel
+shares that capacity with the deck: other camera decks, laptops, phones,
+and even neighbouring networks. When the channel is busy, the deck has to
+wait for its turn, video frames are dropped, and the stream becomes choppy
+or freezes for a few seconds.
+
+A good signal is not enough. In our tests the deck had a strong signal
+and still stalled when the channel was busy.
+
+1. **Connect your computer to the router with a network cable.** If the
+   computer is also on WiFi, every video packet goes over the air twice:
+   from the deck to the router, and from the router to the computer. That
+   halves the capacity left for the deck.
+1. **Give the camera decks their own WiFi network if you can.** A separate
+   router or access point, used only by the decks, avoids competing with
+   the laptops and phones on your office or home network.
+1. **Use a quiet channel.** The deck uses the 2.4 GHz band. Use a WiFi
+   analyser app on a phone or laptop to see which channels nearby networks
+   use, and set your router to the least used of channels 1, 6 and 11.
+1. **Move other devices to 5 GHz.** If your router has a 5 GHz network,
+   connect laptops and phones to that one, so they leave the 2.4 GHz band to
+   the decks.
+1. **Stream from as few decks at a time as possible.** Each deck needs
+   about 7 Mbit/s. Switch off decks that you do not watch: a deck keeps
+   sending once a viewer has connected. Several decks may congest the
+   Wifi channel.
+1. **Keep the Crazyradio channel outside the WiFi channel.** The
+   Crazyradio also uses the 2.4 GHz band. Its channel number is the
+   frequency above 2400 MHz: channel 80 is 2480 MHz. A WiFi channel is
+   about 20 MHz wide, so each one covers about 20 Crazyradio channels:
+
+   | WiFi channel | Covers Crazyradio channels |
+   |--------------|----------------------------|
+   | 1            | 2–22                       |
+   | 6            | 27–47                      |
+   | 11           | 52–72                      |
+   | 13           | 62–82                      |
+
+   (For WiFi channel N, the Crazyradio channels from 5 × N − 3 to
+   5 × N + 17.) Pick a Crazyradio channel outside that range, with a few
+   channels of margin. The default channel 80 is clear of WiFi channels 1
+   to 11. If the router uses a 40 MHz wide channel on 2.4 GHz, it covers
+   twice as many channels; set it to 20 MHz. The least disturbance from
+   the radio is of course when the radio is off.
