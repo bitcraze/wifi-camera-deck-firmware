@@ -111,6 +111,8 @@ int32_t camera_take_frame(uint8_t *buf, uint32_t buf_size, uint32_t *len, uint32
     int32_t  err = 0;
 
     xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    /* A nudge from before this check is for a frame that is listed now or already dropped. */
+    xSemaphoreTake(s_frame_ready, 0);
     if (camera_frames_waiting() == 0) {
         xSemaphoreGive(s_pipeline_lock);
         if (xSemaphoreTake(s_frame_ready, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
@@ -531,6 +533,13 @@ void camera_set_mjpeg_quality(uint8_t quality)
 
 int32_t camera_init(void)
 {
+    /* Created first: other tasks take them even when the camera fails to start. */
+    s_pipeline_lock = xSemaphoreCreateMutexStatic(&s_pipeline_lock_storage);
+    if (s_pipeline_lock == NULL) {
+        CONSOLE_ERROR(CAM, "Failed to create the pipeline lock");
+        return -1;
+    }
+
     s_frame_ready = xSemaphoreCreateBinaryStatic(&s_frame_ready_storage);
     if (s_frame_ready == NULL) {
         CONSOLE_ERROR(CAM, "Failed to create the frame signal");
@@ -538,12 +547,6 @@ int32_t camera_init(void)
     }
 
     if (camera_sensor_init() != 0) {
-        return -1;
-    }
-
-    s_pipeline_lock = xSemaphoreCreateMutexStatic(&s_pipeline_lock_storage);
-    if (s_pipeline_lock == NULL) {
-        CONSOLE_ERROR(CAM, "Failed to create the pipeline lock");
         return -1;
     }
 
