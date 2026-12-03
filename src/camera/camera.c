@@ -34,6 +34,12 @@
  * Quality 40 frames (~45 KB) stream at the full 30 fps. Measured on hardware. */
 #define DEFAULT_MJPEG_QUALITY 40
 
+/* 0: the streamer only gets the newest frame, older ones are dropped. A higher value keeps that
+ * many older frames for it to send first. The encoder lists at most 4 frames and loses a frame
+ * that finishes while 4 are listed, and one more can finish during a copy, so at most 2. */
+#define FRAMES_BEHIND_MAX     0
+_Static_assert(FRAMES_BEHIND_MAX <= 2, "FRAMES_BEHIND_MAX above 2 can lose the newest frame");
+
 /* The encoder counts waiting frames in 5 bits, so a drain never needs more pops.
  * The cap only ends the loop if pops have no effect. */
 #define RESTART_DRAIN_MAX_POPS (MJPEG_FRAME_VALID_CNT_MASK >> MJPEG_FRAME_VALID_CNT_SHIFT)
@@ -51,14 +57,17 @@ static volatile uint32_t total_frame_count = 0;
 static volatile bool     client_connected  = false;
 static volatile camera_state_t s_state      = CAMERA_STATE_STARTING;
 
-static QueueHandle_t frame_queue = NULL;
+/* Given by the encoder interrupt for each finished frame while a client is connected. */
+static SemaphoreHandle_t s_frame_ready;
+static StaticSemaphore_t s_frame_ready_storage;
+/* Set while a task picks, copies or drops listed frames, so the encoder interrupt leaves them. */
+static volatile bool     s_frames_busy;
 
 static uint8_t  jpg_head_buf[800] = { 0 };
 static uint32_t jpg_head_len;
 static struct qcc74x_mjpeg_config_s mjpeg_config;
 static struct qcc74x_cam_config_s   cam_config;
 
-static volatile uint32_t s_restart = 0;
 static bool              s_pipeline_started = false;
 
 /* Guards the CAM block, the encoder and its pops against a restart. */
@@ -76,31 +85,85 @@ uint32_t camera_get_total_frames(void)
     return total_frame_count;
 }
 
-bool camera_receive_frame(frame_info_t *frame_info, uint32_t timeout_ms)
+/* Caller holds s_pipeline_lock. */
+static uint8_t camera_frames_waiting(void)
 {
-    return xQueueReceive(frame_queue, frame_info, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+    return s_pipeline_started ? qcc74x_mjpeg_get_frame_count(mjpeg) : 0;
+}
+
+/* Keeps the newest frame and FRAMES_BEHIND_MAX older ones listed, so the list never fills. */
+static void camera_drop_older_frames(void)
+{
+    for (int i = 0; i < RESTART_DRAIN_MAX_POPS && qcc74x_mjpeg_get_frame_count(mjpeg) > 1 + FRAMES_BEHIND_MAX;
+         i++) {
+        qcc74x_mjpeg_pop_one_frame(mjpeg);
+    }
+}
+
+/* The encoder's frame list only gives the oldest waiting frame, and a pop only removes the oldest,
+ * so frames are picked here, under the pipeline lock, at the moment the caller is ready. */
+int32_t camera_take_frame(uint8_t *buf, uint32_t buf_size, uint32_t *len, uint32_t *frame_number,
+                          uint32_t timeout_ms)
+{
+    uint8_t *pic;
+    uint8_t  waiting;
+    uint32_t total;
+    int32_t  err = 0;
+
+    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    /* A nudge from before this check is for a frame that is listed now or already dropped. */
+    xSemaphoreTake(s_frame_ready, 0);
+    if (camera_frames_waiting() == 0) {
+        xSemaphoreGive(s_pipeline_lock);
+        if (xSemaphoreTake(s_frame_ready, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
+            return -EAGAIN;
+        }
+        xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    }
+    s_frames_busy = true;
+
+    /* Read together, so the frame number matches the frames counted as listed. */
+    taskENTER_CRITICAL();
+    waiting = camera_frames_waiting();
+    total   = total_frame_count;
+    taskEXIT_CRITICAL();
+
+    if (waiting == 0) {
+        err = -EAGAIN;
+    } else {
+        const uint8_t behind = waiting - 1 > FRAMES_BEHIND_MAX ? FRAMES_BEHIND_MAX : waiting - 1;
+        for (uint8_t i = 0; i < waiting - 1 - behind; i++) {
+            qcc74x_mjpeg_pop_one_frame(mjpeg);
+        }
+
+        *len          = qcc74x_mjpeg_get_frame_info(mjpeg, &pic);
+        *frame_number = total - behind;
+        if (*len == 0 || *len > buf_size) {
+            err = -EMSGSIZE;
+        } else {
+            /* The encoder writes frames one after another and continues at the start of its buffer. */
+            const uint32_t room  = (uint32_t)(mjpeg_buffer + sizeof(mjpeg_buffer) - pic);
+            const uint32_t first = *len < room ? *len : room;
+            memcpy(buf, pic, first);
+            memcpy(buf + first, mjpeg_buffer, *len - first);
+        }
+        qcc74x_mjpeg_pop_one_frame(mjpeg);
+    }
+    s_frames_busy = false;
+    xSemaphoreGive(s_pipeline_lock);
+    return err;
 }
 
 void camera_discard_pending_frames(void)
 {
-    frame_info_t discard;
-    while (xQueueReceive(frame_queue, &discard, 0) == pdTRUE) {
-        camera_release_frame(&discard);
-    }
-}
-
-/* Pops only frames from the current pipeline run; a restart already freed older ones. */
-bool camera_release_frame(const frame_info_t *frame_info)
-{
-    bool current;
-
     xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
-    current = frame_info->restart == s_restart;
-    if (current) {
+    s_frames_busy         = true;
+    const uint8_t waiting = camera_frames_waiting();
+    for (uint8_t i = 0; i < waiting; i++) {
         qcc74x_mjpeg_pop_one_frame(mjpeg);
     }
+    s_frames_busy = false;
     xSemaphoreGive(s_pipeline_lock);
-    return current;
 }
 
 void camera_set_client_connected(bool connected)
@@ -115,29 +178,21 @@ camera_state_t camera_get_state(void)
 
 static void mjpeg_isr(int irq, void *arg)
 {
-    uint8_t *pic;
-    uint32_t jpeg_len;
     BaseType_t xHigherPriorityTaskWoken = pdFALSE;
 
     uint32_t intstatus = qcc74x_mjpeg_get_intstatus(mjpeg);
     if (intstatus & MJPEG_INTSTS_ONE_FRAME) {
         qcc74x_mjpeg_int_clear(mjpeg, MJPEG_INTCLR_ONE_FRAME);
-
-        jpeg_len = qcc74x_mjpeg_get_frame_info(mjpeg, &pic);
         total_frame_count++;
 
-        if (client_connected && jpeg_len > 0 && jpeg_len <= MAX_JPEG_FRAME_SIZE && total_frame_count % 1 == 0) {
-            frame_info_t info = { .data = pic, .len = jpeg_len, .frame_number = total_frame_count,
-                                  .restart = s_restart };
-            if (xQueueSendFromISR(frame_queue, &info, &xHigherPriorityTaskWoken) == pdTRUE) {
-                /* Consumer task will pop after copying the data */
-                portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
-                return;
+        if (client_connected) {
+            if (!s_frames_busy) {
+                camera_drop_older_frames();
             }
+            xSemaphoreGiveFromISR(s_frame_ready, &xHigherPriorityTaskWoken);
+        } else {
+            qcc74x_mjpeg_pop_one_frame(mjpeg);
         }
-
-        /* No client, queue full, or invalid frame - pop immediately */
-        qcc74x_mjpeg_pop_one_frame(mjpeg);
         portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
     }
 }
@@ -261,8 +316,6 @@ static void camera_stop_pipeline(void)
     for (int i = 0; i < RESTART_DRAIN_MAX_POPS && qcc74x_mjpeg_get_frame_count(mjpeg) > 0; i++) {
         qcc74x_mjpeg_pop_one_frame(mjpeg);
     }
-    xQueueReset(frame_queue);
-    s_restart++;
 }
 
 /* Caller holds s_pipeline_lock. */
@@ -480,23 +533,20 @@ void camera_set_mjpeg_quality(uint8_t quality)
 
 int32_t camera_init(void)
 {
-    static StaticQueue_t frame_queue_storage;
-    static uint8_t       frame_queue_buffer[FRAME_QUEUE_SIZE * sizeof(frame_info_t)];
+    /* Created first: other tasks take them even when the camera fails to start. */
+    s_pipeline_lock = xSemaphoreCreateMutexStatic(&s_pipeline_lock_storage);
+    if (s_pipeline_lock == NULL) {
+        CONSOLE_ERROR(CAM, "Failed to create the pipeline lock");
+        return -1;
+    }
 
-    frame_queue = xQueueCreateStatic(FRAME_QUEUE_SIZE, sizeof(frame_info_t),
-                                     frame_queue_buffer, &frame_queue_storage);
-    if (frame_queue == NULL) {
-        CONSOLE_ERROR(CAM, "Failed to create the frame queue");
+    s_frame_ready = xSemaphoreCreateBinaryStatic(&s_frame_ready_storage);
+    if (s_frame_ready == NULL) {
+        CONSOLE_ERROR(CAM, "Failed to create the frame signal");
         return -1;
     }
 
     if (camera_sensor_init() != 0) {
-        return -1;
-    }
-
-    s_pipeline_lock = xSemaphoreCreateMutexStatic(&s_pipeline_lock_storage);
-    if (s_pipeline_lock == NULL) {
-        CONSOLE_ERROR(CAM, "Failed to create the pipeline lock");
         return -1;
     }
 

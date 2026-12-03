@@ -3,7 +3,6 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#define FRAME_QUEUE_SIZE    3
 #define MAX_JPEG_FRAME_SIZE (250 * 1024)
 
 typedef enum {
@@ -16,20 +15,15 @@ typedef enum {
     CAMERA_STATE_ERROR,
 } camera_state_t;
 
-/* Small struct passed through queue - pointer into MJPEG hardware buffer */
-typedef struct {
-    uint8_t *data;
-    uint32_t len;
-    uint32_t frame_number;
-    uint32_t restart;  /* pipeline restart the frame belongs to */
-} frame_info_t;
-
-/* Creates the frame queue, the locks and the camera task. 0 on success. */
+/* Creates the frame signal, the locks and the camera task. 0 on success. */
 int32_t  camera_init(void);
 uint32_t camera_get_total_frames(void);
-bool     camera_receive_frame(frame_info_t *frame_info, uint32_t timeout_ms);
+/* Waits up to timeout_ms for a finished frame and copies it into buf. Older waiting frames are
+ * dropped. -EAGAIN if no frame came, -EMSGSIZE if the frame is empty or larger than buf_size (it is
+ * dropped too). */
+int32_t  camera_take_frame(uint8_t *buf, uint32_t buf_size, uint32_t *len, uint32_t *frame_number,
+                           uint32_t timeout_ms);
 void     camera_discard_pending_frames(void);
-bool     camera_release_frame(const frame_info_t *frame_info);
 void     camera_set_client_connected(bool connected);
 camera_state_t camera_get_state(void);
 uint8_t  camera_get_mjpeg_quality(void);
