@@ -50,6 +50,8 @@ static int32_t stub(const char *name)
 
 int32_t camera_get_color(bool *enable) { *enable = true; return stub("get_color"); }
 int32_t camera_set_color(bool enable) { s_set_arg = enable; return stub("set_color"); }
+int32_t camera_get_jpeg_quality(uint8_t *quality) { *quality = 0x5Au; return stub("get_jpeg_quality"); }
+int32_t camera_set_jpeg_quality(uint8_t quality) { s_set_arg = quality; return stub("set_jpeg_quality"); }
 int32_t camera_get_framing(camera_framing_t *framing)
 {
     *framing = (camera_framing_t){ { 0x0102u, 0x0304u, 0x0506u, 0x0708u }, { 1u, 2u }, { 3u, 4u }, { 1u, 2u } };
@@ -307,6 +309,8 @@ static const camera_path_t k_paths[] = {
       "set_lens_shading" },
     { "camera.lens_shading_gains", APISERVICE_VALUE_TYPE_BYTES, k_lens_shading_gains, sizeof(k_lens_shading_gains),
       0u, "get_lens_shading_gains", "set_lens_shading_gains" },
+    { "camera.jpeg_quality", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au, "get_jpeg_quality",
+      "set_jpeg_quality" },
 };
 
 #define PATH_COUNT (sizeof(k_paths) / sizeof(k_paths[0]))
