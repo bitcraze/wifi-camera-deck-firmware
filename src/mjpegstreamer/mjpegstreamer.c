@@ -31,8 +31,6 @@ static volatile mjpegstreamer_state_t s_state = MJPEGSTREAMER_STATE_WAITING_FOR_
 
 static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t http_frame_buf[MAX_JPEG_FRAME_SIZE];
 
-static uint8_t current_fps_divider   = 1;
-
 extern struct stats_ lwip_stats;
 
 /* How often the STATS line and the problem summary are printed. */
@@ -42,7 +40,6 @@ extern struct stats_ lwip_stats;
  * every MJPEGSTREAMER_REPORT_INTERVAL_MS, only when one is non-zero. */
 typedef struct {
     uint32_t invalid_frames;
-    uint32_t skipped_frames;
     uint32_t no_memory;     /* no buffer for a packet */
     uint32_t too_slow;      /* no buffer for a packet in time */
     uint32_t send_failures;
@@ -51,15 +48,14 @@ typedef struct {
 static void report_problems(stream_problems_t *problems)
 {
     const uint32_t not_sent = problems->no_memory + problems->too_slow + problems->send_failures;
-    if (problems->invalid_frames == 0u && problems->skipped_frames == 0u && not_sent == 0u) {
+    if (problems->invalid_frames == 0u && not_sent == 0u) {
         return;
     }
     CONSOLE_WARN(STREAM, "Last %u s: %lu frames not sent (%lu out of memory, %lu too slow, "
-                 "%lu send errors), %lu skipped, %lu invalid",
+                 "%lu send errors), %lu invalid",
                  (unsigned)(MJPEGSTREAMER_REPORT_INTERVAL_MS / 1000u), (unsigned long)not_sent,
                  (unsigned long)problems->no_memory, (unsigned long)problems->too_slow,
-                 (unsigned long)problems->send_failures, (unsigned long)problems->skipped_frames,
-                 (unsigned long)problems->invalid_frames);
+                 (unsigned long)problems->send_failures, (unsigned long)problems->invalid_frames);
     memset(problems, 0, sizeof(*problems));
 }
 
@@ -134,9 +130,6 @@ static void mjpegstreamer_task(void *arg)
     uint64_t      last_report_time   = last_fps_time;
     stream_problems_t problems       = { 0 };
 
-    uint8_t skip_next_frame = 0;
-    uint32_t num_consecutive_successful_sends = 0;
-
     uint32_t max_mem_used = 0;
     uint32_t total_frames_captured = 0;
 
@@ -191,17 +184,6 @@ static void mjpegstreamer_task(void *arg)
             continue;
         }
 
-        if (frame_number % current_fps_divider != 0) {
-            continue;
-        }
-
-        if (skip_next_frame) {
-            printf("[UDP] Skipping frame %u to adjust quality\r\n", frame_number);
-            problems.skipped_frames++;
-            skip_next_frame = 0;
-            continue;
-        }
-
         /* Split frame into camera_deck_packet_t UDP datagrams */
         uint32_t total_pkts = (frame_len + CAMERA_DECK_PACKET_PAYLOAD_SIZE - 1U) / CAMERA_DECK_PACKET_PAYLOAD_SIZE;
         bool     send_ok    = true;
@@ -233,7 +215,7 @@ static void mjpegstreamer_task(void *arg)
                     break;
                 }
                 uint64_t elapsed_ms = qcc74x_mtimer_get_time_ms() - start_time;
-                if (elapsed_ms >= deadline * current_fps_divider) {
+                if (elapsed_ms >= deadline) {
                     break;
                 }
                 vTaskDelay(pdMS_TO_TICKS(1));
@@ -279,7 +261,6 @@ static void mjpegstreamer_task(void *arg)
 
         if (send_ok) {
             frames_sent++;
-            num_consecutive_successful_sends++;
 
             uint64_t current_time = qcc74x_mtimer_get_time_ms();
             if (current_time - last_fps_time >= 1000) {
@@ -300,41 +281,6 @@ static void mjpegstreamer_task(void *arg)
                 last_fps_time       = current_time;
             }
         }
-        #if ADJUST_QUALITY
-        uint8_t reduce_quality = !send_ok || (float) lwip_stats.mem.used / (float) lwip_stats.mem.avail > DECREASE_QUALITY_AT_MEM_USED_PERCENTAGE;
-
-        uint8_t current_mjpeg_quality = camera_get_mjpeg_quality();
-
-        if (reduce_quality) {
-            if ((PREFER_QUALITY_OVER_FPS && current_fps_divider >= MAX_FPS_DIVIDER) || (!PREFER_QUALITY_OVER_FPS && current_mjpeg_quality > 10)) {
-                skip_next_frame = 0;
-                uint8_t new_quality = (uint8_t) (current_mjpeg_quality * MULTIPLICATIVE_DECREASE_ON_FAILURE);
-                new_quality = (new_quality > 10) ? new_quality : 10;
-                if (new_quality != current_mjpeg_quality) {
-                    camera_set_mjpeg_quality(new_quality);
-                }
-            } else {
-                current_fps_divider++;
-            }
-            num_consecutive_successful_sends = 0;
-        }
-
-        uint8_t increase_quality = ((!reduce_quality)
-            && (num_consecutive_successful_sends % (INCREAESE_QUALITY_AFTER_SUCCESSFUL_SENDS / current_fps_divider) == (INCREAESE_QUALITY_AFTER_SUCCESSFUL_SENDS / current_fps_divider) - 1));
-
-        if (increase_quality) {
-            if ((PREFER_QUALITY_OVER_FPS && current_mjpeg_quality >= 60) || (!PREFER_QUALITY_OVER_FPS && current_fps_divider > 1)) {
-                current_fps_divider--;
-                current_fps_divider = (current_fps_divider > 1) ? current_fps_divider : 1;
-            } else {
-                uint8_t new_quality = (uint8_t)(current_mjpeg_quality * MULTIPLICATIVE_INCREASE_ON_SUCCESS + 1);
-                new_quality = (new_quality < 60) ? new_quality : 60;
-                if (new_quality != current_mjpeg_quality) {
-                    camera_set_mjpeg_quality(new_quality);
-                }
-            }
-        }
-        #endif
     }
 }
 

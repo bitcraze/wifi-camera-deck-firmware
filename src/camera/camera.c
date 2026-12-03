@@ -33,6 +33,8 @@
  * the ~11 Mbit/s ceiling of the UDP send path and delivered fps fell to 22-25.
  * Quality 40 frames (~45 KB) stream at the full 30 fps. Measured on hardware. */
 #define DEFAULT_MJPEG_QUALITY 40
+#define JPEG_QUALITY_MIN      1
+#define JPEG_QUALITY_MAX      100
 
 /* 0: the streamer only gets the newest frame, older ones are dropped. A higher value keeps that
  * many older frames for it to send first. The encoder lists at most 4 frames and loses a frame
@@ -510,25 +512,39 @@ int32_t camera_get_color(bool *enable)
     return err;
 }
 
-uint8_t camera_get_mjpeg_quality(void)
+int32_t camera_set_jpeg_quality(uint8_t quality)
 {
-    return mjpeg_config.quality;
-}
-
-void camera_set_mjpeg_quality(uint8_t quality)
-{
-    if (quality < 1) {
-        quality = 1;
-    } else if (quality > 100) {
-        quality = 100;
-    }
+    int32_t err = 0;
 
     xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
-    const uint8_t old_quality = mjpeg_config.quality;
-    mjpeg_config.quality = quality;
-    camera_restart_mjpeg(&mjpeg_config);
+    if (!s_pipeline_started) {
+        err = camera_sensor_check_not_started();
+    } else if (quality < JPEG_QUALITY_MIN || quality > JPEG_QUALITY_MAX) {
+        apiservice_error_detail("quality must be %u to %u", JPEG_QUALITY_MIN, JPEG_QUALITY_MAX);
+        err = -EINVAL;
+    } else if (quality != mjpeg_config.quality) {
+        mjpeg_config.quality = quality;
+        camera_restart_mjpeg(&mjpeg_config);
+    }
     xSemaphoreGive(s_pipeline_lock);
-    CONSOLE_INFO(CAM, "Quality changed from %u to %u", (unsigned)old_quality, (unsigned)quality);
+    return err;
+}
+
+int32_t camera_get_jpeg_quality(uint8_t *quality)
+{
+    int32_t err = 0;
+
+    if (quality == NULL) {
+        return -EINVAL;
+    }
+    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    if (!s_pipeline_started) {
+        err = camera_sensor_check_not_started();
+    } else {
+        *quality = mjpeg_config.quality;
+    }
+    xSemaphoreGive(s_pipeline_lock);
+    return err;
 }
 
 int32_t camera_init(void)

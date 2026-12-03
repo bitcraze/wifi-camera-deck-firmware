@@ -51,6 +51,18 @@ static uint8_t set_color(void *ctx, const apiservice_value_t *in)
     return set_result(camera_set_color(in->b));
 }
 
+static uint8_t get_jpeg_quality(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_get_jpeg_quality(&out->u8));
+}
+
+static uint8_t set_jpeg_quality(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    return set_result(camera_set_jpeg_quality(in->u8));
+}
+
 static void put_u16(uint8_t *bytes, uint16_t value)
 {
     bytes[0] = value & 0xFF;
@@ -573,6 +585,7 @@ static uint8_t set_lens_shading_gains(void *ctx, const apiservice_value_t *in)
 }
 
 APISERVICE_STATE_FN("camera.color", APISERVICE_VALUE_TYPE_BOOL, get_color, set_color);
+APISERVICE_STATE_FN("camera.jpeg_quality", APISERVICE_VALUE_TYPE_U8, get_jpeg_quality, set_jpeg_quality);
 APISERVICE_STATE_FN("camera.framing", APISERVICE_VALUE_TYPE_BYTES, get_framing, set_framing);
 APISERVICE_STATE_FN("camera.mirror", APISERVICE_VALUE_TYPE_BOOL, get_mirror, set_mirror);
 APISERVICE_STATE_FN("camera.flip", APISERVICE_VALUE_TYPE_BOOL, get_flip, set_flip);

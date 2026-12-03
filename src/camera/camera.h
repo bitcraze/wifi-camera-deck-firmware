@@ -26,10 +26,11 @@ int32_t  camera_take_frame(uint8_t *buf, uint32_t buf_size, uint32_t *len, uint3
 void     camera_discard_pending_frames(void);
 void     camera_set_client_connected(bool connected);
 camera_state_t camera_get_state(void);
-uint8_t  camera_get_mjpeg_quality(void);
-void     camera_set_mjpeg_quality(uint8_t quality);
 int32_t  camera_set_color(bool enable);
 int32_t  camera_get_color(bool *enable);
+/* Restarts the JPEG encoder. */
+int32_t  camera_set_jpeg_quality(uint8_t quality);
+int32_t  camera_get_jpeg_quality(uint8_t *quality);
 
 typedef struct {
     uint16_t x;
