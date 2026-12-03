@@ -34,8 +34,11 @@
  * Quality 40 frames (~45 KB) stream at the full 30 fps. Measured on hardware. */
 #define DEFAULT_MJPEG_QUALITY 40
 
-/* How many older frames may wait behind the one the streamer takes; older ones are dropped. */
+/* 0: the streamer only gets the newest frame, older ones are dropped. A higher value keeps that
+ * many older frames for it to send first. The encoder lists at most 4 frames and loses a frame
+ * that finishes while 4 are listed, and one more can finish during a copy, so at most 2. */
 #define FRAMES_BEHIND_MAX     0
+_Static_assert(FRAMES_BEHIND_MAX <= 2, "FRAMES_BEHIND_MAX above 2 can lose the newest frame");
 
 /* The encoder counts waiting frames in 5 bits, so a drain never needs more pops.
  * The cap only ends the loop if pops have no effect. */
@@ -57,7 +60,8 @@ static volatile camera_state_t s_state      = CAMERA_STATE_STARTING;
 /* Given by the encoder interrupt for each finished frame while a client is connected. */
 static SemaphoreHandle_t s_frame_ready;
 static StaticSemaphore_t s_frame_ready_storage;
-static uint32_t          s_last_frame_number;
+/* Set while a task picks, copies or drops listed frames, so the encoder interrupt leaves them. */
+static volatile bool     s_frames_busy;
 
 static uint8_t  jpg_head_buf[800] = { 0 };
 static uint32_t jpg_head_len;
@@ -87,6 +91,15 @@ static uint8_t camera_frames_waiting(void)
     return s_pipeline_started ? qcc74x_mjpeg_get_frame_count(mjpeg) : 0;
 }
 
+/* Keeps the newest frame and FRAMES_BEHIND_MAX older ones listed, so the list never fills. */
+static void camera_drop_older_frames(void)
+{
+    for (int i = 0; i < RESTART_DRAIN_MAX_POPS && qcc74x_mjpeg_get_frame_count(mjpeg) > 1 + FRAMES_BEHIND_MAX;
+         i++) {
+        qcc74x_mjpeg_pop_one_frame(mjpeg);
+    }
+}
+
 /* The encoder's frame list only gives the oldest waiting frame, and a pop only removes the oldest,
  * so frames are picked here, under the pipeline lock, at the moment the caller is ready. */
 int32_t camera_take_frame(uint8_t *buf, uint32_t buf_size, uint32_t *len, uint32_t *frame_number,
@@ -94,47 +107,47 @@ int32_t camera_take_frame(uint8_t *buf, uint32_t buf_size, uint32_t *len, uint32
 {
     uint8_t *pic;
     uint8_t  waiting;
+    uint32_t total;
     int32_t  err = 0;
 
     xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
-    waiting = camera_frames_waiting();
-    if (waiting == 0) {
+    if (camera_frames_waiting() == 0) {
         xSemaphoreGive(s_pipeline_lock);
         if (xSemaphoreTake(s_frame_ready, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
             return -EAGAIN;
         }
         xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
-        waiting = camera_frames_waiting();
-        if (waiting == 0) {
-            xSemaphoreGive(s_pipeline_lock);
-            return -EAGAIN;
-        }
     }
+    s_frames_busy = true;
 
-    const uint8_t behind = waiting - 1 > FRAMES_BEHIND_MAX ? FRAMES_BEHIND_MAX : waiting - 1;
-    for (uint8_t i = 0; i < waiting - 1 - behind; i++) {
+    /* Read together, so the frame number matches the frames counted as listed. */
+    taskENTER_CRITICAL();
+    waiting = camera_frames_waiting();
+    total   = total_frame_count;
+    taskEXIT_CRITICAL();
+
+    if (waiting == 0) {
+        err = -EAGAIN;
+    } else {
+        const uint8_t behind = waiting - 1 > FRAMES_BEHIND_MAX ? FRAMES_BEHIND_MAX : waiting - 1;
+        for (uint8_t i = 0; i < waiting - 1 - behind; i++) {
+            qcc74x_mjpeg_pop_one_frame(mjpeg);
+        }
+
+        *len          = qcc74x_mjpeg_get_frame_info(mjpeg, &pic);
+        *frame_number = total - behind;
+        if (*len == 0 || *len > buf_size) {
+            err = -EMSGSIZE;
+        } else {
+            /* The encoder writes frames one after another and continues at the start of its buffer. */
+            const uint32_t room  = (uint32_t)(mjpeg_buffer + sizeof(mjpeg_buffer) - pic);
+            const uint32_t first = *len < room ? *len : room;
+            memcpy(buf, pic, first);
+            memcpy(buf + first, mjpeg_buffer, *len - first);
+        }
         qcc74x_mjpeg_pop_one_frame(mjpeg);
     }
-
-    *len = qcc74x_mjpeg_get_frame_info(mjpeg, &pic);
-    /* The count includes frames the encoder hasn't listed yet, so a number could repeat, and a
-     * receiver puts packets with the same number together. */
-    *frame_number = total_frame_count - behind;
-    if (*frame_number <= s_last_frame_number) {
-        *frame_number = s_last_frame_number + 1;
-    }
-    s_last_frame_number = *frame_number;
-
-    if (*len == 0 || *len > buf_size) {
-        err = -EMSGSIZE;
-    } else {
-        /* The encoder writes frames one after another and continues at the start of its buffer. */
-        const uint32_t room  = (uint32_t)(mjpeg_buffer + sizeof(mjpeg_buffer) - pic);
-        const uint32_t first = *len < room ? *len : room;
-        memcpy(buf, pic, first);
-        memcpy(buf + first, mjpeg_buffer, *len - first);
-    }
-    qcc74x_mjpeg_pop_one_frame(mjpeg);
+    s_frames_busy = false;
     xSemaphoreGive(s_pipeline_lock);
     return err;
 }
@@ -142,10 +155,12 @@ int32_t camera_take_frame(uint8_t *buf, uint32_t buf_size, uint32_t *len, uint32
 void camera_discard_pending_frames(void)
 {
     xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    s_frames_busy         = true;
     const uint8_t waiting = camera_frames_waiting();
     for (uint8_t i = 0; i < waiting; i++) {
         qcc74x_mjpeg_pop_one_frame(mjpeg);
     }
+    s_frames_busy = false;
     xSemaphoreGive(s_pipeline_lock);
 }
 
@@ -169,6 +184,9 @@ static void mjpeg_isr(int irq, void *arg)
         total_frame_count++;
 
         if (client_connected) {
+            if (!s_frames_busy) {
+                camera_drop_older_frames();
+            }
             xSemaphoreGiveFromISR(s_frame_ready, &xHigherPriorityTaskWoken);
         } else {
             qcc74x_mjpeg_pop_one_frame(mjpeg);
