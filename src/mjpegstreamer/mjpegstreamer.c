@@ -19,6 +19,10 @@
 
 #define CAMERA_DECK_PACKET_PAYLOAD_SIZE 1400U
 
+/* A frame is given up only when no packet buffer comes free for this long: on a weak link that
+ * still works a buffer comes free sooner, however long the whole frame takes. */
+#define PACKET_BUFFER_WAIT_MAX_MS 1000U
+
 typedef struct __attribute__((packed)) {
     uint32_t frame_nmbr;
     uint32_t packet_idx;
@@ -187,9 +191,6 @@ static void mjpegstreamer_task(void *arg)
         /* Split frame into camera_deck_packet_t UDP datagrams */
         uint32_t total_pkts = (frame_len + CAMERA_DECK_PACKET_PAYLOAD_SIZE - 1U) / CAMERA_DECK_PACKET_PAYLOAD_SIZE;
         bool     send_ok    = true;
-        uint16_t time_per_pkt_ms = 20 / (total_pkts); /* Aim for ~30 FPS total, adjust per packet */
-        uint16_t deadline = 20;
-        uint64_t start_time = qcc74x_mtimer_get_time_ms();
         for (uint32_t i = 0; i < total_pkts && send_ok; i++) {
             uint32_t offset   = i * CAMERA_DECK_PACKET_PAYLOAD_SIZE;
             uint32_t copy_len = frame_len - offset;
@@ -207,6 +208,7 @@ static void mjpegstreamer_task(void *arg)
 
             camera_deck_packet_t *pkt;
             bool successful_alloc = false;
+            const uint64_t wait_start = qcc74x_mtimer_get_time_ms();
             while(1) {
                 pkt = (camera_deck_packet_t *)netbuf_alloc(outbuf, sizeof(camera_deck_packet_t));
                 max_mem_used = (lwip_stats.mem.used > max_mem_used) ? lwip_stats.mem.used : max_mem_used;
@@ -214,28 +216,19 @@ static void mjpegstreamer_task(void *arg)
                     successful_alloc = true;
                     break;
                 }
-                uint64_t elapsed_ms = qcc74x_mtimer_get_time_ms() - start_time;
-                if (elapsed_ms >= deadline) {
+                if (qcc74x_mtimer_get_time_ms() - wait_start >= PACKET_BUFFER_WAIT_MAX_MS) {
                     break;
                 }
                 vTaskDelay(pdMS_TO_TICKS(1));
             }
 
             if (!successful_alloc) {
-                printf("[UDP] Deadline exceeded at packet %u.\r\n", i);
+                printf("[UDP] No packet buffer for %u ms at packet %u\r\n", PACKET_BUFFER_WAIT_MAX_MS, i);
                 problems.too_slow++;
                 netbuf_delete(outbuf);
                 send_ok = false;
                 break;
             }
-            // camera_deck_packet_t *pkt = (camera_deck_packet_t *)netbuf_alloc(outbuf, sizeof(camera_deck_packet_t));
-            // if (pkt == NULL) {
-            //     printf("[UDP] netbuf data alloc failed at packet %u\r\n", i);
-            //     netbuf_delete(outbuf);
-            //     send_ok = false;
-            //     break;
-            // }
-
             pkt->frame_nmbr  = frame_number;
             pkt->packet_idx  = i;
             pkt->packet_nmbr = total_pkts;
@@ -251,12 +244,6 @@ static void mjpegstreamer_task(void *arg)
                 problems.send_failures++;
                 send_ok = false;
             }
-
-            // uint64_t elapsed_ms = qcc74x_mtimer_get_time_ms() - start_time;
-            // int delay_ms = (int)(time_per_pkt_ms * (i + 1)) - (int)elapsed_ms;
-            // if (delay_ms > 0) {
-            //     vTaskDelay(pdMS_TO_TICKS(delay_ms));
-            // }
         }
 
         if (send_ok) {
