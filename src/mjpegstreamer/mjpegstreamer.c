@@ -19,8 +19,8 @@
 
 #define CAMERA_DECK_PACKET_PAYLOAD_SIZE 1400U
 
-/* A frame is given up only when no packet buffer comes free for this long: on a weak link that
- * still works a buffer comes free sooner, however long the whole frame takes. */
+/* Longest wait for one packet buffer before a frame is given up. A limit on the whole frame would
+ * cut off frames that a weak link is still sending. */
 #define PACKET_BUFFER_WAIT_MAX_MS 1000U
 
 typedef struct __attribute__((packed)) {
@@ -55,7 +55,7 @@ static void report_problems(stream_problems_t *problems)
     if (problems->invalid_frames == 0u && not_sent == 0u) {
         return;
     }
-    CONSOLE_WARN(STREAM, "Last %u s: %lu frames not sent (%lu out of memory, %lu too slow, "
+    CONSOLE_WARN(STREAM, "Last %u s: %lu frames not sent (%lu out of memory, %lu link stalled, "
                  "%lu send errors), %lu invalid",
                  (unsigned)(MJPEGSTREAMER_REPORT_INTERVAL_MS / 1000u), (unsigned long)not_sent,
                  (unsigned long)problems->no_memory, (unsigned long)problems->too_slow,
