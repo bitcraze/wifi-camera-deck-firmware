@@ -33,10 +33,9 @@
  * picture) and the next one. A frame that doesn't fit stops the encoder, without an error, until
  * it is restarted, whatever size the streamer sends. */
 #define JPEG_AREA_SIZE        (2 * 1024 * 1024)
-/* 40 rather than 60: at 1280x720 and 30 fps, quality 60 frames (~58 KB) hit
- * the ~11 Mbit/s ceiling of the UDP send path and delivered fps fell to 22-25.
- * Quality 40 frames (~45 KB) stream at the full 30 fps. Measured on hardware. */
-#define DEFAULT_MJPEG_QUALITY 40
+/* A middle value: frame size follows the scene, and on a busy scene at 1280x720 the WiFi already
+ * limits the frame rate at this quality. */
+#define DEFAULT_JPEG_QUALITY  40
 #define JPEG_QUALITY_MIN      1
 #define JPEG_QUALITY_MAX      100
 
@@ -244,7 +243,7 @@ static void camera_task(void *pvParameters)
     mjpeg = qcc74x_device_get_by_name("mjpeg");
 
     mjpeg_config.format         = MJPEG_FORMAT_YUV422_YUYV;
-    mjpeg_config.quality        = DEFAULT_MJPEG_QUALITY;
+    mjpeg_config.quality        = DEFAULT_JPEG_QUALITY;
     mjpeg_config.rows           = ROW_NUM;
     mjpeg_config.resolution_x   = cam_config.resolution_x;
     mjpeg_config.resolution_y   = cam_config.resolution_y;
