@@ -22,7 +22,6 @@
 /* A frame is given up only when no packet buffer comes free for this long: on a weak link that
  * still works a buffer comes free sooner, however long the whole frame takes. */
 #define PACKET_BUFFER_WAIT_MAX_MS 1000U
-#define CLIENT_CHECK_INTERVAL_MS  100U
 
 typedef struct __attribute__((packed)) {
     uint32_t frame_nmbr;
@@ -192,23 +191,7 @@ static void mjpegstreamer_task(void *arg)
         /* Split frame into camera_deck_packet_t UDP datagrams */
         uint32_t total_pkts = (frame_len + CAMERA_DECK_PACKET_PAYLOAD_SIZE - 1U) / CAMERA_DECK_PACKET_PAYLOAD_SIZE;
         bool     send_ok    = true;
-        uint64_t last_client_check_ms = qcc74x_mtimer_get_time_ms();
         for (uint32_t i = 0; i < total_pkts && send_ok; i++) {
-            /* On a weak link a frame can take seconds; a new viewer gets the next frame instead.
-             * Checked now and then: on every packet the check costs throughput. */
-            const uint64_t now_ms = qcc74x_mtimer_get_time_ms();
-            if (now_ms - last_client_check_ms >= CLIENT_CHECK_INTERVAL_MS) {
-                udp_client_endpoint_t latest = client;
-                last_client_check_ms         = now_ms;
-                if (udp_registration_poll_latest(conn, &latest, &err) == UDP_REGISTRATION_RECEIVED &&
-                    !udp_client_endpoint_equal(&latest, &client)) {
-                    client = latest;
-                    CONSOLE_INFO(STREAM, "Streaming to %s:%d", ipaddr_ntoa(&client.addr), client.port);
-                    send_ok = false;
-                    break;
-                }
-            }
-
             uint32_t offset   = i * CAMERA_DECK_PACKET_PAYLOAD_SIZE;
             uint32_t copy_len = frame_len - offset;
             if (copy_len > CAMERA_DECK_PACKET_PAYLOAD_SIZE) {
