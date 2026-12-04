@@ -29,6 +29,10 @@
 #define BLOCK_NUM             5
 #define ROW_NUM               (8 * BLOCK_NUM)
 #define CAM_FRAME_COUNT_USE   5
+/* Room for the largest frame the encoder makes (about 0.9 MB seen, at quality 100 on a noisy
+ * picture) and the next one. A frame that doesn't fit stops the encoder, without an error, until
+ * it is restarted, whatever size the streamer sends. */
+#define JPEG_AREA_SIZE        (2 * 1024 * 1024)
 /* 40 rather than 60: at 1280x720 and 30 fps, quality 60 frames (~58 KB) hit
  * the ~11 Mbit/s ceiling of the UDP send path and delivered fps fell to 22-25.
  * Quality 40 frames (~45 KB) stream at the full 30 fps. Measured on hardware. */
@@ -77,7 +81,7 @@ static SemaphoreHandle_t s_pipeline_lock;
 static StaticSemaphore_t s_pipeline_lock_storage;
 
 static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t dvp_buffer[1600 * 2 * ROW_NUM];
-static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t mjpeg_buffer[MAX_JPEG_FRAME_SIZE * CAM_FRAME_COUNT_USE];
+static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t mjpeg_buffer[JPEG_AREA_SIZE];
 
 static void camera_start_mjpeg(struct qcc74x_mjpeg_config_s *config);
 static void camera_restart_mjpeg(struct qcc74x_mjpeg_config_s *config);

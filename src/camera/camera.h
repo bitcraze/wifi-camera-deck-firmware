@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#define MAX_JPEG_FRAME_SIZE (250 * 1024)
+#define MAX_JPEG_FRAME_SIZE (1024 * 1024)
 
 typedef enum {
     /* Scanning for the sensor and starting the pipeline. */
