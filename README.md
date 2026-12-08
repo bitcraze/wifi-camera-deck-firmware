@@ -42,6 +42,11 @@ that Crazyflie's network. The deck keeps the settings in RAM only.
 See [WiFi](docs/wifi.md) and [Network](docs/network.md) for what the deck
 implements of the `bitcraze.wifi` and `bitcraze.network` contracts.
 
+## Camera settings
+
+The camera settings are paths of the API Service, under `camera`. See the
+[bcCam.camera contract](docs/bccam-camera-contract.md) for all of them.
+
 ## Building and flashing
 
 Build the firmware:
