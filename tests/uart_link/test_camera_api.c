@@ -4,13 +4,14 @@
 #include "apiservice_registry.h"
 #include "camera.h"
 #include "camera_sensor.h"
+#include "mjpegstreamer.h"
 
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
 /* The camera paths of camera_api.c, through the API Service handler, as a
- * client sees them. The camera functions are stubs that record which one ran
+ * client sees them. The camera and streamer functions are stubs that record which one ran
  * and return s_err. This test is linked with apiservice_table.ld, so the paths
  * come from the registration lines of camera_api.c. */
 
@@ -52,6 +53,12 @@ int32_t camera_get_color(bool *enable) { *enable = true; return stub("get_color"
 int32_t camera_set_color(bool enable) { s_set_arg = enable; return stub("set_color"); }
 int32_t camera_get_jpeg_quality(uint8_t *quality) { *quality = 0x5Au; return stub("get_jpeg_quality"); }
 int32_t camera_set_jpeg_quality(uint8_t quality) { s_set_arg = quality; return stub("set_jpeg_quality"); }
+int32_t camera_get_frames_encoded(uint32_t *count) { *count = 0x12345678u; return stub("get_frames_encoded"); }
+int32_t mjpegstreamer_get_counts(mjpegstreamer_counts_t *counts)
+{
+    *counts = (mjpegstreamer_counts_t){ 0x12345678u, 0x12345678u, 0x12345678u, 0x12345678u, 0x12345678u };
+    return stub("get_counts");
+}
 int32_t camera_get_framing(camera_framing_t *framing)
 {
     *framing = (camera_framing_t){ { 0x0102u, 0x0304u, 0x0506u, 0x0708u }, { 1u, 2u }, { 3u, 4u }, { 1u, 2u } };
@@ -311,6 +318,13 @@ static const camera_path_t k_paths[] = {
       0u, "get_lens_shading_gains", "set_lens_shading_gains" },
     { "camera.jpeg_quality", APISERVICE_VALUE_TYPE_U8, k_u8, sizeof(k_u8), 0x5Au, "get_jpeg_quality",
       "set_jpeg_quality" },
+    { "camera.frames_encoded", APISERVICE_VALUE_TYPE_U32, k_u32, sizeof(k_u32), 0u, "get_frames_encoded", NULL },
+    { "camera.frames_sent", APISERVICE_VALUE_TYPE_U32, k_u32, sizeof(k_u32), 0u, "get_counts", NULL },
+    { "camera.frames_dropped_no_memory", APISERVICE_VALUE_TYPE_U32, k_u32, sizeof(k_u32), 0u, "get_counts", NULL },
+    { "camera.frames_dropped_link_stalled", APISERVICE_VALUE_TYPE_U32, k_u32, sizeof(k_u32), 0u, "get_counts",
+      NULL },
+    { "camera.frames_dropped_send_error", APISERVICE_VALUE_TYPE_U32, k_u32, sizeof(k_u32), 0u, "get_counts", NULL },
+    { "camera.frames_dropped_invalid", APISERVICE_VALUE_TYPE_U32, k_u32, sizeof(k_u32), 0u, "get_counts", NULL },
 };
 
 #define PATH_COUNT (sizeof(k_paths) / sizeof(k_paths[0]))

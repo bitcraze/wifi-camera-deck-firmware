@@ -28,8 +28,8 @@ cc $COMMON_FLAGS tests/uart_link/test_uartruntime_core.c tests/uart_link/runtime
 # The only test that uses the entry table of the linker.
 cc $COMMON_FLAGS $APISERVICE_FLAGS tests/uart_link/test_apiservice_macros.c $APISERVICE_SOURCES $APISERVICE_LINK_FLAGS -o /tmp/apiservice_macros_test
 # The camera paths of camera_api.c, from its registration lines, with the
-# camera functions stubbed.
-cc $COMMON_FLAGS $APISERVICE_FLAGS -Isrc/camera tests/uart_link/test_camera_api.c src/camera/camera_api.c $APISERVICE_SOURCES $APISERVICE_LINK_FLAGS -o /tmp/camera_api_test
+# camera and streamer functions stubbed.
+cc $COMMON_FLAGS $APISERVICE_FLAGS -Isrc/camera -Isrc/mjpegstreamer tests/uart_link/test_camera_api.c src/camera/camera_api.c $APISERVICE_SOURCES $APISERVICE_LINK_FLAGS -o /tmp/camera_api_test
 # The scan state that the camera paths answer from while the camera starts.
 cc $COMMON_FLAGS $APISERVICE_FLAGS -Isrc/camera tests/uart_link/test_camera_scan_state.c src/camera/camera_scan_state.c $APISERVICE_SOURCES $APISERVICE_LINK_FLAGS -o /tmp/camera_scan_state_test
 /tmp/camera_deck_uartlink_header_gnu99_test

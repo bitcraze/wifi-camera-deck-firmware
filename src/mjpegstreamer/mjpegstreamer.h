@@ -13,6 +13,16 @@ typedef enum {
     MJPEGSTREAMER_STATE_FAILED,
 } mjpegstreamer_state_t;
 
+/* Frames since boot, never reset. */
+typedef struct {
+    uint32_t sent;
+    uint32_t dropped_no_memory;
+    uint32_t dropped_link_stalled;
+    uint32_t dropped_send_error;
+    uint32_t dropped_invalid;
+} mjpegstreamer_counts_t;
+
 /* Creates the streamer task. 0 on success. */
 int32_t mjpegstreamer_init(void);
 mjpegstreamer_state_t mjpegstreamer_get_state(void);
+int32_t mjpegstreamer_get_counts(mjpegstreamer_counts_t *counts);
