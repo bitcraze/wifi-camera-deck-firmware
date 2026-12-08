@@ -41,27 +41,46 @@ extern struct stats_ lwip_stats;
 /* How often the STATS line and the problem summary are printed. */
 #define MJPEGSTREAMER_REPORT_INTERVAL_MS 60000u
 
-/* Problems that can repeat at a high rate: counted and printed in one line
- * every MJPEGSTREAMER_REPORT_INTERVAL_MS, only when one is non-zero. */
-typedef struct {
-    uint32_t invalid_frames;
-    uint32_t no_memory;     /* no buffer for a packet */
-    uint32_t too_slow;      /* no buffer for a packet in time */
-    uint32_t send_failures;
-} stream_problems_t;
+/* Counted since boot and never reset, so that every client reading them sees the same counts. Only
+ * the streamer task writes them, so they need no lock. */
+static uint32_t s_frames_sent;
+static uint32_t s_frames_dropped_no_memory;    /* no buffer for a packet */
+static uint32_t s_frames_dropped_link_stalled; /* no buffer for a packet in time */
+static uint32_t s_frames_dropped_send_error;
+static uint32_t s_frames_dropped_invalid;
 
-static void report_problems(stream_problems_t *problems)
+typedef struct {
+    uint32_t no_memory;
+    uint32_t link_stalled;
+    uint32_t send_error;
+    uint32_t invalid;
+} stream_drops_t;
+
+/* These problems can repeat at a high rate, so they are summed up in one line instead of one line
+ * each. */
+static void report_problems(stream_drops_t *reported)
 {
-    const uint32_t not_sent = problems->no_memory + problems->too_slow + problems->send_failures;
-    if (problems->invalid_frames == 0u && not_sent == 0u) {
+    const stream_drops_t now = {
+        .no_memory    = s_frames_dropped_no_memory,
+        .link_stalled = s_frames_dropped_link_stalled,
+        .send_error   = s_frames_dropped_send_error,
+        .invalid      = s_frames_dropped_invalid,
+    };
+    const uint32_t no_memory    = now.no_memory - reported->no_memory;
+    const uint32_t link_stalled = now.link_stalled - reported->link_stalled;
+    const uint32_t send_error   = now.send_error - reported->send_error;
+    const uint32_t invalid      = now.invalid - reported->invalid;
+    const uint32_t not_sent     = no_memory + link_stalled + send_error;
+
+    *reported = now;
+    if (invalid == 0u && not_sent == 0u) {
         return;
     }
     CONSOLE_WARN(STREAM, "Last %u s: %lu frames not sent (%lu out of memory, %lu link stalled, "
                  "%lu send errors), %lu invalid",
                  (unsigned)(MJPEGSTREAMER_REPORT_INTERVAL_MS / 1000u), (unsigned long)not_sent,
-                 (unsigned long)problems->no_memory, (unsigned long)problems->too_slow,
-                 (unsigned long)problems->send_failures, (unsigned long)problems->invalid_frames);
-    memset(problems, 0, sizeof(*problems));
+                 (unsigned long)no_memory, (unsigned long)link_stalled, (unsigned long)send_error,
+                 (unsigned long)invalid);
 }
 
 static void report_stats(uint32_t frames_sent, uint32_t elapsed_ms)
@@ -127,13 +146,12 @@ static void mjpegstreamer_task(void *arg)
     /* Drain any stale frames accumulated before the client arrived */
     camera_discard_pending_frames();
 
-    uint32_t      frames_sent        = 0;
     uint32_t      last_captured_count = camera_get_total_frames();
-    uint32_t      last_sent_count    = 0;
+    uint32_t      last_sent_count    = s_frames_sent;
     uint64_t      last_fps_time      = qcc74x_mtimer_get_time_ms();
-    uint32_t      report_sent_count  = 0;
+    uint32_t      report_sent_count  = s_frames_sent;
     uint64_t      last_report_time   = last_fps_time;
-    stream_problems_t problems       = { 0 };
+    stream_drops_t reported_drops    = { 0 };
 
     uint32_t max_mem_used = 0;
     uint32_t total_frames_captured = 0;
@@ -170,9 +188,9 @@ static void mjpegstreamer_task(void *arg)
 
         uint64_t now = qcc74x_mtimer_get_time_ms();
         if (now - last_report_time >= MJPEGSTREAMER_REPORT_INTERVAL_MS) {
-            report_stats(frames_sent - report_sent_count, (uint32_t)(now - last_report_time));
-            report_problems(&problems);
-            report_sent_count = frames_sent;
+            report_stats(s_frames_sent - report_sent_count, (uint32_t)(now - last_report_time));
+            report_problems(&reported_drops);
+            report_sent_count = s_frames_sent;
             last_report_time  = now;
         }
 
@@ -182,7 +200,7 @@ static void mjpegstreamer_task(void *arg)
                                                 1000);
         if (taken == -EMSGSIZE) {
             printf("[UDP] Invalid frame length: %u\r\n", frame_len);
-            problems.invalid_frames++;
+            s_frames_dropped_invalid++;
             continue;
         }
         if (taken != 0) {
@@ -202,7 +220,7 @@ static void mjpegstreamer_task(void *arg)
             struct netbuf *outbuf = netbuf_new();
             if (outbuf == NULL) {
                 printf("[UDP] netbuf alloc failed at packet %u\r\n", i);
-                problems.no_memory++;
+                s_frames_dropped_no_memory++;
                 send_ok = false;
                 break;
             }
@@ -225,7 +243,7 @@ static void mjpegstreamer_task(void *arg)
 
             if (!successful_alloc) {
                 printf("[UDP] No packet buffer for %u ms at packet %u\r\n", PACKET_BUFFER_WAIT_MAX_MS, i);
-                problems.too_slow++;
+                s_frames_dropped_link_stalled++;
                 netbuf_delete(outbuf);
                 send_ok = false;
                 break;
@@ -242,30 +260,30 @@ static void mjpegstreamer_task(void *arg)
 
             if (err != ERR_OK) {
                 printf("[UDP] Send failed at packet %u/%u: %d\r\n", i, total_pkts, err);
-                problems.send_failures++;
+                s_frames_dropped_send_error++;
                 send_ok = false;
             }
         }
 
         if (send_ok) {
-            frames_sent++;
+            s_frames_sent++;
 
             uint64_t current_time = qcc74x_mtimer_get_time_ms();
             if (current_time - last_fps_time >= 1000) {
                 uint32_t total_captured     = camera_get_total_frames();
                 uint32_t frames_captured    = total_captured - last_captured_count;
-                uint32_t frames_sent_period = frames_sent - last_sent_count;
+                uint32_t frames_sent_period = s_frames_sent - last_sent_count;
                 uint32_t elapsed_ms         = (uint32_t)(current_time - last_fps_time);
 
                 if (elapsed_ms > 0) {
                     float capture_fps = (float)frames_captured * 1000.0f / (float)elapsed_ms;
                     float sent_fps    = (float)frames_sent_period * 1000.0f / (float)elapsed_ms;
                     printf("[CAMERA] Capture FPS: %.2f | Sent FPS: %.2f (total captured: %d, total sent: %d, max mem used: %lu, avail: %lu)\r\n",
-                           capture_fps, sent_fps, total_captured, frames_sent, max_mem_used, lwip_stats.mem.avail);
+                           capture_fps, sent_fps, total_captured, s_frames_sent, max_mem_used, lwip_stats.mem.avail);
                 }
 
                 last_captured_count = total_captured;
-                last_sent_count     = frames_sent;
+                last_sent_count     = s_frames_sent;
                 last_fps_time       = current_time;
             }
         }
@@ -285,4 +303,17 @@ int32_t mjpegstreamer_init(void)
 mjpegstreamer_state_t mjpegstreamer_get_state(void)
 {
     return s_state;
+}
+
+int32_t mjpegstreamer_get_counts(mjpegstreamer_counts_t *counts)
+{
+    if (counts == NULL) {
+        return -EINVAL;
+    }
+    counts->sent                 = s_frames_sent;
+    counts->dropped_no_memory    = s_frames_dropped_no_memory;
+    counts->dropped_link_stalled = s_frames_dropped_link_stalled;
+    counts->dropped_send_error   = s_frames_dropped_send_error;
+    counts->dropped_invalid      = s_frames_dropped_invalid;
+    return 0;
 }

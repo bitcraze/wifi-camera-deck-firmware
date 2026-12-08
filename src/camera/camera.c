@@ -550,6 +550,15 @@ int32_t camera_get_jpeg_quality(uint8_t *quality)
     return err;
 }
 
+int32_t camera_get_frames_encoded(uint32_t *count)
+{
+    if (count == NULL) {
+        return -EINVAL;
+    }
+    *count = total_frame_count;
+    return 0;
+}
+
 int32_t camera_init(void)
 {
     /* Created first: other tasks take them even when the camera fails to start. */

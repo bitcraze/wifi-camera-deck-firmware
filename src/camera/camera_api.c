@@ -6,6 +6,7 @@
 
 #include "apiservice.h"
 #include "camera_sensor.h"
+#include "mjpegstreamer.h"
 
 #define FRAMING_BYTES 14
 #define COLOR_MATRIX_BYTES (CAMERA_SENSOR_COLOR_MATRIX_COUNT * 2)
@@ -61,6 +62,72 @@ static uint8_t set_jpeg_quality(void *ctx, const apiservice_value_t *in)
 {
     (void)ctx;
     return set_result(camera_set_jpeg_quality(in->u8));
+}
+
+static uint8_t get_frames_encoded(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return get_result(camera_get_frames_encoded(&out->u32));
+}
+
+static uint8_t get_frames_sent(const void *ctx, apiservice_value_t *out)
+{
+    mjpegstreamer_counts_t counts;
+
+    (void)ctx;
+    const int32_t err = mjpegstreamer_get_counts(&counts);
+    if (err == 0) {
+        out->u32 = counts.sent;
+    }
+    return get_result(err);
+}
+
+static uint8_t get_frames_dropped_no_memory(const void *ctx, apiservice_value_t *out)
+{
+    mjpegstreamer_counts_t counts;
+
+    (void)ctx;
+    const int32_t err = mjpegstreamer_get_counts(&counts);
+    if (err == 0) {
+        out->u32 = counts.dropped_no_memory;
+    }
+    return get_result(err);
+}
+
+static uint8_t get_frames_dropped_link_stalled(const void *ctx, apiservice_value_t *out)
+{
+    mjpegstreamer_counts_t counts;
+
+    (void)ctx;
+    const int32_t err = mjpegstreamer_get_counts(&counts);
+    if (err == 0) {
+        out->u32 = counts.dropped_link_stalled;
+    }
+    return get_result(err);
+}
+
+static uint8_t get_frames_dropped_send_error(const void *ctx, apiservice_value_t *out)
+{
+    mjpegstreamer_counts_t counts;
+
+    (void)ctx;
+    const int32_t err = mjpegstreamer_get_counts(&counts);
+    if (err == 0) {
+        out->u32 = counts.dropped_send_error;
+    }
+    return get_result(err);
+}
+
+static uint8_t get_frames_dropped_invalid(const void *ctx, apiservice_value_t *out)
+{
+    mjpegstreamer_counts_t counts;
+
+    (void)ctx;
+    const int32_t err = mjpegstreamer_get_counts(&counts);
+    if (err == 0) {
+        out->u32 = counts.dropped_invalid;
+    }
+    return get_result(err);
 }
 
 static void put_u16(uint8_t *bytes, uint16_t value)
@@ -586,6 +653,15 @@ static uint8_t set_lens_shading_gains(void *ctx, const apiservice_value_t *in)
 
 APISERVICE_STATE_FN("camera.color", APISERVICE_VALUE_TYPE_BOOL, get_color, set_color);
 APISERVICE_STATE_FN("camera.jpeg_quality", APISERVICE_VALUE_TYPE_U8, get_jpeg_quality, set_jpeg_quality);
+APISERVICE_STATE_FN("camera.frames_encoded", APISERVICE_VALUE_TYPE_U32, get_frames_encoded, NULL);
+APISERVICE_STATE_FN("camera.frames_sent", APISERVICE_VALUE_TYPE_U32, get_frames_sent, NULL);
+APISERVICE_STATE_FN("camera.frames_dropped_no_memory", APISERVICE_VALUE_TYPE_U32, get_frames_dropped_no_memory,
+                    NULL);
+APISERVICE_STATE_FN("camera.frames_dropped_link_stalled", APISERVICE_VALUE_TYPE_U32,
+                    get_frames_dropped_link_stalled, NULL);
+APISERVICE_STATE_FN("camera.frames_dropped_send_error", APISERVICE_VALUE_TYPE_U32, get_frames_dropped_send_error,
+                    NULL);
+APISERVICE_STATE_FN("camera.frames_dropped_invalid", APISERVICE_VALUE_TYPE_U32, get_frames_dropped_invalid, NULL);
 APISERVICE_STATE_FN("camera.framing", APISERVICE_VALUE_TYPE_BYTES, get_framing, set_framing);
 APISERVICE_STATE_FN("camera.mirror", APISERVICE_VALUE_TYPE_BOOL, get_mirror, set_mirror);
 APISERVICE_STATE_FN("camera.flip", APISERVICE_VALUE_TYPE_BOOL, get_flip, set_flip);

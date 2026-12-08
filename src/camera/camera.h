@@ -31,6 +31,8 @@ int32_t  camera_get_color(bool *enable);
 /* Restarts the JPEG encoder. */
 int32_t  camera_set_jpeg_quality(uint8_t quality);
 int32_t  camera_get_jpeg_quality(uint8_t *quality);
+/* Frames the encoder finished since boot. */
+int32_t  camera_get_frames_encoded(uint32_t *count);
 
 typedef struct {
     uint16_t x;
