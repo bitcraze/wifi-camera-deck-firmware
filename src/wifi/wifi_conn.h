@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include "wifi.h" /* wifi_conn_state_t, wifi_mode_t */
+#include "wifi_country.h"
 
 #define WIFI_CONN_SSID_MAX_LEN 32
 #define WIFI_CONN_PASSWORD_MIN_LEN 8
@@ -58,6 +59,7 @@ typedef struct {
     uint8_t password_len;
     uint8_t mode;        // a wifi_mode_t
     uint8_t ap_channel;  // 1 to 13
+    char country[WIFI_COUNTRY_CODE_LEN + 1];  // a code of wifi_country.h, NUL-terminated
     /* The link */
     uint8_t running_mode;     // the mode applied by wifi_conn_begin()
     uint8_t running_channel;  // AP: the channel applied by wifi_conn_begin()
@@ -108,15 +110,24 @@ int32_t wifi_conn_store_mode(wifi_conn_t *conn, uint8_t mode);
 int32_t wifi_conn_store_ap_channel(wifi_conn_t *conn, uint8_t channel);
 
 /**
+ * @brief Store the country code.
+ *
+ * @param code A code of wifi_country.h, not NUL-terminated.
+ *
+ * @return 0, or -EINVAL for a code that is not in the list.
+ */
+int32_t wifi_conn_store_country(wifi_conn_t *conn, const char *code, size_t len);
+
+/**
  * @brief Check the settings before a start.
  *
- * @param channel_count The number of channels the country allows, 1 to it.
- * @param why           Out: on failure, why, for the client.
+ * @param why Out: on failure, why, for the client.
  *
  * @return 0, -ENOENT if no SSID is set, or -EINVAL if the settings cannot be
- *         applied.
+ *         applied: an AP channel that the country does not allow, or an AP
+ *         SSID with a NUL byte.
  */
-int32_t wifi_conn_check(const wifi_conn_t *conn, uint8_t channel_count, const char **why);
+int32_t wifi_conn_check(const wifi_conn_t *conn, const char **why);
 
 /**
  * @brief Start the link with the stored settings.
@@ -227,10 +238,14 @@ int32_t wifi_conn_set_mode(uint8_t mode);
 int32_t wifi_conn_get_mode(uint8_t *mode);
 int32_t wifi_conn_set_ap_channel(uint8_t channel);
 int32_t wifi_conn_get_ap_channel(uint8_t *channel);
+int32_t wifi_conn_set_country(const char *code, size_t len);
+/* code holds WIFI_COUNTRY_CODE_LEN bytes, not NUL-terminated. */
+int32_t wifi_conn_get_country(char code[WIFI_COUNTRY_CODE_LEN]);
 
 /**
  * @brief Start the link with the stored settings, stopping the current one,
- * and bring the network up with it. Body of wifi_connect().
+ * and bring the network up with it. Applies the stored country to the SDK
+ * between the stop and the start. Body of wifi_connect().
  *
  * @param why Out: on -ENOENT or -EINVAL, why, for the client.
  *
@@ -239,6 +254,15 @@ int32_t wifi_conn_get_ap_channel(uint8_t *channel);
  *         or -EIO if the SDK refused the join.
  */
 int32_t wifi_conn_connect(const char **why);
+
+/**
+ * @brief Before a scan: apply the stored country to the SDK if the link is
+ * idle, so that the scan covers its channels. While a link is active, the
+ * scan keeps the country that wifi_conn_connect() applied.
+ *
+ * @return 0, or -EIO if the SDK refused the country.
+ */
+int32_t wifi_conn_prepare_scan(void);
 
 /**
  * @brief Stop the link and the network. Body of wifi_disconnect().

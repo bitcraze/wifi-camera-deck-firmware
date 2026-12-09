@@ -31,11 +31,6 @@
 #define WIFI_EVENT_STACK_WORDS  (768)
 #define WIFI_EVENT_QUEUE_LENGTH (8)
 
-/* Used when the country code of the board cannot be read: channels 1 to 11
- * are allowed everywhere. */
-#define WIFI_COUNTRY_CHANNEL_COUNT_DEFAULT 11u
-#define WIFI_COUNTRY_CODE_SIZE 3u
-
 typedef enum {
     WIFI_EVENT_CONN,      /* an SDK event for wifi_conn */
     WIFI_EVENT_ADDRESS,   /* the IPv4 address of the station changed */
@@ -91,6 +86,16 @@ int32_t wifi_set_ap_channel(uint8_t channel)
 int32_t wifi_get_ap_channel(uint8_t *channel)
 {
     return wifi_conn_get_ap_channel(channel);
+}
+
+int32_t wifi_set_country(const char *code, size_t len)
+{
+    return wifi_conn_set_country(code, len);
+}
+
+int32_t wifi_get_country(char code[2])
+{
+    return wifi_conn_get_country(code);
 }
 
 int32_t wifi_connect(const char **why)
@@ -162,6 +167,9 @@ int32_t wifi_start_scan(void)
     if (wifi_conn_get_ap_active()) {
         return -EPERM;
     }
+    if (wifi_conn_prepare_scan() != 0) {
+        return -EIO;
+    }
     return wifi_scan_start();
 }
 
@@ -183,20 +191,6 @@ int32_t wifi_get_scan_result(size_t index, uint8_t *buf, size_t size, size_t *le
 struct netif *wifi_get_netif(uint8_t mode)
 {
     return (struct netif *)fhost_to_net_if(mode == WIFI_MODE_AP ? MGMR_VIF_AP : MGMR_VIF_STA);
-}
-
-uint8_t wifi_get_country_channel_count(void)
-{
-    char country[WIFI_COUNTRY_CODE_SIZE] = { 0 };
-
-    if (wifi_mgmr_get_country_code(country) != 0) {
-        return WIFI_COUNTRY_CHANNEL_COUNT_DEFAULT;
-    }
-    int count = wifi_mgmr_get_channel_nums(country);
-    if (count <= 0 || count > UINT8_MAX) {
-        return WIFI_COUNTRY_CHANNEL_COUNT_DEFAULT;
-    }
-    return (uint8_t)count;
 }
 
 /* Whether a station is connected */
@@ -300,6 +294,11 @@ void wifi_event_handler(uint32_t code)
             wifi_mgmr_init();
         } break;
         case CODE_WIFI_ON_MGMR_DONE: {
+            /* 802.11d off: the WiFi manager would otherwise take the country
+             * of the AP joined, from its beacons, in place of wifi.country.
+             * wifi_mgmr_init() turns it on, so this comes after it. The
+             * country itself is applied by wifi.connect and wifi.scan. */
+            wifiMgmr.ieee80211d_enable = false;
             /* No network is joined until a client invokes wifi.connect. */
             wifi_conn_set_ready();
         } break;

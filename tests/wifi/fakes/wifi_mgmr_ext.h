@@ -112,3 +112,6 @@ typedef struct wifi_mgmr_ap_params {
 
 int wifi_mgmr_ap_start(const wifi_mgmr_ap_params_t *config);
 int wifi_mgmr_ap_stop(void);
+
+int wifi_mgmr_set_country_code(char *country_code);
+int wifi_mgmr_get_country_code(char *country_code);

@@ -44,6 +44,12 @@ int32_t wifi_get_mode(uint8_t *mode);
 /* Stores the AP channel, 1 to 13. -EINVAL otherwise. */
 int32_t wifi_set_ap_channel(uint8_t channel);
 int32_t wifi_get_ap_channel(uint8_t *channel);
+/* Stores the country code, two uppercase letters of the list in
+ * wifi_country.h, not NUL-terminated. -EINVAL otherwise. Applied by
+ * wifi_connect(), and by wifi_start_scan() while the link is idle. */
+int32_t wifi_set_country(const char *code, size_t len);
+/* The stored country code, 2 bytes, not NUL-terminated. */
+int32_t wifi_get_country(char code[2]);
 /* Starts the link with the stored settings of wifi and network, stopping the
  * current one. A station keeps rejoining after a loss. Returns once the start
  * has begun; the progress is notified on wifi.state and wifi.fail_reason.
@@ -56,9 +62,11 @@ int32_t wifi_disconnect(void);
 int32_t wifi_get_state(wifi_conn_state_t *state);
 /* A wifi_conn_fail_reason_t value from wifi_conn.h. */
 int32_t wifi_get_fail_reason(uint8_t *reason);
-/* Starts a scan for APs. -EBUSY if a scan is running, -EAGAIN if the WiFi
- * could not start it now, for example during the scan of a join, -EPERM
- * while the deck runs an AP. The scan state is notified on the path
+/* Starts a scan for APs, on the channels of the stored country while the
+ * link is idle, else of the country of the link. -EBUSY if a scan is running,
+ * -EAGAIN if the WiFi could not start it now, for example during the scan of
+ * a join, -EPERM while the deck runs an AP, -EIO if the SDK refused the
+ * country. The scan state is notified on the path
  * wifi.scan_state. */
 int32_t wifi_start_scan(void);
 /* A wifi_scan_state_t value from wifi_scan.h. */

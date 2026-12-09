@@ -69,6 +69,7 @@ void wifi_conn_reset(wifi_conn_t *conn)
     memset(conn, 0, sizeof(*conn));
     conn->mode = WIFI_MODE_STATION;
     conn->ap_channel = WIFI_CONN_AP_CHANNEL_DEFAULT;
+    memcpy(conn->country, WIFI_COUNTRY_DEFAULT, sizeof(conn->country));
     conn->running_mode = WIFI_MODE_STATION;
     conn->state = WIFI_CONN_STATE_IDLE;
     conn->fail_reason = WIFI_CONN_FAIL_NONE;
@@ -120,14 +121,24 @@ int32_t wifi_conn_store_ap_channel(wifi_conn_t *conn, uint8_t channel)
     return 0;
 }
 
-int32_t wifi_conn_check(const wifi_conn_t *conn, uint8_t channel_count, const char **why)
+int32_t wifi_conn_store_country(wifi_conn_t *conn, const char *code, size_t len)
+{
+    if (wifi_country_channel_count(code, len) == 0) {
+        return -EINVAL;
+    }
+    memcpy(conn->country, code, WIFI_COUNTRY_CODE_LEN);
+    conn->country[WIFI_COUNTRY_CODE_LEN] = '\0';
+    return 0;
+}
+
+int32_t wifi_conn_check(const wifi_conn_t *conn, const char **why)
 {
     if (conn->ssid_len == 0) {
         *why = "no SSID set";
         return -ENOENT;
     }
     if (conn->mode == WIFI_MODE_AP) {
-        if (conn->ap_channel > channel_count) {
+        if (conn->ap_channel > wifi_country_channel_count(conn->country, WIFI_COUNTRY_CODE_LEN)) {
             *why = "AP channel not allowed in this country";
             return -EINVAL;
         }
@@ -464,6 +475,48 @@ int32_t wifi_conn_get_ap_channel(uint8_t *channel)
     return 0;
 }
 
+int32_t wifi_conn_set_country(const char *code, size_t len)
+{
+    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+    int32_t err = wifi_conn_store_country(&s_conn, code, len);
+    xSemaphoreGive(s_conn_lock);
+    return err;
+}
+
+int32_t wifi_conn_get_country(char code[WIFI_COUNTRY_CODE_LEN])
+{
+    if (code == NULL) {
+        return -EINVAL;
+    }
+    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+    memcpy(code, s_conn.country, WIFI_COUNTRY_CODE_LEN);
+    xSemaphoreGive(s_conn_lock);
+    return 0;
+}
+
+/* Give the SDK the country, a code of wifi_country.h, NUL-terminated, if it
+ * has another one. The SDK then allows its channels, to scan, to join and
+ * for an AP. Called with s_network_lock held, not the connection lock, while
+ * no link runs. */
+static int32_t apply_country(const char *country)
+{
+    char current[WIFI_COUNTRY_CODE_LEN + 1] = { 0 };
+    char code[WIFI_COUNTRY_CODE_LEN + 1];
+
+    if (wifi_mgmr_get_country_code(current) == 0 && memcmp(current, country, WIFI_COUNTRY_CODE_LEN) == 0) {
+        return 0;
+    }
+    /* The SDK takes a non-const pointer */
+    memcpy(code, country, sizeof(code));
+    if (wifi_mgmr_set_country_code(code) != 0) {
+        CONSOLE_ERROR(WIFI, "The country %s could not be set", code);
+        return -EIO;
+    }
+    CONSOLE_INFO(WIFI, "Country %s, channels 1 to %u", code,
+                 (unsigned)wifi_country_channel_count(code, WIFI_COUNTRY_CODE_LEN));
+    return 0;
+}
+
 /* Leave the network, or stop a join that is running. Called with
  * s_network_lock held. */
 static void leave(void)
@@ -589,7 +642,7 @@ int32_t wifi_conn_connect(const char **why)
     xSemaphoreTake(s_network_lock, portMAX_DELAY);
 
     xSemaphoreTake(s_conn_lock, portMAX_DELAY);
-    err = wifi_conn_check(&s_conn, wifi_get_country_channel_count(), why);
+    err = wifi_conn_check(&s_conn, why);
     const uint8_t mode = s_conn.mode;
     xSemaphoreGive(s_conn_lock);
     if (err == 0) {
@@ -612,8 +665,9 @@ int32_t wifi_conn_connect(const char **why)
         stop_link(was_mode);
     }
 
+    /* The country is applied while no link runs */
     if (settings.running_mode == WIFI_MODE_AP) {
-        if (start_ap(&settings) != 0) {
+        if (apply_country(settings.country) != 0 || start_ap(&settings) != 0) {
             /* Reported on the state, as a failure after the start */
             xSemaphoreTake(s_conn_lock, portMAX_DELAY);
             changed |= wifi_conn_on_ap_start_failed(&s_conn);
@@ -621,7 +675,10 @@ int32_t wifi_conn_connect(const char **why)
             CONSOLE_ERROR(WIFI, "The access point could not start");
         }
     } else {
-        err = start_station(&settings);
+        err = apply_country(settings.country);
+        if (err == 0) {
+            err = start_station(&settings);
+        }
         if (err != 0) {
             xSemaphoreTake(s_conn_lock, portMAX_DELAY);
             changed |= wifi_conn_end(&s_conn);
@@ -632,6 +689,28 @@ int32_t wifi_conn_connect(const char **why)
     xSemaphoreGive(s_network_lock);
 
     notify_changes((uint8_t)changed);
+    return err;
+}
+
+int32_t wifi_conn_prepare_scan(void)
+{
+    char country[WIFI_COUNTRY_CODE_LEN + 1];
+    bool active;
+    int32_t err = 0;
+
+    if (!s_ready) {
+        /* The SDK refuses the scan as well */
+        return 0;
+    }
+    xSemaphoreTake(s_network_lock, portMAX_DELAY);
+    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+    active = s_conn.active;
+    memcpy(country, s_conn.country, sizeof(country));
+    xSemaphoreGive(s_conn_lock);
+    if (!active) {
+        err = apply_country(country);
+    }
+    xSemaphoreGive(s_network_lock);
     return err;
 }
 

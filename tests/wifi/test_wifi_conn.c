@@ -70,7 +70,10 @@ static network_link_t s_fake_prepare_link;
 static int s_fake_link_up_calls;
 static struct netif *s_fake_link_up_netif;
 static int s_fake_link_down_calls;
-static uint8_t s_fake_channel_count;
+static char s_fake_country[3];
+static int s_fake_set_country_result;
+static int s_fake_set_country_calls;
+static char s_fake_country_at_start[3];
 static struct netif s_fake_netifs[WIFI_MODE_COUNT];
 
 SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *storage)
@@ -109,6 +112,7 @@ int wifi_mgmr_sta_connect(const wifi_mgmr_sta_connect_params_t *config)
     CHECK(s_fake_locks_held == 1);
     s_fake_sta_connect_calls++;
     s_fake_sta_connect_params = *config;
+    memcpy(s_fake_country_at_start, s_fake_country, sizeof(s_fake_country_at_start));
     return s_fake_sta_connect_result;
 }
 
@@ -165,6 +169,7 @@ int wifi_mgmr_ap_start(const wifi_mgmr_ap_params_t *config)
     CHECK(config != NULL);
     CHECK(s_fake_locks_held == 1);
     s_fake_ap_start_calls++;
+    memcpy(s_fake_country_at_start, s_fake_country, sizeof(s_fake_country_at_start));
     copy_string(s_fake_ap_ssid, sizeof(s_fake_ap_ssid), config->ssid, &ssid_null);
     CHECK(!ssid_null);
     copy_string(s_fake_ap_key, sizeof(s_fake_ap_key), config->key, &s_fake_ap_key_null);
@@ -221,9 +226,24 @@ struct netif *wifi_get_netif(uint8_t mode)
     return &s_fake_netifs[mode];
 }
 
-uint8_t wifi_get_country_channel_count(void)
+/* The SDK stores the code it is given, NUL-terminated in 3 bytes. */
+int wifi_mgmr_set_country_code(char *country_code)
 {
-    return s_fake_channel_count;
+    CHECK(country_code != NULL);
+    CHECK(s_fake_locks_held == 1);
+    s_fake_set_country_calls++;
+    if (s_fake_set_country_result == 0) {
+        CHECK(strlen(country_code) == 2);
+        memcpy(s_fake_country, country_code, sizeof(s_fake_country));
+    }
+    return s_fake_set_country_result;
+}
+
+int wifi_mgmr_get_country_code(char *country_code)
+{
+    CHECK(country_code != NULL);
+    memcpy(country_code, s_fake_country, sizeof(s_fake_country));
+    return 0;
 }
 
 static void fake_reset(void)
@@ -259,7 +279,11 @@ static void fake_reset(void)
     s_fake_link_up_calls = 0;
     s_fake_link_up_netif = NULL;
     s_fake_link_down_calls = 0;
-    s_fake_channel_count = 11;
+    /* The SDK starts with the country of the board */
+    memcpy(s_fake_country, "US", sizeof(s_fake_country));
+    s_fake_set_country_result = 0;
+    s_fake_set_country_calls = 0;
+    memset(s_fake_country_at_start, 0, sizeof(s_fake_country_at_start));
 }
 
 static bool notified(int index, const char *path)
@@ -373,6 +397,7 @@ static void test_reset_gives_the_defaults(void)
     CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_NONE);
     CHECK(s_conn.mode == WIFI_MODE_STATION);
     CHECK(s_conn.ap_channel == WIFI_CONN_AP_CHANNEL_DEFAULT);
+    CHECK(strcmp(s_conn.country, "WW") == 0);
     CHECK(s_conn.ssid_len == 0);
     CHECK(s_conn.password_len == 0);
     CHECK(wifi_conn_begin(&s_conn) == -ENOENT);
@@ -454,36 +479,56 @@ static void test_ap_channel(void)
     CHECK(s_conn.ap_channel == WIFI_CONN_AP_CHANNEL_MAX);
 }
 
+static void test_country(void)
+{
+    wifi_conn_reset(&s_conn);
+    CHECK(wifi_conn_store_country(&s_conn, "NO", 2) == -EINVAL);
+    CHECK(wifi_conn_store_country(&s_conn, "se", 2) == -EINVAL);
+    CHECK(wifi_conn_store_country(&s_conn, "SE", 1) == -EINVAL);
+    CHECK(wifi_conn_store_country(&s_conn, "SEE", 3) == -EINVAL);
+    CHECK(wifi_conn_store_country(&s_conn, NULL, 0) == -EINVAL);
+    CHECK(strcmp(s_conn.country, "WW") == 0);
+    /* Not NUL-terminated: only the two bytes are read */
+    CHECK(wifi_conn_store_country(&s_conn, "JPx", 2) == 0);
+    CHECK(strcmp(s_conn.country, "JP") == 0);
+    CHECK(wifi_conn_store_country(&s_conn, "SE", 2) == 0);
+    CHECK(strcmp(s_conn.country, "SE") == 0);
+}
+
 static void test_check(void)
 {
     const uint8_t ssid_with_nul[] = { 'a', 0x00, 'b' };
     const char *why = NULL;
 
     wifi_conn_reset(&s_conn);
-    CHECK(wifi_conn_check(&s_conn, 11, &why) == -ENOENT);
+    CHECK(wifi_conn_check(&s_conn, &why) == -ENOENT);
     CHECK(why != NULL && strcmp(why, "no SSID set") == 0);
 
     init_with_network();
     why = NULL;
-    CHECK(wifi_conn_check(&s_conn, 11, &why) == 0);
+    CHECK(wifi_conn_check(&s_conn, &why) == 0);
     CHECK(why == NULL);
 
     /* A station joins whatever channel the AP uses, and takes any SSID. */
     CHECK(wifi_conn_store_ap_channel(&s_conn, 13) == 0);
     CHECK(wifi_conn_store_ssid(&s_conn, ssid_with_nul, sizeof(ssid_with_nul)) == 0);
-    CHECK(wifi_conn_check(&s_conn, 11, &why) == 0);
+    CHECK(wifi_conn_check(&s_conn, &why) == 0);
 
     /* An AP needs a channel of the country, and an SSID without NUL. */
     CHECK(wifi_conn_store_mode(&s_conn, WIFI_MODE_AP) == 0);
-    CHECK(wifi_conn_check(&s_conn, 13, &why) == -EINVAL);
+    CHECK(wifi_conn_store_country(&s_conn, "SE", 2) == 0);
+    CHECK(wifi_conn_check(&s_conn, &why) == -EINVAL);
     CHECK(why != NULL && strstr(why, "AP SSID") != NULL);
     CHECK(wifi_conn_store_ssid(&s_conn, (const uint8_t *)"net", 3) == 0);
+    CHECK(wifi_conn_check(&s_conn, &why) == 0);
     why = NULL;
-    CHECK(wifi_conn_check(&s_conn, 11, &why) == -EINVAL);
+    CHECK(wifi_conn_store_country(&s_conn, "WW", 2) == 0);
+    CHECK(wifi_conn_check(&s_conn, &why) == -EINVAL);
     CHECK(why != NULL && strstr(why, "channel") != NULL);
-    CHECK(wifi_conn_check(&s_conn, 13, &why) == 0);
+    CHECK(wifi_conn_store_country(&s_conn, "US", 2) == 0);
+    CHECK(wifi_conn_check(&s_conn, &why) == -EINVAL);
     CHECK(wifi_conn_store_ap_channel(&s_conn, 11) == 0);
-    CHECK(wifi_conn_check(&s_conn, 11, &why) == 0);
+    CHECK(wifi_conn_check(&s_conn, &why) == 0);
 }
 
 static void test_successful_join(void)
@@ -813,6 +858,7 @@ static void test_runtime_init_is_idle(void)
 static void test_runtime_set_and_get(void)
 {
     uint8_t ssid[WIFI_CONN_SSID_MAX_LEN];
+    char country[WIFI_COUNTRY_CODE_LEN];
     size_t len = 0;
     uint8_t value = 0;
 
@@ -828,8 +874,13 @@ static void test_runtime_set_and_get(void)
     CHECK(wifi_conn_set_ap_channel(14) == -EINVAL);
     CHECK(wifi_conn_set_ap_channel(1) == 0);
     CHECK(wifi_conn_get_ap_channel(&value) == 0 && value == 1);
+    CHECK(wifi_conn_get_country(country) == 0 && memcmp(country, "WW", 2) == 0);
+    CHECK(wifi_conn_set_country("XX", 2) == -EINVAL);
+    CHECK(wifi_conn_set_country("SE", 2) == 0);
+    CHECK(wifi_conn_get_country(country) == 0 && memcmp(country, "SE", 2) == 0);
     /* Setting is not applying. */
     CHECK(s_fake_sta_connect_calls == 0 && s_fake_ap_start_calls == 0);
+    CHECK(s_fake_set_country_calls == 0);
     CHECK(s_fake_notify_calls == 0);
     CHECK(s_fake_locks_held == 0);
 }
@@ -870,8 +921,92 @@ static void test_runtime_connect_ap_channel_not_in_country(void)
     CHECK(why != NULL && strstr(why, "channel") != NULL);
     CHECK(s_fake_prepare_calls == 0);
     CHECK(s_fake_ap_start_calls == 0);
+    CHECK(s_fake_set_country_calls == 0);
     CHECK(conn_state() == WIFI_CONN_STATE_IDLE);
     CHECK(s_fake_notify_calls == 0);
+    CHECK(s_fake_locks_held == 0);
+
+    /* Channel 12 is one of the 13 channels of SE */
+    CHECK(wifi_conn_set_country("SE", 2) == 0);
+    CHECK(wifi_conn_connect(&why) == 0);
+    CHECK(s_fake_ap_start_calls == 1);
+    CHECK(s_fake_ap_channel == 12);
+    CHECK(strcmp(s_fake_country_at_start, "SE") == 0);
+    CHECK(s_fake_locks_held == 0);
+}
+
+/* The stored country reaches the SDK before the start, and only when it
+ * changed. */
+static void test_runtime_connect_applies_the_country(void)
+{
+    setup_runtime_with_network();
+    CHECK(wifi_conn_connect(NULL) == 0);
+    CHECK(s_fake_set_country_calls == 1);
+    CHECK(strcmp(s_fake_country_at_start, "WW") == 0);
+
+    CHECK(wifi_conn_connect(NULL) == 0);
+    CHECK(s_fake_set_country_calls == 1);
+    CHECK(s_fake_sta_connect_calls == 2);
+
+    /* Stored while the link runs, applied by the next connect only */
+    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
+    CHECK(wifi_conn_set_country("JP", 2) == 0);
+    CHECK(s_fake_set_country_calls == 1);
+    CHECK(strcmp(s_fake_country, "WW") == 0);
+    CHECK(wifi_conn_connect(NULL) == 0);
+    CHECK(s_fake_set_country_calls == 2);
+    CHECK(strcmp(s_fake_country_at_start, "JP") == 0);
+    CHECK(s_fake_locks_held == 0);
+}
+
+static void test_runtime_country_refused_by_sdk(void)
+{
+    setup_runtime_with_network();
+    s_fake_set_country_result = -1;
+    CHECK(wifi_conn_connect(NULL) == -EIO);
+    CHECK(s_fake_sta_connect_calls == 0);
+    CHECK(conn_state() == WIFI_CONN_STATE_IDLE);
+    CHECK(s_fake_locks_held == 0);
+
+    /* An AP reports it on the state, as a refused start */
+    CHECK(wifi_conn_set_mode(WIFI_MODE_AP) == 0);
+    CHECK(wifi_conn_connect(NULL) == 0);
+    CHECK(s_fake_ap_start_calls == 0);
+    CHECK(conn_state() == WIFI_CONN_STATE_FAILED);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_AP_START);
+    CHECK(s_fake_locks_held == 0);
+}
+
+/* A scan while the link is idle covers the channels of the stored country;
+ * while a link runs, it keeps the country of the link. */
+static void test_runtime_scan_applies_the_country_when_idle(void)
+{
+    setup_runtime();
+    CHECK(wifi_conn_set_country("SE", 2) == 0);
+    /* Before ready the SDK refuses the scan anyway */
+    CHECK(wifi_conn_prepare_scan() == 0);
+    CHECK(s_fake_set_country_calls == 0);
+
+    wifi_conn_set_ready();
+    CHECK(wifi_conn_prepare_scan() == 0);
+    CHECK(s_fake_set_country_calls == 1);
+    CHECK(strcmp(s_fake_country, "SE") == 0);
+    CHECK(wifi_conn_prepare_scan() == 0);
+    CHECK(s_fake_set_country_calls == 1);
+
+    CHECK(wifi_conn_set_ssid((const uint8_t *)"net", 3) == 0);
+    CHECK(wifi_conn_connect(NULL) == 0);
+    CHECK(wifi_conn_set_country("US", 2) == 0);
+    CHECK(wifi_conn_prepare_scan() == 0);
+    CHECK(s_fake_set_country_calls == 1);
+    CHECK(strcmp(s_fake_country, "SE") == 0);
+
+    CHECK(wifi_conn_disconnect() == 0);
+    s_fake_set_country_result = -1;
+    CHECK(wifi_conn_prepare_scan() == -EIO);
+    s_fake_set_country_result = 0;
+    CHECK(wifi_conn_prepare_scan() == 0);
+    CHECK(strcmp(s_fake_country, "US") == 0);
     CHECK(s_fake_locks_held == 0);
 }
 
@@ -1290,6 +1425,7 @@ int main(void)
     test_password_with_nul_is_refused();
     test_mode();
     test_ap_channel();
+    test_country();
     test_check();
     test_successful_join();
     test_ap_not_found();
@@ -1320,6 +1456,9 @@ int main(void)
     test_runtime_connect_before_ready();
     test_runtime_connect_without_ssid();
     test_runtime_connect_ap_channel_not_in_country();
+    test_runtime_connect_applies_the_country();
+    test_runtime_country_refused_by_sdk();
+    test_runtime_scan_applies_the_country_when_idle();
     test_runtime_connect_refused_by_network();
     test_runtime_station_flow();
     test_runtime_station_lost();

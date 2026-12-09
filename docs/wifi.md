@@ -26,6 +26,35 @@ storage each time the deck comes up. The deck keeps them in RAM only.
 The endpoint's `max_request` is 85 bytes, above the 81 bytes the contract
 needs for `SET wifi.password` with a 63-byte passphrase.
 
+## Country
+
+`wifi.country` takes the codes of the contract, which are the codes of the
+WiFi manager of the SDK (`country_list` in `libqcc74x_fhost.a`): the SDK
+gives each the same channels as the contract. The SDK takes any code and
+gives 11 channels to one it does not know, so the deck checks the code
+against its own copy of the list, `src/wifi/wifi_country.c`.
+
+- After boot `wifi.country` is `WW`. The SDK starts with the code of the
+  board file ("US", `info.brd.country_code` in
+  `bsp/camera_deck/config/*.dts`), with the same channels, 1 to 11; the deck
+  gives it `WW` at the first `wifi.connect` or `wifi.scan`.
+- The deck gives the SDK the stored country
+  (`wifi_mgmr_set_country_code()`) at `wifi.connect`, after the old link is
+  stopped and before the new one starts, and at `wifi.scan` while the link
+  is idle; only when it differs from the SDK's. If the SDK refuses it, a
+  station `wifi.connect` answers `internal_error` and the link stays idle; an
+  AP fails with `fail_reason` 3 (ap_start), as for a refused AP start.
+  `wifi.scan` answers `internal_error`.
+- The country only sets the channels: of the scans, of the joins, and that
+  the AP may use. The transmit power does not depend on it: the SDK limits
+  the power per country only with a regulatory database
+  (`wireless_regdb_init()`), which the board does not install, so the power
+  tables of the board file apply in every country.
+- 802.11d is off: the WiFi manager of the SDK would otherwise take the
+  country that the AP joined sends in its beacons, while joined, in place of
+  `wifi.country` (`ieee80211d_enable`, on after `wifi_mgmr_init()`, which the
+  deck clears at `CODE_WIFI_ON_MGMR_DONE`).
+
 ## Station
 
 - A join scans all channels and picks the AP with the best signal
@@ -44,10 +73,9 @@ needs for `SET wifi.password` with a 63-byte passphrase.
 
 ## Access point
 
-- `wifi.ap_channel` must be one of the channels of the board's country code,
-  read from the board file: "US", channels 1 to 11. `wifi.connect` answers
-  `command_rejected` with the detail `AP channel not allowed in this
-  country` otherwise.
+- `wifi.ap_channel` must be one of the channels of `wifi.country`.
+  `wifi.connect` answers `command_rejected` with the detail `AP channel not
+  allowed in this country` otherwise.
 - The SDK takes the SSID of an AP as a C string: `wifi.connect` answers
   `command_rejected` for an AP SSID with a NUL byte.
 - The AP is open with an empty password, WPA2-PSK otherwise. It takes at most
@@ -213,12 +241,15 @@ is lost after about 10 s, with or without PMF.
 ## Implementation
 
 - `src/wifi/wifi_conn.c`: the settings, the link state, the fail reason and
-  the AP station count, and the SDK calls that start and stop the link. The
+  the AP station count, and the SDK calls that start and stop the link and
+  set the country. The
   state logic is free of SDK dependencies; the whole unit is host tested by
   `tests/wifi/test_wifi_conn.c` with fakes of the SDK, run with
   `just test-wifi`.
 - `src/wifi/wifi_scan.c`: the scan list, host tested by
   `tests/wifi/test_wifi_scan.c`.
+- `src/wifi/wifi_country.c`: the country codes and their channels, host
+  tested by `tests/wifi/test_wifi_country.c`.
 - `src/wifi/wifi.c`: the SDK events and the status getters. The SDK calls
   `wifi_event_handler()` in the timer task with the scheduler suspended, so
   the handler reads the status code and queues the event, without blocking,

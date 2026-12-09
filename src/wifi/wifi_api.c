@@ -9,6 +9,7 @@
 
 #include "apiservice.h"
 #include "wifi_conn.h"
+#include "wifi_country.h"
 #include "wifi_scan.h"
 
 /* Trusted-write: the Crazyflie serves SET and CMD under wifi over USB only,
@@ -22,6 +23,9 @@ static uint8_t cmd_scan(const apiservice_value_t *arg, apiservice_value_t *out)
     switch (wifi_start_scan()) {
     case 0:
         return 0;
+    case -EIO:
+        apiservice_error_detail("the WiFi refused the country");
+        return APISERVICE_ERROR_INTERNAL_ERROR;
     case -EBUSY:
         apiservice_error_detail("a scan is running");
         return APISERVICE_ERROR_BUSY;
@@ -144,6 +148,30 @@ static uint8_t set_ap_channel(void *ctx, const apiservice_value_t *in)
     return 0;
 }
 
+static uint8_t get_country(const void *ctx, apiservice_value_t *out)
+{
+    /* Static: the handler copies the bytes after this function returns. */
+    static char s_country[WIFI_COUNTRY_CODE_LEN];
+
+    (void)ctx;
+    if (wifi_get_country(s_country) != 0) {
+        return APISERVICE_ERROR_INTERNAL_ERROR;
+    }
+    out->data = (const uint8_t *)s_country;
+    out->len = sizeof(s_country);
+    return 0;
+}
+
+static uint8_t set_country(void *ctx, const apiservice_value_t *in)
+{
+    (void)ctx;
+    if (wifi_set_country((const char *)in->data, in->len) != 0) {
+        apiservice_error_detail("country code not in the list of the contract");
+        return APISERVICE_ERROR_INVALID_VALUE;
+    }
+    return 0;
+}
+
 static uint8_t cmd_connect(const apiservice_value_t *arg, apiservice_value_t *out)
 {
     const char *why = NULL;
@@ -247,6 +275,7 @@ APISERVICE_STATE_FN("wifi.mode", APISERVICE_VALUE_TYPE_U8, get_mode, set_mode);
 APISERVICE_STATE_FN("wifi.ssid", APISERVICE_VALUE_TYPE_BYTES, get_ssid, set_ssid);
 APISERVICE_STATE_FN("wifi.password", APISERVICE_VALUE_TYPE_STRING, NULL, set_password);
 APISERVICE_STATE_FN("wifi.ap_channel", APISERVICE_VALUE_TYPE_U8, get_ap_channel, set_ap_channel);
+APISERVICE_STATE_FN("wifi.country", APISERVICE_VALUE_TYPE_STRING, get_country, set_country);
 APISERVICE_CMD("wifi.connect", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE, cmd_connect);
 APISERVICE_CMD("wifi.disconnect", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE, cmd_disconnect);
 APISERVICE_STATE_FN("wifi.state", APISERVICE_VALUE_TYPE_U8, get_state, NULL);

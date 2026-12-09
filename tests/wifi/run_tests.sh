@@ -27,9 +27,18 @@ cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -Isrc/consoleservice \
     tests/wifi/test_wifi_conn.c \
     src/wifi/wifi_conn.c \
+    src/wifi/wifi_country.c \
     src/consoleservice/consoleservice.c \
     -o "$workspace/test_wifi_conn"
 
 "$workspace/test_wifi_conn"
+
+cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+    -Isrc/wifi \
+    tests/wifi/test_wifi_country.c \
+    src/wifi/wifi_country.c \
+    -o "$workspace/test_wifi_country"
+
+"$workspace/test_wifi_country"
 
 tests/wifi/test_wifi_state_contract.sh
