@@ -381,16 +381,17 @@ static uint16_t nt99141_line_in_width(const camera_framing_t *framing)
 /* With skip N the sensor reads the first two of every 2N rows. If the window started at the crop,
  * the picture would sit N - 1 rows too early. To avoid that, the window starts N - 1 rows later,
  * rounded down to even because the start row must be even: 0 for skip 2, 2 for skip 3 and 4.
- * Columns work the same. */
+ * Columns work the same when mirrored. */
 static uint16_t nt99141_skip_shift(uint8_t skip)
 {
     return (skip - 1) & ~1;
 }
 
 /* With the scaler on, each output pixel is taken from about one input pixel before its own block.
- * If the window started at the crop, the picture would sit (s + 1) / 2 input pixels too early, on
- * both axes. To reduce that, the window starts 2 pixels later, the most that fits at the edge of
- * the view. With binning only the rows move, as binning already reads a column past the window. */
+ * If the window started at the crop, the picture would sit (s + 1) / 2 input pixels too early at
+ * scale s, on both axes. To reduce that, the window starts 2 pixels later, the most that fits at
+ * the edge of the view. With binning only the rows move, as binning already reads a column past
+ * the window. */
 static int16_t nt99141_scale_shift_x(bool scaling, bool binning, bool mirror)
 {
     return scaling && !binning ? (mirror ? 2 : -2) : 0;
