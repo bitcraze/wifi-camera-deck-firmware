@@ -142,7 +142,8 @@ scale_y:u8
 The picture is crop_width / (skip_x × binning_x × scale_x) pixels wide and
 crop_height / (skip_y × binning_y × scale_y) pixels high. The default is
 `0, 0, 1280, 720` with every factor 1. The crop is in the picture after
-`mirror` and `flip`.
+`mirror` and `flip`. With skip or scale, the picture can sit up to about one
+output pixel from the crop, by the same amount at every crop position.
 
 A `SET` that breaks a rule answers `invalid_value`, and the detail text of the
 error says which rule, the first one if it breaks several. The rules:
