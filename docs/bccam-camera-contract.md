@@ -1,6 +1,6 @@
 # bcCam.camera contract
 
-> **Status: Draft, version 0.1.** Paths and values may still change. See
+> **Status: Draft, version 0.2.** Paths and values may still change. See
 > [API Service contracts][contracts] for the conventions and the version rule.
 
 `bcCam.camera` holds the settings of the picture and the video stream of the
@@ -11,7 +11,7 @@ link and the network have their own contracts, see [WiFi](wifi.md) and
 | | |
 |---|---|
 | Contract ID | `bcCam.camera` |
-| Version | 0.1 |
+| Version | 0.2 |
 | Trusted-write | No: `SET` works over any link |
 
 The deck mounts the contract at the namespace `camera` of its endpoint
@@ -142,14 +142,15 @@ scale_y:u8
 The picture is crop_width / (skip_x × binning_x × scale_x) pixels wide and
 crop_height / (skip_y × binning_y × scale_y) pixels high. The default is
 `0, 0, 1280, 720` with every factor 1. The crop is in the picture after
-`mirror` and `flip`.
+`mirror` and `flip`. With skip or scale, the picture can sit up to about one
+output pixel from the crop, by the same amount at every crop position.
 
 A `SET` that breaks a rule answers `invalid_value`, and the detail text of the
 error says which rule, the first one if it breaks several. The rules:
 
 - `skip_x` and `skip_y` are 1 to 4,
 - `binning_x` is 1 or 2, and `binning_y` is 1,
-- `skip_x` is 1 when `binning_x` is 2,
+- `skip_x` and `skip_y` are 1 when `binning_x` is 2,
 - `scale_x` and `scale_y` are 1 to 4,
 - `crop_x` is a multiple of 16 when `binning_x` is 2 and `scale_x` is 4,
 - `crop_x`, `crop_y`, `crop_width` and `crop_height` are even,

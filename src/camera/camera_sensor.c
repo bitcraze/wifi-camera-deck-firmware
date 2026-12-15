@@ -378,6 +378,30 @@ static uint16_t nt99141_line_in_width(const camera_framing_t *framing)
     return framing->crop.width / cols_in < min_x ? min_x : framing->crop.width / cols_in;
 }
 
+/* With skip N the sensor reads the first two of every 2N rows. If the window started at the crop,
+ * the picture would sit N - 1 rows too early. To avoid that, the window starts N - 1 rows later,
+ * rounded down to even because the start row must be even: 0 for skip 2, 2 for skip 3 and 4.
+ * Columns work the same when mirrored. */
+static uint16_t nt99141_skip_shift(uint8_t skip)
+{
+    return (skip - 1) & ~1;
+}
+
+/* With the scaler on, each output pixel is taken from about one input pixel before its own block.
+ * If the window started at the crop, the picture would sit (s + 1) / 2 input pixels too early at
+ * scale s, on both axes. To reduce that, the window starts 2 pixels later, the most that fits at
+ * the edge of the view. With binning only the rows move, as binning already reads a column past
+ * the window. */
+static int16_t nt99141_scale_shift_x(bool scaling, bool binning, bool mirror)
+{
+    return scaling && !binning ? (mirror ? 2 : -2) : 0;
+}
+
+static int16_t nt99141_scale_shift_y(bool scaling, bool flip)
+{
+    return scaling ? (flip ? -2 : 2) : 0;
+}
+
 static uint16_t nt99141_line_total(uint16_t sent_x)
 {
     return sent_x < NT99141_LONG_LINE_MIN_X ? sent_x + NT99141_SHORT_LINE_BLANK : NT99141_LINE_TOTAL_DEFAULT;
@@ -1619,8 +1643,8 @@ int32_t camera_sensor_check_framing(const camera_framing_t *framing)
         apiservice_error_detail("binning x must be 1 or 2, y must be 1");
         return -EINVAL;
     }
-    if (binning->x == 2 && skip->x != 1) {
-        apiservice_error_detail("binning x 2 needs skip x 1");
+    if (binning->x == 2 && (skip->x != 1 || skip->y != 1)) {
+        apiservice_error_detail("binning x 2 needs skip x and y 1");
         return -EINVAL;
     }
     if (scale->x < 1 || scale->x > NT99141_SCALE_MAX || scale->y < 1 || scale->y > NT99141_SCALE_MAX) {
@@ -1692,18 +1716,23 @@ int32_t camera_sensor_set_framing(const camera_framing_t *framing, const camera_
     /* The sensor's columns run against the picture unless it is mirrored, its rows only when it is
      * flipped. */
     const uint16_t view_x   = crop->x - pad_left;
-    const uint16_t x_start  = NT99141_VIEW_X0 + (orientation->mirror ? view_x : NT99141_VIEW_WIDTH - view_x - window_x) +
-                             (binning ? 1 : 0);
-    const uint16_t x_end    = x_start + window_x - 1 + (binning ? 1 : 0);
+    /* Without mirror, skipped columns already measured centered on the deck. */
+    const uint16_t shift_x  = orientation->mirror ? nt99141_skip_shift(skip->x) : 0;
+    const uint16_t x_window = NT99141_VIEW_X0 + (orientation->mirror ? view_x : NT99141_VIEW_WIDTH - view_x - window_x) +
+                              (binning ? 1 : 0);
+    const int16_t  scale_x  = nt99141_scale_shift_x(scaling, binning, orientation->mirror);
+    const uint16_t x_start  = x_window + shift_x + scale_x;
+    const uint16_t x_end    = x_window + window_x - 1 + (binning ? 1 : 0) + scale_x;
     const uint16_t crop_start = NT99141_VIEW_Y0 + (orientation->flip ? NT99141_VIEW_HEIGHT - crop->y - crop->height
                                                                      : crop->y);
-    /* When flipped, the two extra lines of binning come first, so the window takes in the rows
-     * below the crop for them. At the bottom of the view fewer rows are left at skip y 3 and 4,
-     * and the picture then sits higher by the rows that are missing. */
-    const uint16_t bin_rows   = 2 * skip->y;
-    const uint16_t pad_bottom = !(binning && orientation->flip) ? 0 : crop_start < bin_rows ? crop_start : bin_rows;
-    const uint16_t y_start    = crop_start - pad_bottom;
-    const uint16_t y_end      = crop_start + crop->height - 1;
+    const uint16_t shift_y    = nt99141_skip_shift(skip->y);
+    const int16_t  scale_y    = nt99141_scale_shift_y(scaling, orientation->flip);
+    const uint16_t read_start = crop_start + shift_y + scale_y;
+    /* When flipped, the two extra lines of binning come first, so the window takes in the two rows
+     * below the crop for them. */
+    const uint16_t pad_bottom = binning && orientation->flip ? 2 : 0;
+    const uint16_t y_start    = read_start - pad_bottom;
+    const uint16_t y_end      = crop_start + crop->height - 1 + scale_y;
     /* Odd increments 1, 3, 5, 7 read every 1st to 4th row or column. */
     const uint8_t read_mode_1 = (2 * skip->y - 1) << NT99141_Y_ODD_INC_SHIFT |
                                 (2 * cols_in - 1) << NT99141_X_ODD_INC_SHIFT | (binning ? NT99141_X_BINNING : 0);
@@ -1820,20 +1849,25 @@ int32_t camera_sensor_get_framing(camera_framing_t *framing)
 
     const bool    binning = read_mode_1 & NT99141_X_BINNING;
     const uint8_t x_inc   = (((read_mode_1 >> NT99141_X_ODD_INC_SHIFT) & NT99141_ODD_INC_MASK) + 1) / 2;
+    const uint8_t y_inc   = (((read_mode_1 >> NT99141_Y_ODD_INC_SHIFT) & NT99141_ODD_INC_MASK) + 1) / 2;
 
     const bool     mirror   = !(read_mode_0 & NT99141_MIRROR);
     const bool     flip     = !(read_mode_0 & NT99141_FLIP);
-    const uint16_t window_x = x_end - x_start + 1 - (binning ? 1 : 0);
-    const uint16_t sensor_x = x_start - NT99141_VIEW_X0 - (binning ? 1 : 0);
-    const uint16_t height   = y_end - y_start + 1 - s_pad_bottom;
-    const uint16_t sensor_y = y_start - NT99141_VIEW_Y0 + s_pad_bottom;
+    const uint16_t shift_x  = mirror ? nt99141_skip_shift(x_inc) : 0;
+    const uint16_t shift_y  = nt99141_skip_shift(y_inc);
+    const int16_t  scale_x  = nt99141_scale_shift_x(scaling != 0, binning, mirror);
+    const int16_t  scale_y  = nt99141_scale_shift_y(scaling != 0, flip);
+    const uint16_t window_x = x_end - x_start + 1 - (binning ? 1 : 0) + shift_x;
+    const uint16_t sensor_x = x_start - NT99141_VIEW_X0 - (binning ? 1 : 0) - shift_x - scale_x;
+    const uint16_t height   = y_end - y_start + 1 - s_pad_bottom + shift_y;
+    const uint16_t sensor_y = y_start - NT99141_VIEW_Y0 + s_pad_bottom - shift_y - scale_y;
 
     framing->crop.x      = (mirror ? sensor_x : NT99141_VIEW_WIDTH - sensor_x - window_x) + s_pad_left;
     framing->crop.width  = window_x - s_pad_left - s_pad_right;
     framing->crop.height = height;
     framing->crop.y      = flip ? NT99141_VIEW_HEIGHT - sensor_y - height : sensor_y;
     framing->skip.x      = binning ? 1 : x_inc;
-    framing->skip.y      = (((read_mode_1 >> NT99141_Y_ODD_INC_SHIFT) & NT99141_ODD_INC_MASK) + 1) / 2;
+    framing->skip.y      = y_inc;
     framing->binning.x   = binning ? 2 : 1;
     framing->binning.y   = 1;
     framing->scale.x     = scaling ? factor_x + 1 : 1;
