@@ -11,7 +11,7 @@
 #define FRAMING_BYTES 14
 #define COLOR_MATRIX_BYTES (CAMERA_SENSOR_COLOR_MATRIX_COUNT * 2)
 
-APISERVICE_CONTRACT("camera", "bcCam.camera", 0, 1, 0);
+APISERVICE_CONTRACT("camera", "bcCam.camera", 0, 2, 0);
 
 /* The camera code gives the error detail where it rejects, so the mapping adds none.
  * -EAGAIN (busy) is only for a state that ends by itself, the camera starting: the same

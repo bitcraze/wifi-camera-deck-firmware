@@ -1642,8 +1642,8 @@ int32_t camera_sensor_check_framing(const camera_framing_t *framing)
         apiservice_error_detail("binning x must be 1 or 2, y must be 1");
         return -EINVAL;
     }
-    if (binning->x == 2 && skip->x != 1) {
-        apiservice_error_detail("binning x 2 needs skip x 1");
+    if (binning->x == 2 && (skip->x != 1 || skip->y != 1)) {
+        apiservice_error_detail("binning x 2 needs skip x and y 1");
         return -EINVAL;
     }
     if (scale->x < 1 || scale->x > NT99141_SCALE_MAX || scale->y < 1 || scale->y > NT99141_SCALE_MAX) {
@@ -1727,11 +1727,9 @@ int32_t camera_sensor_set_framing(const camera_framing_t *framing, const camera_
     const uint16_t shift_y    = nt99141_skip_shift(skip->y);
     const int16_t  scale_y    = nt99141_scale_shift_y(scaling, orientation->flip);
     const uint16_t read_start = crop_start + shift_y + scale_y;
-    /* When flipped, the two extra lines of binning come first, so the window takes in the rows
-     * below the crop for them. At the bottom of the view fewer rows can be left, and the picture
-     * then sits higher by the rows that are missing. */
-    const uint16_t bin_rows   = 2 * skip->y;
-    const uint16_t pad_bottom = !(binning && orientation->flip) ? 0 : read_start < bin_rows ? read_start : bin_rows;
+    /* When flipped, the two extra lines of binning come first, so the window takes in the two rows
+     * below the crop for them. */
+    const uint16_t pad_bottom = binning && orientation->flip ? 2 : 0;
     const uint16_t y_start    = read_start - pad_bottom;
     const uint16_t y_end      = crop_start + crop->height - 1 + scale_y;
     /* Odd increments 1, 3, 5, 7 read every 1st to 4th row or column. */
