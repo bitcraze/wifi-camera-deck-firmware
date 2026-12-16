@@ -147,11 +147,16 @@ static void test_red_green_shows_system_state(void)
     led_core_update(&core, &snapshot);
     assert_red_green_blink(&core, LED_CORE_GREEN, 2000u, 100u, 1900u);
     snapshot = system_only(false, MJPEGSTREAMER_STATE_WAITING_FOR_CLIENT);
+    snapshot.network_ready = true;
+    led_core_update(&core, &snapshot);
+    assert_red_green_blink(&core, LED_CORE_GREEN, 2000u, 100u, 1900u);
+    snapshot = system_only(true, MJPEGSTREAMER_STATE_WAITING_FOR_CLIENT);
     led_core_update(&core, &snapshot);
     assert_red_green_blink(&core, LED_CORE_GREEN, 2000u, 100u, 1900u);
 
     /* Ready to stream */
     snapshot = system_only(true, MJPEGSTREAMER_STATE_WAITING_FOR_CLIENT);
+    snapshot.network_ready = true;
     led_core_update(&core, &snapshot);
     assert_red_green_blink(&core, LED_CORE_GREEN, 5000u, 500u, 500u);
 
@@ -161,6 +166,22 @@ static void test_red_green_shows_system_state(void)
     assert_output(led_core_get_output(&core, 9000u), LED_CORE_GREEN, false);
     assert_output(led_core_get_output(&core, 9999u), LED_CORE_GREEN, false);
     assert(led_core_next_transition_delay_ms(&core, 9000u) == UINT32_MAX);
+}
+
+/* The WiFi was disconnected on request while the deck waited for a client:
+ * the link is idle and the network down, but the streamer task is still
+ * blocked waiting for a client registration, so its state still reads
+ * waiting for client. Without an address the deck is not ready. */
+static void test_not_ready_after_disconnect_while_waiting_for_client(void)
+{
+    led_core_t core;
+    led_core_snapshot_t snapshot =
+        snapshot_of(WIFI_CONN_STATE_IDLE, true, MJPEGSTREAMER_STATE_WAITING_FOR_CLIENT);
+
+    led_core_init(&core);
+    led_core_update(&core, &snapshot);
+    assert_red_green_blink(&core, LED_CORE_GREEN, 2000u, 100u, 1900u);
+    assert_orange_blink(&core, 2000u, 100u, 900u);
 }
 
 static void test_red_green_errors(void)
@@ -220,6 +241,8 @@ static void test_blinks_share_one_time_base(void)
     led_core_snapshot_t snapshot =
         snapshot_of(WIFI_CONN_STATE_CONNECTING, true, MJPEGSTREAMER_STATE_WAITING_FOR_CLIENT);
 
+    /* Not a real state: it gives both LEDs the same 500/500 ms blink. */
+    snapshot.network_ready = true;
     led_core_init(&core);
     led_core_update(&core, &snapshot);
     for (uint32_t t = 0u; t < 3000u; t += 50u) {
@@ -261,6 +284,7 @@ int main(void)
     test_system_init_failure_pattern();
     test_orange_shows_wifi_state();
     test_red_green_shows_system_state();
+    test_not_ready_after_disconnect_while_waiting_for_client();
     test_red_green_errors();
     test_leds_are_independent();
     test_blinks_share_one_time_base();

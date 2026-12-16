@@ -38,6 +38,9 @@ static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t http_frame
 
 extern struct stats_ lwip_stats;
 
+/* How often the task waiting for a client wakes up to check that the network is still up. */
+#define MJPEGSTREAMER_CLIENT_WAIT_CHECK_MS 500u
+
 /* How often the STATS line and the problem summary are printed. */
 #define MJPEGSTREAMER_REPORT_INTERVAL_MS 60000u
 
@@ -128,14 +131,33 @@ static void mjpegstreamer_task(void *arg)
     CONSOLE_INFO(STREAM, "Waiting for a client on port %d", MJPEGSTREAMER_UDP_PORT);
     s_state = MJPEGSTREAMER_STATE_WAITING_FOR_CLIENT;
 
-    /* Block until a client sends a packet - used only to discover the destination */
-    udp_registration_result_t registration_result = udp_registration_receive(conn, &client, &err);
-    if (registration_result != UDP_REGISTRATION_RECEIVED) {
-        CONSOLE_ERROR(STREAM, "Stopped, client registration failed (%d)", err);
-        s_state = MJPEGSTREAMER_STATE_FAILED;
-        netconn_delete(conn);
-        vTaskDelete(NULL);
-        return;
+    /* Wait until a client sends a packet - used only to discover the destination. A going down
+     * network does not wake up the receive, so it times out to check the network. */
+    netconn_set_recvtimeout(conn, MJPEGSTREAMER_CLIENT_WAIT_CHECK_MS);
+    udp_registration_result_t registration_result;
+    while (1) {
+        if (!network_get_ready()) {
+            CONSOLE_INFO(STREAM, "Network down, waiting for it to be up");
+            s_state = MJPEGSTREAMER_STATE_WAITING_FOR_NETWORK;
+            while (!network_get_ready()) {
+                vTaskDelay(pdMS_TO_TICKS(100));
+            }
+            CONSOLE_INFO(STREAM, "Waiting for a client on port %d", MJPEGSTREAMER_UDP_PORT);
+            s_state = MJPEGSTREAMER_STATE_WAITING_FOR_CLIENT;
+        }
+
+        registration_result = udp_registration_receive(conn, &client, &err);
+        if (registration_result == UDP_REGISTRATION_RECEIVED) {
+            break;
+        }
+        if (registration_result == UDP_REGISTRATION_ERROR) {
+            CONSOLE_ERROR(STREAM, "Stopped, client registration failed (%d)", err);
+            s_state = MJPEGSTREAMER_STATE_FAILED;
+            netconn_delete(conn);
+            vTaskDelete(NULL);
+            return;
+        }
+        /* UDP_REGISTRATION_NONE: timed out, keep waiting */
     }
 
     CONSOLE_INFO(STREAM, "Streaming to %s:%d", ipaddr_ntoa(&client.addr), client.port);

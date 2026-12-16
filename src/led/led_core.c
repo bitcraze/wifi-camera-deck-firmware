@@ -67,7 +67,7 @@ static const led_core_pattern_t *red_green_pattern(const led_core_snapshot_t *sn
     if (snapshot->streamer_state == MJPEGSTREAMER_STATE_STREAMING) {
         return &pattern_on;
     }
-    if (snapshot->camera_state == CAMERA_STATE_CAPTURING &&
+    if (snapshot->camera_state == CAMERA_STATE_CAPTURING && snapshot->network_ready &&
         snapshot->streamer_state == MJPEGSTREAMER_STATE_WAITING_FOR_CLIENT) {
         return &pattern_blink;
     }
