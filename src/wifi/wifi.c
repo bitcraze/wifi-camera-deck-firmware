@@ -163,10 +163,15 @@ static void wifi_event_task(void *arg)
 
 int32_t wifi_start_scan(void)
 {
-    /* A scan would take the radio off the AP's channel */
-    if (wifi_conn_get_ap_active()) {
+    wifi_conn_state_t wifi_state;
+    if (wifi_get_state(&wifi_state) != 0) {
+        return -EIO;
+    }
+    if (wifi_conn_get_ap_active() ||  /* A scan would take the radio off the AP's channel */
+        wifi_state != WIFI_CONN_STATE_IDLE) {  /* A scan while not idle risks flooding the network queue and stall the deck */
         return -EPERM;
     }
+
     if (wifi_conn_prepare_scan() != 0) {
         return -EIO;
     }

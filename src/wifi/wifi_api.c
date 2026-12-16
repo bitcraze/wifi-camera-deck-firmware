@@ -24,7 +24,6 @@ static uint8_t cmd_scan(const apiservice_value_t *arg, apiservice_value_t *out)
     case 0:
         return 0;
     case -EIO:
-        apiservice_error_detail("the WiFi refused the country");
         return APISERVICE_ERROR_INTERNAL_ERROR;
     case -EBUSY:
         apiservice_error_detail("a scan is running");
@@ -33,7 +32,7 @@ static uint8_t cmd_scan(const apiservice_value_t *arg, apiservice_value_t *out)
         apiservice_error_detail("WiFi busy, try again");
         return APISERVICE_ERROR_BUSY;
     case -EPERM:
-        apiservice_error_detail("no scan while the AP runs, disconnect first");
+        apiservice_error_detail("no scan while deck is connecting or connected, disconnect first");
         return APISERVICE_ERROR_COMMAND_REJECTED;
     default:
         return APISERVICE_ERROR_INTERNAL_ERROR;

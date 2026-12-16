@@ -183,34 +183,9 @@ before it has started, 4 (other) when it stops later.
 - `cf.wifi.scan()` in crazyflie-lib-python runs the flow;
   [`examples/apiservice/wifi_scan.py`](https://github.com/bitcraze/crazyflie-lib-python/tree/master/examples/apiservice/wifi_scan.py)
   prints the APs.
-
-### Known issue: scan start refused during a join
-
-While a station link is active, the WiFi supplicant scans for the network to
-join about once a second while it is not in range. Each such scan takes up to
-a few seconds. The SDK refuses `wifi_mgmr_sta_scan()` while one of them runs,
-and `wifi.scan` then answers `busy` with the detail `WiFi busy, try again`.
-On hardware, with a network that was not in range, 4 of 17 scan starts were
-refused this way; three of them were retries, one second apart, during the
-same join scan of about 2.5 s. The other direction also happens: a join scan
-that starts during a `wifi.scan` fails (`CTRL-EVENT-SCAN-FAILED`) and is
-retried by the supplicant.
-
-The contract lets the device answer `busy` here, and the client sends
-`wifi.scan` again, as `cf.wifi.scan()` does.
-
-Alternatives, not implemented:
-
-- Pause the rejoin while scanning: stop it, and abort a pending join, when
-  `wifi.scan` arrives, and restore it when the scan is done. This avoids the
-  clash, but interferes with the link handling, and a join in progress is
-  lost.
-- Retry in the deck: let the deck retry `wifi_mgmr_sta_scan()` for a while
-  before it answers, or keep the request pending and start the scan when the
-  join scan is done. This hides the clash from the client, but blocks the API
-  Service task or needs a pending state in the deck.
-- Use the scan results of the join: the supplicant's own scans only look for
-  the configured SSID, so they do not give a full list.
+- Scan is only available while WiFi is idle. In AP mode, a scan
+  would take the radio of the channel, and infrastructure mode it risks
+  stalling the deck due to queue build-up.
 
 ## Short AP restarts
 
