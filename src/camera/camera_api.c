@@ -11,11 +11,12 @@
 #define FRAMING_BYTES 14
 #define COLOR_MATRIX_BYTES (CAMERA_SENSOR_COLOR_MATRIX_COUNT * 2)
 
-APISERVICE_CONTRACT("camera", "bcCam.camera", 0, 2, 0);
+APISERVICE_CONTRACT("camera", "bcCam.camera", 0, 3, 0);
 
 /* The camera code gives the error detail where it rejects, so the mapping adds none.
- * -EAGAIN (busy) is only for a state that ends by itself, the camera starting: the same
- * request sent again later is no longer answered busy but gets its real answer. A write that
+ * -EAGAIN (busy) is only for a state that ends by itself, the camera starting or the video
+ * restarting: the same request sent again later is no longer answered busy but gets its real
+ * answer. A write that
  * the current state forbids until another request changes it is -EPERM (command_rejected). */
 static uint8_t set_result(int32_t err)
 {
@@ -317,10 +318,15 @@ static uint8_t get_exposure(const void *ctx, apiservice_value_t *out)
     return get_result(camera_sensor_get_exposure(&out->u32));
 }
 
+/* A longer frame set during a framing change's wait could outlast it. */
 static uint8_t set_exposure(void *ctx, const apiservice_value_t *in)
 {
     (void)ctx;
-    return set_result(camera_sensor_set_exposure(in->u32));
+    int32_t err = camera_check_not_restarting();
+    if (err == 0) {
+        err = camera_sensor_set_exposure(in->u32);
+    }
+    return set_result(err);
 }
 
 static uint8_t get_gain_analog(const void *ctx, apiservice_value_t *out)
@@ -389,10 +395,15 @@ static uint8_t get_max_frame_rate(const void *ctx, apiservice_value_t *out)
     return get_result(camera_sensor_get_max_frame_rate(&out->u16));
 }
 
+/* A longer frame set during a framing change's wait could outlast it. */
 static uint8_t set_max_frame_rate(void *ctx, const apiservice_value_t *in)
 {
     (void)ctx;
-    return set_result(camera_sensor_set_max_frame_rate(in->u16));
+    int32_t err = camera_check_not_restarting();
+    if (err == 0) {
+        err = camera_sensor_set_max_frame_rate(in->u16);
+    }
+    return set_result(err);
 }
 
 static uint8_t get_frame_rate(const void *ctx, apiservice_value_t *out)

@@ -49,9 +49,9 @@ _Static_assert(FRAMES_BEHIND_MAX <= 2, "FRAMES_BEHIND_MAX above 2 can lose the n
  * The cap only ends the loop if pops have no effect. */
 #define RESTART_DRAIN_MAX_POPS (MJPEG_FRAME_VALID_CNT_MASK >> MJPEG_FRAME_VALID_CNT_SHIFT)
 
-/* Lets the sensor finish the frame in progress at the old size: the CAM block started during a
- * frame of another size left the picture rolled. The wait is one frame plus a margin, at least
- * READOUT_SETTLE_MS. */
+/* After the writes the sensor can still send frames of the old size for up to two frames, and the
+ * CAM block started during one of them left the picture rolled, or got no frames until a
+ * restart. So the restart waits two frames plus a margin, at least READOUT_SETTLE_MS. */
 #define READOUT_SETTLE_MS      300
 #define READOUT_MARGIN_MS      50
 
@@ -75,6 +75,12 @@ static struct qcc74x_cam_config_s   cam_config;
 
 static bool              s_pipeline_started = false;
 
+/* Set from a framing change until the camera task restarts the pipeline at s_restart_at, so the
+ * request can answer without waiting for the sensor. */
+static bool              s_restart_pending = false;
+static TickType_t        s_restart_at;
+static TaskHandle_t      s_camera_task;
+
 /* Guards the CAM block, the encoder and its pops against a restart. */
 static SemaphoreHandle_t s_pipeline_lock;
 static StaticSemaphore_t s_pipeline_lock_storage;
@@ -84,6 +90,7 @@ static __attribute__((aligned(32))) ATTR_NOINIT_PSRAM_SECTION uint8_t mjpeg_buff
 
 static void camera_start_mjpeg(struct qcc74x_mjpeg_config_s *config);
 static void camera_restart_mjpeg(struct qcc74x_mjpeg_config_s *config);
+static void camera_start_pipeline(void);
 
 uint32_t camera_get_total_frames(void)
 {
@@ -202,6 +209,24 @@ static void mjpeg_isr(int irq, void *arg)
     }
 }
 
+/* Restarts the pipeline once the wait of a framing change has passed. */
+static void camera_finish_restart(void)
+{
+    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    if (s_restart_pending) {
+        /* No new framing change can move s_restart_at while one is pending. */
+        const int32_t left = (int32_t)(s_restart_at - xTaskGetTickCount());
+        if (left > 0) {
+            xSemaphoreGive(s_pipeline_lock);
+            vTaskDelay((TickType_t)left);
+            xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+        }
+        camera_start_pipeline();
+        s_restart_pending = false;
+    }
+    xSemaphoreGive(s_pipeline_lock);
+}
+
 static void camera_task(void *pvParameters)
 {
     struct image_sensor_config_s *sensor_config;
@@ -268,14 +293,17 @@ static void camera_task(void *pvParameters)
 
     while (total_frame_count < CAM_FRAME_COUNT_USE) {
         printf("total frames captured: %d\r\n", total_frame_count);
-        vTaskDelay(pdMS_TO_TICKS(200));
+        /* A framing change can come already, and no frames come until its restart. */
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200));
+        camera_finish_restart();
     }
 
     printf("Camera started, now capturing continuously...\r\n");
     s_state = CAMERA_STATE_CAPTURING;
 
     while (1) {
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        camera_finish_restart();
     }
 }
 
@@ -339,6 +367,25 @@ static void camera_restart_pipeline(void)
 }
 
 /* Caller holds s_pipeline_lock. */
+static int32_t camera_restart_pending_error(void)
+{
+    if (s_restart_pending) {
+        apiservice_error_detail("video restarting");
+        return -EAGAIN;
+    }
+    return 0;
+}
+
+int32_t camera_check_not_restarting(void)
+{
+    xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
+    const int32_t err = camera_restart_pending_error();
+    xSemaphoreGive(s_pipeline_lock);
+    return err;
+}
+
+/* Caller holds s_pipeline_lock. Answers before the video runs again: everything that can fail is
+ * done by then, and the camera task restarts the pipeline. */
 static int32_t camera_apply_framing(const camera_framing_t *framing, const camera_orientation_t *orientation)
 {
     uint16_t line_total;
@@ -351,6 +398,10 @@ static int32_t camera_apply_framing(const camera_framing_t *framing, const camer
 
     if (!s_pipeline_started) {
         return camera_sensor_check_not_started();
+    }
+    err = camera_restart_pending_error();
+    if (err != 0) {
+        return err;
     }
     err = camera_sensor_check_framing(framing);
     if (err != 0) {
@@ -371,8 +422,8 @@ static int32_t camera_apply_framing(const camera_framing_t *framing, const camer
         /* pixel_clock is the DVP clock, two clocks per pixel. */
         const uint32_t frame_ms = (uint32_t)frame_lines * (cam_config.resolution_x + cam_config.h_blank) /
                                   (cam_config.pixel_clock / 2 / 1000);
-        if (frame_ms + READOUT_MARGIN_MS > settle_ms) {
-            settle_ms = frame_ms + READOUT_MARGIN_MS;
+        if (2 * frame_ms + READOUT_MARGIN_MS > settle_ms) {
+            settle_ms = 2 * frame_ms + READOUT_MARGIN_MS;
         }
     }
 
@@ -388,9 +439,12 @@ static int32_t camera_apply_framing(const camera_framing_t *framing, const camer
                                     ROW_NUM;
         qcc74x_cam_crop_hsync(cam0, line_offset, line_offset + mjpeg_config.resolution_x);
         qcc74x_cam_crop_vsync(cam0, 0, mjpeg_config.resolution_y);
-        vTaskDelay(pdMS_TO_TICKS(settle_ms));
+        s_restart_at      = xTaskGetTickCount() + pdMS_TO_TICKS(settle_ms);
+        s_restart_pending = true;
+        xTaskNotifyGive(s_camera_task);
+    } else {
+        camera_start_pipeline();
     }
-    camera_start_pipeline();
     return err;
 }
 
@@ -488,7 +542,10 @@ int32_t camera_set_color(bool enable)
     xSemaphoreTake(s_pipeline_lock, portMAX_DELAY);
     if (!s_pipeline_started) {
         err = camera_sensor_check_not_started();
-    } else if (enable != (mjpeg_config.format != MJPEG_FORMAT_GRAY)) {
+    } else {
+        err = camera_restart_pending_error();
+    }
+    if (err == 0 && enable != (mjpeg_config.format != MJPEG_FORMAT_GRAY)) {
         cam_config.output_format  = enable ? CAM_OUTPUT_FORMAT_AUTO : CAM_OUTPUT_FORMAT_GRAY;
         cam_config.output_bufsize = mjpeg_config.resolution_x * (enable ? 2 : 1) * ROW_NUM;
         mjpeg_config.format       = enable ? MJPEG_FORMAT_YUV422_YUYV : MJPEG_FORMAT_GRAY;
@@ -525,7 +582,10 @@ int32_t camera_set_jpeg_quality(uint8_t quality)
     } else if (quality < JPEG_QUALITY_MIN || quality > JPEG_QUALITY_MAX) {
         apiservice_error_detail("quality must be %u to %u", JPEG_QUALITY_MIN, JPEG_QUALITY_MAX);
         err = -EINVAL;
-    } else if (quality != mjpeg_config.quality) {
+    } else {
+        err = camera_restart_pending_error();
+    }
+    if (err == 0 && quality != mjpeg_config.quality) {
         mjpeg_config.quality = quality;
         camera_restart_mjpeg(&mjpeg_config);
     }
@@ -578,7 +638,7 @@ int32_t camera_init(void)
         return -1;
     }
 
-    if (xTaskCreate(camera_task, "camera", 2048, NULL, TASK_PRIORITY_CAMERA, NULL) != pdPASS) {
+    if (xTaskCreate(camera_task, "camera", 2048, NULL, TASK_PRIORITY_CAMERA, &s_camera_task) != pdPASS) {
         CONSOLE_ERROR(CAM, "Failed to create the camera task");
         return -1;
     }

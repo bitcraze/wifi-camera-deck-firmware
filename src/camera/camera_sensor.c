@@ -87,13 +87,13 @@
 /* The init table's line total. Lines of 416 and 128 pixels sent with it carried two output rows
  * or none (640 and wider were fine), so narrower lines get the sent width plus this blanking. */
 #define NT99141_LINE_TOTAL_DEFAULT 1660
-/* A longer exposure stretches the frame so far that a change that restarts the video waits
- * longer than an API request may take. */
+/* A longer exposure stretches the frame so far that a change that restarts the video leaves it
+ * stopped, and answers busy, for a long time. */
 #define NT99141_EXPOSURE_MAX_US    800000U
 /* The init table's empty rows after the picture. */
 #define NT99141_FRAME_BLANK_ROWS   18
-/* At 1 frame per second, a change that restarts the video waits longer than an API request may
- * take. */
+/* At 1 frame per second, a change that restarts the video leaves it stopped, and answers busy, for
+ * a long time. */
 #define NT99141_FRAME_RATE_MIN     2
 #define NT99141_LONG_LINE_MIN_X    640
 #define NT99141_SHORT_LINE_BLANK   236
