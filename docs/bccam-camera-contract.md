@@ -159,6 +159,8 @@ error says which rule, the first one if it breaks several. The rules:
   `crop_height` a multiple of 8 × skip_y × binning_y × scale_y: the picture
   is a whole number of blocks of 16 × 8 pixels.
 
+So the smallest picture is 16 × 8 pixels, at any skip, binning and scale.
+
 ## Manual values and the auto modes
 
 A manual value is refused while the auto mode that sets it is on:
