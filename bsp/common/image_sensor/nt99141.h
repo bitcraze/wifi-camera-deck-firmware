@@ -34,6 +34,12 @@ static struct image_sensor_command_s nt99141_init_list[] = {
      * Hold AE/AWB off while the timing changes. */
     {0x3200, 0x1E}, {0x3201, 0x0F},
 
+    /* Black level calibration's top threshold. At the reset value 0x50 the calibration failed
+     * once its black level average came near 0x50, at analog gains above about 10x or long
+     * exposures: the offsets fell to 0x100 and the picture stayed gray or white until an
+     * exposure was set at a lower gain. At 0xFF it held over the whole gain and exposure range. */
+    {0x3042, 0xFF},
+
     /* Colour matrix: the two colour rows at 3x their reset values, because
      * the picture is too pale at reset. */
     {0x3308, 0x07}, {0x3309, 0x7F}, {0x330A, 0x07}, {0x330B, 0x01},
