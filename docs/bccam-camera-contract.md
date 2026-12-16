@@ -1,6 +1,6 @@
 # bcCam.camera contract
 
-> **Status: Draft, version 0.2.** Paths and values may still change. See
+> **Status: Draft, version 0.3.** Paths and values may still change. See
 > [API Service contracts][contracts] for the conventions and the version rule.
 
 `bcCam.camera` holds the settings of the picture and the video stream of the
@@ -11,7 +11,7 @@ link and the network have their own contracts, see [WiFi](wifi.md) and
 | | |
 |---|---|
 | Contract ID | `bcCam.camera` |
-| Version | 0.2 |
+| Version | 0.3 |
 | Trusted-write | No: `SET` works over any link |
 
 The deck mounts the contract at the namespace `camera` of its endpoint
@@ -30,9 +30,12 @@ Every `SET` takes effect at once:
 - A `GET` on a setting returns the value in use. For `exposure` and
   `gain_analog` that is the value after rounding, which can differ from the
   value that was set.
-- A `SET` of `framing`, `mirror` or `flip` restarts the video, and answers
-  once it runs again: after about 0.35 s, or longer with a long exposure
-  (0.9 s at 800 ms).
+- A `SET` of `framing`, `mirror` or `flip` restarts the video. It answers
+  once the sensor has the new setting; the video runs again after about
+  0.35 s, or longer with long frames (1.7 s at an exposure of 800 ms, 1.1 s
+  at a `max_frame_rate` of 2). Until then a `SET` of `framing`, `mirror`,
+  `flip`, `color`, `jpeg_quality`, `exposure` or `max_frame_rate` answers
+  `busy`.
 
 After boot every setting has its default. The deck stores nothing.
 
@@ -230,6 +233,6 @@ least 22 bytes:
 |---|---|
 | `invalid_value` | `SET` of a value outside its range, or of a `bytes` value of another length. A `framing` that breaks one of its [rules](#framing). Zone weights that are all 0. |
 | `command_rejected` | `SET` of a manual value while its auto mode is on, see [Manual values and the auto modes](#manual-values-and-the-auto-modes). |
-| `busy` | Any path but the counters, while the camera starts after boot. |
+| `busy` | Any path but the counters, while the camera starts after boot. `SET` of `framing`, `mirror`, `flip`, `color`, `jpeg_quality`, `exposure` or `max_frame_rate` while the video restarts after a `SET` of `framing`, `mirror` or `flip`. |
 | `operation_not_supported` | `SET` on `frame_rate`, `auto_exposure_brightness`, `auto_white_balance_scene_color` or a counter. A path that needs the sensor, when the deck found no camera sensor or one other than the NT99141. |
 | `internal_error` | The sensor did not answer. |

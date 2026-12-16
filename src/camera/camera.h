@@ -33,6 +33,8 @@ int32_t  camera_set_jpeg_quality(uint8_t quality);
 int32_t  camera_get_jpeg_quality(uint8_t *quality);
 /* Frames the encoder finished since boot. */
 int32_t  camera_get_frames_encoded(uint32_t *count);
+/* -EAGAIN, with the error detail, while the video restarts after a framing change. */
+int32_t  camera_check_not_restarting(void);
 
 typedef struct {
     uint16_t x;

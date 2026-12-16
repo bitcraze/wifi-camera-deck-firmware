@@ -54,6 +54,7 @@ int32_t camera_set_color(bool enable) { s_set_arg = enable; return stub("set_col
 int32_t camera_get_jpeg_quality(uint8_t *quality) { *quality = 0x5Au; return stub("get_jpeg_quality"); }
 int32_t camera_set_jpeg_quality(uint8_t quality) { s_set_arg = quality; return stub("set_jpeg_quality"); }
 int32_t camera_get_frames_encoded(uint32_t *count) { *count = 0x12345678u; return stub("get_frames_encoded"); }
+int32_t camera_check_not_restarting(void) { return 0; }
 int32_t mjpegstreamer_get_counts(mjpegstreamer_counts_t *counts)
 {
     *counts = (mjpegstreamer_counts_t){ 0x12345678u, 0x12345678u, 0x12345678u, 0x12345678u, 0x12345678u };
