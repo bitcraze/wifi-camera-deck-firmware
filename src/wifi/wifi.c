@@ -9,12 +9,14 @@
 #include "export/export_macsw.h"
 #include "wifi_mgmr_ext.h"
 #include "wifi_mgmr.h"
+#include "fhost_api.h"
 #include "qcc74x_irq.h"
 #include "qcc743_glb.h"
 #include "rfparam_adapter.h"
 #include "qcc74x_mtimer.h"
 #include "consoleservice.h"
 #include "network.h"
+#include "wifi_channel.h"
 #include "wifi_conn.h"
 #include "wifi_internal.h"
 #include "wifi_scan.h"
@@ -293,6 +295,52 @@ int32_t wifi_get_channel(uint8_t *channel)
         *channel = ap_channel;
     } else if (wifi_mgmr_sta_channel_get(&sta_channel) == 0 && sta_channel > 0 && sta_channel <= UINT8_MAX) {
         *channel = (uint8_t)sta_channel;
+    }
+    return 0;
+}
+
+/* The channel of the station link in the SDK, zeros if it has none. */
+static wifi_channel_t station_channel(void)
+{
+    struct fhost_vif_status status = { 0 };
+    wifi_channel_t channel = { 0 };
+
+    /* Without a channel the SDK gives zeros, and 0 is also PHY_CHNL_BW_20 */
+    if (fhost_get_vif_status(MGMR_VIF_STA, &status) != 0 || status.chan.prim20_freq == 0) {
+        return channel;
+    }
+    if (status.chan.type == PHY_CHNL_BW_20) {
+        channel.width = 20;
+    } else if (status.chan.type == PHY_CHNL_BW_40) {
+        channel.width = 40;
+    } else {
+        return channel;
+    }
+    channel.center_freq = status.chan.center1_freq;
+    return channel;
+}
+
+int32_t wifi_get_channel_width(uint8_t *width_mhz, uint16_t *center_mhz)
+{
+    wifi_channel_t channel = { 0 };
+    uint8_t mode;
+    uint8_t ap_channel;
+    bool connected;
+    const int32_t err = wifi_conn_get_link(&mode, &ap_channel, &connected);
+
+    if (err != 0) {
+        return err;
+    }
+    if (connected) {
+        /* The AP of the deck is 20 MHz wide: start_ap() leaves the channel
+         * type of the SDK at 0. */
+        channel = mode == WIFI_MODE_AP ? wifi_channel_20mhz(ap_channel) : station_channel();
+    }
+    if (width_mhz != NULL) {
+        *width_mhz = channel.width;
+    }
+    if (center_mhz != NULL) {
+        *center_mhz = channel.center_freq;
     }
     return 0;
 }

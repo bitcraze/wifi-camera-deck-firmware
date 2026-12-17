@@ -48,6 +48,11 @@ add_custom_target(camera_deck_version
 add_dependencies(app camera_deck_version)
 sdk_add_include_directories(${CAMERA_DECK_VERSION_DIR})
 
+# src/wifi/wifi_scan_hook.c reads the channel width of the APs found by a scan
+# from the beacons that the WiFi library of the SDK handles.
+sdk_add_link_options(-Wl,--wrap=rxu_mgt_ind_get_rssi
+                     -Wl,--wrap=wifi_mgmr_scan_beacon_save)
+
 sdk_set_main_file(src/main.c)
 
 project(camera_deck_firmware)

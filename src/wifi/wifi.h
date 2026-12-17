@@ -79,8 +79,12 @@ int32_t wifi_get_scan_result(size_t index, uint8_t *buf, size_t size, size_t *le
 /* The signal strength of the last beacon from the access point, in dBm.
  * Non-zero return if it is not known: not a connected station. */
 int32_t wifi_get_rssi(int *rssi);
-/* The channel in use, 0 when not connected. */
+/* The channel in use, 0 when not connected. For a 40 MHz channel, its primary
+ * 20 MHz channel. */
 int32_t wifi_get_channel(uint8_t *channel);
+/* The width, 20 or 40, and the centre frequency of the whole channel in use,
+ * in MHz. 0 when not connected. Both may be NULL. */
+int32_t wifi_get_channel_width(uint8_t *width_mhz, uint16_t *center_mhz);
 /* Station: the BSSID of the AP joined. AP: its own. Zeros when not
  * connected. */
 int32_t wifi_get_bssid(uint8_t bssid[WIFI_MAC_LEN]);

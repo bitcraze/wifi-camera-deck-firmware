@@ -70,12 +70,17 @@ against its own copy of the list, `src/wifi/wifi_country.c`.
   the join had started.
 - The station keep-alive is 5 s, see [Short AP restarts](#short-ap-restarts).
 - `wifi.rssi` is the signal of the last beacon of the AP joined.
+- `wifi.channel_width` and `wifi.center_freq` are those of the channel that
+  the SDK uses for the link (`fhost_get_vif_status()`). The SDK joins a
+  40 MHz network with 40 MHz, its default (`ht40_enable`). It may change the
+  width while joined, when the AP announces another one.
 
 ## Access point
 
 - `wifi.ap_channel` must be one of the channels of `wifi.country`.
   `wifi.connect` answers `command_rejected` with the detail `AP channel not
   allowed in this country` otherwise.
+- The AP is 20 MHz wide.
 - The SDK takes the SSID of an AP as a C string: `wifi.connect` answers
   `command_rejected` for an AP SSID with a NUL byte.
 - The AP is open with an empty password, WPA2-PSK otherwise. It takes at most
@@ -182,6 +187,12 @@ before it has started, 4 (other) when it stops later.
 
 - The list keeps at most 50 APs. A scan that has not finished after 10 s is
   considered lost, and a new one may then be started.
+- The scan items of the SDK have the primary channel of an AP, but not the
+  width. The deck reads it from the HT Operation element of the beacons and
+  probe responses, see [Implementation](#implementation). An AP without this
+  element is 20 MHz wide. `channel_width` and `center_freq` are 0 if no frame
+  of the AP could be read. With more than 50 APs around, they are kept for the
+  50 strongest.
 - The deck scans worse while the Crazyflie talks over the Crazyradio, since
   both use the 2.4 GHz band: on hardware, with the radio on channel 57
   (2457 MHz) and the network on WiFi channel 8, a scan found 0 or 1 APs over
@@ -265,6 +276,16 @@ So on a marginal connection the state may go to failed for a few seconds.
   `just test-wifi`.
 - `src/wifi/wifi_scan.c`: the scan list, host tested by
   `tests/wifi/test_wifi_scan.c`.
+- `src/wifi/wifi_scan_hook.c`: takes the beacons and probe responses on their
+  way through the SDK, for the channel width. The prebuilt
+  `libqcc74x_fhost.a` gives its scan items to `wifi_mgmr_scan_beacon_save()`,
+  a function of another object, just after `rxu_mgt_ind_get_rssi()` on the
+  frame. The linker puts the deck's functions in place of both (`--wrap` in
+  `CMakeLists.txt`), and these call the originals. Check this after an SDK
+  update: if it no longer works, a scan gives a `channel_width` of 0 for
+  every AP.
+- `src/wifi/wifi_channel.c`: the width and the centre frequency of a channel,
+  host tested by `tests/wifi/test_wifi_channel.c`.
 - `src/wifi/wifi_country.c`: the country codes and their channels, host
   tested by `tests/wifi/test_wifi_country.c`.
 - `src/wifi/wifi.c`: the SDK events and the status getters. The SDK calls

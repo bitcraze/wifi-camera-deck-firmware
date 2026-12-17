@@ -19,6 +19,19 @@ static wifi_scan_list_t  s_scan_list;
 /* Tick when the running scan was started, to leave out older SDK scan items. */
 static TickType_t        s_scan_start_tick;
 
+typedef struct {
+    uint8_t        bssid[WIFI_SCAN_BSSID_LEN];
+    int8_t         rssi;
+    wifi_channel_t channel;
+} bssid_channel_t;
+
+/* Guards the channels below. Not s_scan_lock, which is held while the SDK is
+ * called: the channels are stored in an SDK task. */
+static SemaphoreHandle_t s_channels_lock;
+static StaticSemaphore_t s_channels_lock_storage;
+static bssid_channel_t   s_channels[WIFI_SCAN_MAX_APS];
+static size_t            s_channel_count;
+
 void wifi_scan_list_init(wifi_scan_list_t *list)
 {
     memset(list, 0, sizeof(*list));
@@ -38,7 +51,8 @@ int32_t wifi_scan_list_begin(wifi_scan_list_t *list, uint32_t now_ms)
 }
 
 void wifi_scan_list_add(wifi_scan_list_t *list, const uint8_t *ssid, size_t ssid_len, int8_t rssi,
-                        uint8_t channel, uint8_t auth, const uint8_t bssid[WIFI_SCAN_BSSID_LEN])
+                        uint8_t channel, uint8_t auth, const uint8_t bssid[WIFI_SCAN_BSSID_LEN],
+                        wifi_channel_t wide)
 {
     if (list->state != WIFI_SCAN_STATE_SCANNING || list->count >= WIFI_SCAN_MAX_APS) {
         return;
@@ -56,6 +70,7 @@ void wifi_scan_list_add(wifi_scan_list_t *list, const uint8_t *ssid, size_t ssid
     ap->channel = channel;
     ap->auth = auth;
     memcpy(ap->bssid, bssid, WIFI_SCAN_BSSID_LEN);
+    ap->wide = wide;
     list->count++;
 }
 
@@ -100,6 +115,9 @@ int32_t wifi_scan_list_encode(const wifi_scan_list_t *list, size_t index, uint8_
     buf[n++] = ap->auth;
     memcpy(&buf[n], ap->bssid, WIFI_SCAN_BSSID_LEN);
     n += WIFI_SCAN_BSSID_LEN;
+    buf[n++] = ap->wide.width;
+    buf[n++] = (uint8_t)(ap->wide.center_freq & 0xff);
+    buf[n++] = (uint8_t)(ap->wide.center_freq >> 8);
     *len = n;
     return 0;
 }
@@ -109,8 +127,71 @@ static uint32_t now_ms(void)
     return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
 }
 
+/* The stored channel of this BSSID, NULL if there is none. Called with
+ * s_channels_lock held. */
+static bssid_channel_t *find_channel(const uint8_t bssid[WIFI_SCAN_BSSID_LEN])
+{
+    for (size_t i = 0; i < s_channel_count; i++) {
+        if (memcmp(s_channels[i].bssid, bssid, WIFI_SCAN_BSSID_LEN) == 0) {
+            return &s_channels[i];
+        }
+    }
+    return NULL;
+}
+
+/* An entry for a new AP: a free one, else the one of the weakest AP, NULL if
+ * the new AP is not stronger. Called with s_channels_lock held. */
+static bssid_channel_t *new_channel(int8_t rssi)
+{
+    if (s_channel_count < WIFI_SCAN_MAX_APS) {
+        return &s_channels[s_channel_count++];
+    }
+    bssid_channel_t *weakest = &s_channels[0];
+    for (size_t i = 1; i < s_channel_count; i++) {
+        if (s_channels[i].rssi < weakest->rssi) {
+            weakest = &s_channels[i];
+        }
+    }
+    return rssi > weakest->rssi ? weakest : NULL;
+}
+
+void wifi_scan_store_channel(const uint8_t bssid[WIFI_SCAN_BSSID_LEN], int8_t rssi,
+                             wifi_channel_t channel)
+{
+    xSemaphoreTake(s_channels_lock, portMAX_DELAY);
+    bssid_channel_t *entry = find_channel(bssid);
+    if (entry == NULL) {
+        entry = new_channel(rssi);
+    }
+    if (entry != NULL) {
+        memcpy(entry->bssid, bssid, WIFI_SCAN_BSSID_LEN);
+        entry->rssi = rssi;
+        entry->channel = channel;
+    }
+    xSemaphoreGive(s_channels_lock);
+}
+
+static wifi_channel_t get_channel(const uint8_t bssid[WIFI_SCAN_BSSID_LEN])
+{
+    wifi_channel_t channel = { 0 };
+
+    xSemaphoreTake(s_channels_lock, portMAX_DELAY);
+    const bssid_channel_t *entry = find_channel(bssid);
+    if (entry != NULL) {
+        channel = entry->channel;
+    }
+    xSemaphoreGive(s_channels_lock);
+    return channel;
+}
+
 int32_t wifi_scan_init(void)
 {
+    s_channels_lock = xSemaphoreCreateMutexStatic(&s_channels_lock_storage);
+    if (s_channels_lock == NULL) {
+        CONSOLE_ERROR(WIFI, "Failed to create the scan channel lock");
+        return -1;
+    }
+    s_channel_count = 0;
     s_scan_lock = xSemaphoreCreateMutexStatic(&s_scan_lock_storage);
     if (s_scan_lock == NULL) {
         CONSOLE_ERROR(WIFI, "Failed to create the scan lock");
@@ -129,6 +210,9 @@ int32_t wifi_scan_start(void)
     err = wifi_scan_list_begin(&s_scan_list, now_ms());
     if (err == 0) {
         s_scan_start_tick = xTaskGetTickCount();
+        xSemaphoreTake(s_channels_lock, portMAX_DELAY);
+        s_channel_count = 0;
+        xSemaphoreGive(s_channels_lock);
         /* Active scan of all channels. The SDK rejects it while another
          * scan runs, for example the scan of an auto-reconnect join. */
         if (wifi_mgmr_sta_scan(&params) != 0) {
@@ -160,7 +244,7 @@ static void wifi_scan_add_item(void *env, void *arg, wifi_mgmr_scan_item_t *item
     }
     size_t ssid_len = item->ssid_len < 0 ? 0 : (size_t)item->ssid_len;
     wifi_scan_list_add(&s_scan_list, (const uint8_t *)item->ssid, ssid_len, item->rssi, item->channel,
-                       item->auth, item->bssid);
+                       item->auth, item->bssid, get_channel(item->bssid));
 }
 
 void wifi_scan_collect(void)

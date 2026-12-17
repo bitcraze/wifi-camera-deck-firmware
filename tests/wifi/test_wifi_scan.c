@@ -140,13 +140,15 @@ static void setup_runtime(void)
     s_fake_tick = 1000;
 }
 
+static const wifi_channel_t CHANNEL_6_WIDE = { .center_freq = 2447, .width = 40 };
+
 static const uint8_t BSSID[WIFI_SCAN_BSSID_LEN] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06 };
 
 static wifi_scan_list_t s_list;
 
 static void add_named(const char *ssid, int8_t rssi)
 {
-    wifi_scan_list_add(&s_list, (const uint8_t *)ssid, strlen(ssid), rssi, 6, 4, BSSID);
+    wifi_scan_list_add(&s_list, (const uint8_t *)ssid, strlen(ssid), rssi, 6, 4, BSSID, CHANNEL_6_WIDE);
 }
 
 static void test_init_is_idle_and_empty(void)
@@ -252,7 +254,8 @@ static void test_encode(void)
 {
     uint8_t buf[WIFI_SCAN_RESULT_MAX_BYTES];
     size_t len = 0;
-    const uint8_t expected[] = { 5, 'n', 'e', 't', '-', 'a', (uint8_t)-40, 6, 4, 1, 2, 3, 4, 5, 6 };
+    const uint8_t expected[] = { 5, 'n', 'e', 't', '-', 'a', (uint8_t)-40, 6, 4, 1, 2, 3, 4, 5, 6,
+                                 40, 0x8f, 0x09 };
 
     wifi_scan_list_init(&s_list);
     CHECK(wifi_scan_list_begin(&s_list, 0) == 0);
@@ -275,12 +278,13 @@ static void test_encode_hidden_and_longest_ssid(void)
     memset(long_ssid, 'L', sizeof(long_ssid));
     wifi_scan_list_init(&s_list);
     CHECK(wifi_scan_list_begin(&s_list, 0) == 0);
-    wifi_scan_list_add(&s_list, NULL, 0, -90, 11, 0, BSSID);
-    wifi_scan_list_add(&s_list, long_ssid, sizeof(long_ssid), -30, 1, 3, BSSID);
+    wifi_scan_list_add(&s_list, NULL, 0, -90, 11, 0, BSSID, (wifi_channel_t){ 0 });
+    wifi_scan_list_add(&s_list, long_ssid, sizeof(long_ssid), -30, 1, 3, BSSID, CHANNEL_6_WIDE);
     CHECK(wifi_scan_list_finish(&s_list));
 
     CHECK(wifi_scan_list_encode(&s_list, 0, buf, sizeof(buf), &len) == 0);
-    CHECK(len == 1 + 3 + WIFI_SCAN_BSSID_LEN);
+    CHECK(len == 1 + 3 + WIFI_SCAN_BSSID_LEN + 3);
+    CHECK(buf[10] == 0 && buf[11] == 0 && buf[12] == 0);
     CHECK(buf[0] == 0);
     CHECK((int8_t)buf[1] == -90);
     CHECK(buf[2] == 11);
@@ -323,6 +327,10 @@ static void test_runtime_scan_flow(void)
 
     fake_add_item("net-a", 5, 1200);
     fake_add_item("net-bb", 6, 1300);
+    s_fake_items[0].bssid[5] = 0;
+    /* The last frame of an AP counts. */
+    wifi_scan_store_channel(s_fake_items[1].bssid, -50, (wifi_channel_t){ .center_freq = 2462, .width = 20 });
+    wifi_scan_store_channel(s_fake_items[1].bssid, -50, (wifi_channel_t){ .center_freq = 2452, .width = 40 });
     s_fake_tick = 3000;
     wifi_scan_collect();
     CHECK(s_fake_scan_ap_all_calls == 1);
@@ -331,13 +339,18 @@ static void test_runtime_scan_flow(void)
     CHECK(scan_count() == 2);
 
     CHECK(wifi_scan_get_result(1, buf, sizeof(buf), &len) == 0);
-    CHECK(len == 1 + 6 + 3 + WIFI_SCAN_BSSID_LEN);
+    CHECK(len == 1 + 6 + 3 + WIFI_SCAN_BSSID_LEN + 3);
     CHECK(buf[0] == 6);
     CHECK(memcmp(&buf[1], "net-bb", 6) == 0);
     CHECK((int8_t)buf[7] == -55);
     CHECK(buf[8] == 11);
     CHECK(buf[9] == 3);
     CHECK(buf[10] == 0xa0 && buf[15] == 0xa5);
+    CHECK(buf[16] == 40);
+    CHECK((buf[17] | (buf[18] << 8)) == 2452);
+    /* No frame seen: not known. */
+    CHECK(wifi_scan_get_result(0, buf, sizeof(buf), &len) == 0);
+    CHECK(buf[15] == 0 && buf[16] == 0 && buf[17] == 0);
     CHECK(wifi_scan_get_result(2, buf, sizeof(buf), &len) == -ERANGE);
 }
 
@@ -414,7 +427,61 @@ static void test_runtime_collect_negative_ssid_len_is_hidden(void)
     CHECK(scan_count() == 1);
     CHECK(wifi_scan_get_result(0, buf, sizeof(buf), &len) == 0);
     CHECK(buf[0] == 0);
-    CHECK(len == 1 + 3 + WIFI_SCAN_BSSID_LEN);
+    CHECK(len == 1 + 3 + WIFI_SCAN_BSSID_LEN + 3);
+}
+
+static void test_runtime_channels_are_of_the_last_scan(void)
+{
+    uint8_t buf[WIFI_SCAN_RESULT_MAX_BYTES];
+    size_t len = 0;
+
+    setup_runtime();
+    fake_add_item("net", 3, 1000);
+    wifi_scan_store_channel(s_fake_items[0].bssid, -50, CHANNEL_6_WIDE);
+    CHECK(wifi_scan_start() == 0);
+    wifi_scan_collect();
+    CHECK(wifi_scan_get_result(0, buf, sizeof(buf), &len) == 0);
+    CHECK(len == 1 + 3 + 3 + WIFI_SCAN_BSSID_LEN + 3);
+    CHECK(buf[13] == 0 && buf[14] == 0 && buf[15] == 0);
+}
+
+/* The width in the result of an AP with this BSSID and RSSI, seen in a scan
+ * after WIFI_SCAN_MAX_APS APs from -60 dBm (the first) down, one per dB. Sets
+ * the width of the weakest of these in *weakest. */
+static uint8_t width_when_full(int8_t rssi, uint8_t *weakest)
+{
+    uint8_t bssid[WIFI_SCAN_BSSID_LEN] = { 0 };
+    uint8_t buf[WIFI_SCAN_RESULT_MAX_BYTES];
+    size_t len = 0;
+
+    setup_runtime();
+    CHECK(wifi_scan_start() == 0);
+    for (uint8_t i = 0; i < WIFI_SCAN_MAX_APS; i++) {
+        bssid[0] = i;
+        wifi_scan_store_channel(bssid, (int8_t)(-60 - i), CHANNEL_6_WIDE);
+    }
+    fake_add_item("weakest", 7, 1000);
+    memcpy(s_fake_items[0].bssid, bssid, sizeof(bssid));
+    bssid[0] = WIFI_SCAN_MAX_APS;
+    wifi_scan_store_channel(bssid, rssi, CHANNEL_6_WIDE);
+    fake_add_item("new", 3, 1000);
+    memcpy(s_fake_items[1].bssid, bssid, sizeof(bssid));
+    wifi_scan_collect();
+    CHECK(wifi_scan_get_result(0, buf, sizeof(buf), &len) == 0);
+    *weakest = buf[len - 3];
+    CHECK(wifi_scan_get_result(1, buf, sizeof(buf), &len) == 0);
+    return buf[len - 3];
+}
+
+static void test_runtime_channels_keep_the_strongest_when_full(void)
+{
+    const int8_t weakest_rssi = -60 - (WIFI_SCAN_MAX_APS - 1);
+    uint8_t weakest;
+
+    CHECK(width_when_full(weakest_rssi + 1, &weakest) == 40);
+    CHECK(weakest == 0);
+    CHECK(width_when_full(weakest_rssi, &weakest) == 0);
+    CHECK(weakest == 40);
 }
 
 static void test_runtime_collect_without_scan_is_ignored(void)
@@ -470,6 +537,8 @@ int main(void)
     test_runtime_collect_leaves_out_older_items();
     test_runtime_collect_across_tick_wrap();
     test_runtime_collect_negative_ssid_len_is_hidden();
+    test_runtime_channels_are_of_the_last_scan();
+    test_runtime_channels_keep_the_strongest_when_full();
     test_runtime_collect_without_scan_is_ignored();
     test_runtime_get_rejects_null();
 

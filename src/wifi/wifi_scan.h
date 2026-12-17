@@ -11,12 +11,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "wifi_channel.h"
+
 #define WIFI_SCAN_MAX_APS 50
 #define WIFI_SCAN_SSID_MAX_LEN 32
 #define WIFI_SCAN_BSSID_LEN 6
 
-/* ssid_len, ssid, rssi, channel, auth, bssid */
-#define WIFI_SCAN_RESULT_MAX_BYTES (1 + WIFI_SCAN_SSID_MAX_LEN + 1 + 1 + 1 + WIFI_SCAN_BSSID_LEN)
+/* ssid_len, ssid, rssi, channel, auth, bssid, channel_width, center_freq */
+#define WIFI_SCAN_RESULT_MAX_BYTES (1 + WIFI_SCAN_SSID_MAX_LEN + 1 + 1 + 1 + WIFI_SCAN_BSSID_LEN + 1 + 2)
 
 /* A scan that has not finished after this long is considered lost, and a new
  * scan may be started. */
@@ -36,6 +38,7 @@ typedef struct {
     uint8_t channel;
     uint8_t auth;
     uint8_t bssid[WIFI_SCAN_BSSID_LEN];
+    wifi_channel_t wide;  // the whole channel, zeros if not known
 } wifi_scan_ap_t;
 
 typedef struct {
@@ -65,9 +68,13 @@ int32_t wifi_scan_list_begin(wifi_scan_list_t *list, uint32_t now_ms);
  *
  * Ignored when the list is not scanning, or full. An SSID longer than
  * WIFI_SCAN_SSID_MAX_LEN is cut.
+ *
+ * @param channel The primary channel.
+ * @param wide    The whole channel, zeros if not known.
  */
 void wifi_scan_list_add(wifi_scan_list_t *list, const uint8_t *ssid, size_t ssid_len, int8_t rssi,
-                        uint8_t channel, uint8_t auth, const uint8_t bssid[WIFI_SCAN_BSSID_LEN]);
+                        uint8_t channel, uint8_t auth, const uint8_t bssid[WIFI_SCAN_BSSID_LEN],
+                        wifi_channel_t wide);
 
 /**
  * @brief Set a scanning list to done. Ignored when the list is not scanning.
@@ -88,7 +95,7 @@ bool wifi_scan_list_fail(wifi_scan_list_t *list);
  * @brief Encode one AP of a done list.
  *
  * The encoding is ssid_len:u8, ssid:ssid_len bytes, rssi:i8, channel:u8,
- * auth:u8, bssid:6 bytes.
+ * auth:u8, bssid:6 bytes, channel_width:u8, center_freq:u16 little endian.
  *
  * @param index Index of the AP, below the count of the list.
  * @param buf   Out: the encoded AP.
@@ -116,6 +123,16 @@ int32_t wifi_scan_init(void);
  *         start, for example during the scan of a join.
  */
 int32_t wifi_scan_start(void);
+
+/**
+ * @brief Keep the channel that the AP with this BSSID announces, for
+ * wifi_scan_collect(): the scan items of the SDK only have the primary
+ * channel. Called in an SDK task for each beacon and probe response, see
+ * wifi_scan_hook.c. Emptied by wifi_scan_start(). Keeps the WIFI_SCAN_MAX_APS
+ * strongest APs.
+ */
+void wifi_scan_store_channel(const uint8_t bssid[WIFI_SCAN_BSSID_LEN], int8_t rssi,
+                             wifi_channel_t channel);
 
 /**
  * @brief Collect the APs of a finished scan and set the list to done.

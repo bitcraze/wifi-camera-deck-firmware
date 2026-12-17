@@ -237,6 +237,18 @@ static uint8_t get_channel(const void *ctx, apiservice_value_t *out)
     return wifi_get_channel(&out->u8) == 0 ? 0 : APISERVICE_ERROR_INTERNAL_ERROR;
 }
 
+static uint8_t get_channel_width(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return wifi_get_channel_width(&out->u8, NULL) == 0 ? 0 : APISERVICE_ERROR_INTERNAL_ERROR;
+}
+
+static uint8_t get_center_freq(const void *ctx, apiservice_value_t *out)
+{
+    (void)ctx;
+    return wifi_get_channel_width(NULL, &out->u16) == 0 ? 0 : APISERVICE_ERROR_INTERNAL_ERROR;
+}
+
 static uint8_t get_bssid(const void *ctx, apiservice_value_t *out)
 {
     /* Static: the handler copies the bytes after this function returns. */
@@ -281,6 +293,8 @@ APISERVICE_STATE_FN("wifi.state", APISERVICE_VALUE_TYPE_U8, get_state, NULL);
 APISERVICE_STATE_FN("wifi.fail_reason", APISERVICE_VALUE_TYPE_U8, get_fail_reason, NULL);
 APISERVICE_STATE_FN("wifi.rssi", APISERVICE_VALUE_TYPE_I8, get_rssi, NULL);
 APISERVICE_STATE_FN("wifi.channel", APISERVICE_VALUE_TYPE_U8, get_channel, NULL);
+APISERVICE_STATE_FN("wifi.channel_width", APISERVICE_VALUE_TYPE_U8, get_channel_width, NULL);
+APISERVICE_STATE_FN("wifi.center_freq", APISERVICE_VALUE_TYPE_U16, get_center_freq, NULL);
 APISERVICE_STATE_FN("wifi.bssid", APISERVICE_VALUE_TYPE_BYTES, get_bssid, NULL);
 APISERVICE_STATE_FN("wifi.mac", APISERVICE_VALUE_TYPE_BYTES, get_mac, NULL);
 APISERVICE_STATE_FN("wifi.ap_clients", APISERVICE_VALUE_TYPE_U8, get_ap_clients, NULL);
