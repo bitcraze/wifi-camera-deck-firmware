@@ -86,9 +86,22 @@ static void apply_orange(bool orange_on)
     applied_orange = orange_on;
 }
 
+static void run_startup_sequence(void)
+{
+    for (uint32_t step = 0u; step < LED_CORE_STARTUP_SEQUENCE_STEP_COUNT; step++) {
+        led_core_output_t output = led_core_startup_sequence_output(step);
+
+        apply_red_green(output.red_green);
+        apply_orange(output.orange_on);
+        vTaskDelay(pdMS_TO_TICKS(LED_CORE_STARTUP_SEQUENCE_STEP_MS));
+    }
+}
+
 static void led_task(void *context)
 {
     (void)context;
+
+    run_startup_sequence();
 
     while (1) {
         led_core_snapshot_t snapshot;

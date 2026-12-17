@@ -80,6 +80,22 @@ static void test_init_turns_both_leds_off(void)
     assert(led_core_next_transition_delay_ms(&core, 0u) == UINT32_MAX);
 }
 
+static void test_startup_sequence(void)
+{
+    assert(LED_CORE_STARTUP_SEQUENCE_STEP_COUNT == 4u);
+    assert(LED_CORE_STARTUP_SEQUENCE_STEP_MS == 500u);
+
+    /* Green, orange, red, each on its own, then all off. */
+    assert_output(led_core_startup_sequence_output(0u), LED_CORE_GREEN, false);
+    assert_output(led_core_startup_sequence_output(1u), LED_CORE_RED_GREEN_OFF, true);
+    assert_output(led_core_startup_sequence_output(2u), LED_CORE_RED, false);
+    assert_output(led_core_startup_sequence_output(3u), LED_CORE_RED_GREEN_OFF, false);
+
+    /* All off past the last step. */
+    assert_output(led_core_startup_sequence_output(4u), LED_CORE_RED_GREEN_OFF, false);
+    assert_output(led_core_startup_sequence_output(UINT32_MAX), LED_CORE_RED_GREEN_OFF, false);
+}
+
 static void test_system_init_failure_pattern(void)
 {
     led_core_t core;
@@ -281,6 +297,7 @@ static void test_next_transition_with_separate_on_and_off_times(void)
 int main(void)
 {
     test_init_turns_both_leds_off();
+    test_startup_sequence();
     test_system_init_failure_pattern();
     test_orange_shows_wifi_state();
     test_red_green_shows_system_state();

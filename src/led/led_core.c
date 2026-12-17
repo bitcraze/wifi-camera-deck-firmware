@@ -96,6 +96,22 @@ static const led_core_pattern_t *orange_pattern(const led_core_snapshot_t *snaps
     }
 }
 
+led_core_output_t led_core_startup_sequence_output(uint32_t step)
+{
+    static const led_core_output_t sequence[LED_CORE_STARTUP_SEQUENCE_STEP_COUNT] = {
+        { LED_CORE_GREEN, false },
+        { LED_CORE_RED_GREEN_OFF, true },
+        { LED_CORE_RED, false },
+        { LED_CORE_RED_GREEN_OFF, false },
+    };
+    const led_core_output_t all_off = { LED_CORE_RED_GREEN_OFF, false };
+
+    if (step >= LED_CORE_STARTUP_SEQUENCE_STEP_COUNT) {
+        return all_off;
+    }
+    return sequence[step];
+}
+
 void led_core_init(led_core_t *core)
 {
     if (core == NULL) {

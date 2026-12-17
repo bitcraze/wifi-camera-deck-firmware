@@ -56,6 +56,15 @@ typedef struct {
     led_core_pattern_t orange;
 } led_core_t;
 
+/* The startup sequence: green, orange, red, each on its own, then all off, so
+ * that a user can check that all LEDs emit light. Each step lasts
+ * LED_CORE_STARTUP_SEQUENCE_STEP_MS. */
+#define LED_CORE_STARTUP_SEQUENCE_STEP_COUNT 4u
+#define LED_CORE_STARTUP_SEQUENCE_STEP_MS    500u
+
+/* The output of a step of the startup sequence; all off past the last step. */
+led_core_output_t led_core_startup_sequence_output(uint32_t step);
+
 /* Both LEDs off. */
 void led_core_init(led_core_t *core);
 /* Sets the pattern of each LED from the snapshot. */

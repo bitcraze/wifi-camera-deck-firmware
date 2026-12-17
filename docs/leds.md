@@ -13,29 +13,48 @@ cycle are in phase on both LEDs.
 
 ## Startup
 
-There is no startup sequence. The LEDs are off during init, which takes about
-1 s, because no task runs and interrupts are masked until the scheduler starts.
+When the LED module is initialized, green and orange are turned on solid. They
+show that the deck has power and is initializing.
 
-Before the scheduler starts, `main()` tells the LED module whether all
-modules initialized successfully, with `led_set_system_init_result()`. From
-the first run of the LED task:
+When the scheduler starts, the LED task runs the startup sequence, which shows
+that all LEDs emit light:
 
-- **All modules initialized**: the LEDs show the states below.
-- **A module failed to initialize**: the LEDs show the system init failure
-  pattern, and keep showing it until the deck is restarted. The console tells
-  which module failed.
+| Step | Duration | LEDs |
+|---|---|---|
+| 1 | 500 ms | Green |
+| 2 | 500 ms | Orange |
+| 3 | 500 ms | Red |
+| 4 | 500 ms | All off |
+
+The sequence does not block.
+
+After the startup sequence, the LEDs either show according to "System init
+failed" or "Normal operation".
+
+## System init failed
+
+If system init failed, the LEDs show the system init failure pattern, and keep
+showing it until the deck is restarted. The console tells which module failed.
 
 The system init failure pattern is red blinking, 250 ms on and 250 ms off,
-with orange off. No other state blinks red.
+with orange off. No other state blinks red. A failed init does not skip the
+startup sequence, so the failure pattern starts 2 s after the scheduler.
 
 The system init failure pattern covers only failures during initialization.
 Problems found while running are shown by the normal states below and reported
 on the console.
 
-If the LED module itself fails to initialize, the LEDs show nothing; the
-failure is only reported on the console.
+If the LED module itself fails to initialize, the failure is only reported on
+the console. The LEDs stay off if the GPIO device is not found, and stay green
+and orange if the LED task could not be created.
 
-## Orange: WiFi
+
+## Normal operation
+
+If system init succeeds, normal operation starts. The LEDs show status
+according to the following sub-sections.
+
+### Orange: WiFi
 
 | WiFi state | Orange |
 |---|---|
@@ -50,10 +69,7 @@ mode with a static or server address the network is up as soon as the AP is.
 Orange blinks while the deck tries to join, and shows idle only when no link
 is active.
 
-A wrong password is shown as failed: orange blinks and red/green is red. The reason is reported on the console
-and in `wifi.fail_reason`, see [Fail reasons](wifi.md#fail-reasons).
-
-## Red/green: system
+### Red/green: system
 
 The first matching row applies:
 
