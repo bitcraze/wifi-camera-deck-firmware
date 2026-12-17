@@ -113,7 +113,7 @@ static void test_table_has_one_entry_per_registration_with_no_gaps(void)
                                   (const char *)g_apiservice_state_start);
 
     /* 16 registrations of the hand-written table,
-     * meta.schema_module_count and the 4 zz. registrations, which sort
+     * meta.contract_count and the 4 zz. registrations, which sort
      * last. */
     TEST_ASSERT_EQ_INT(21u, table_count());
     TEST_ASSERT_EQ_INT(21u * sizeof(apiservice_state_entry_t), bytes);
@@ -158,7 +158,7 @@ static void test_cmd_table_has_one_entry_per_registration_with_no_gaps(void)
     const size_t bytes = (size_t)((const char *)g_apiservice_cmd_end -
                                   (const char *)g_apiservice_cmd_start);
 
-    /* 7 registrations here and meta.schema_module. */
+    /* 7 registrations here and meta.contract. */
     TEST_ASSERT_EQ_INT(8u, cmd_table_count());
     TEST_ASSERT_EQ_INT(8u * sizeof(apiservice_cmd_entry_t), bytes);
     TEST_ASSERT_EQ_INT(apiservice_test_cmd_table_count, cmd_table_count());
@@ -404,9 +404,9 @@ static void test_apiservice_state_fn(void)
     TEST_ASSERT_TRUE(entry->set_fn == NULL);
     TEST_ASSERT_TRUE(entry->ctx == NULL);
 
-    entry = find("meta.schema_module_count");
+    entry = find("meta.contract_count");
     TEST_ASSERT_EQ_INT(APISERVICE_VALUE_TYPE_U8, entry->type);
-    TEST_ASSERT_TRUE(entry->get_fn == apiservice_get_meta_schema_module_count);
+    TEST_ASSERT_TRUE(entry->get_fn == apiservice_get_meta_contract_count);
     TEST_ASSERT_TRUE(entry->set_fn == NULL);
     TEST_ASSERT_TRUE(entry->ctx == NULL);
 }
@@ -541,15 +541,14 @@ static void test_get_and_set_through_the_handler(void)
         APISERVICE_OP_GET, 0x03, 0x0d,
         't', 'e', 's', 't', '.', 'u', '8', '_', 'r', 'a', 'n', 'g', 'e',
     };
-    const uint8_t get_module_count[] = {
-        APISERVICE_OP_GET, 0x04, 0x18,
-        'm', 'e', 't', 'a', '.', 's', 'c', 'h', 'e', 'm', 'a',
-        '_', 'm', 'o', 'd', 'u', 'l', 'e', '_', 'c', 'o', 'u', 'n', 't',
+    const uint8_t get_contract_count[] = {
+        APISERVICE_OP_GET, 0x04, 0x13,
+        'm', 'e', 't', 'a', '.', 'c', 'o', 'n', 't', 'r', 'a', 'c', 't',
+        '_', 'c', 'o', 'u', 'n', 't',
     };
-    const uint8_t cmd_module[] = {
-        APISERVICE_OP_CMD, 0x05, 0x12,
-        'm', 'e', 't', 'a', '.', 's', 'c', 'h', 'e', 'm', 'a',
-        '_', 'm', 'o', 'd', 'u', 'l', 'e',
+    const uint8_t cmd_contract[] = {
+        APISERVICE_OP_CMD, 0x05, 0x0d,
+        'm', 'e', 't', 'a', '.', 'c', 'o', 'n', 't', 'r', 'a', 'c', 't',
         APISERVICE_VALUE_TYPE_U8, 0x01, 0x01,
     };
 
@@ -566,12 +565,12 @@ static void test_get_and_set_through_the_handler(void)
                     (const uint8_t[]){ APISERVICE_OP_VALUE, 0x03,
                                        APISERVICE_VALUE_TYPE_U8, 0x01, 64 },
                     5u);
-    assert_response(get_module_count, sizeof(get_module_count),
+    assert_response(get_contract_count, sizeof(get_contract_count),
                     (const uint8_t[]){ APISERVICE_OP_VALUE, 0x04,
                                        APISERVICE_VALUE_TYPE_U8, 0x01, 2u },
                     5u);
     /* The contract entry table of the linker, sorted by namespace. */
-    assert_response(cmd_module, sizeof(cmd_module),
+    assert_response(cmd_contract, sizeof(cmd_contract),
                     (const uint8_t[]){ APISERVICE_OP_VALUE, 0x05,
                                        APISERVICE_VALUE_TYPE_BYTES, 22u,
                                        4u, 't', 'e', 's', 't',

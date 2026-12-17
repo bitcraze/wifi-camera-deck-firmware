@@ -362,7 +362,7 @@ uint8_t apiservice_set_bytes(void *ctx, const apiservice_value_t *in);
 #define APISERVICE_CONTRACT_ENTRY_(ns_, id_, major_, minor_, flags_, n_)         \
     APISERVICE_CONTRACT_ENTRY__(ns_, id_, major_, minor_, flags_, n_)
 
-/* An entry of meta.schema_module is namespace_len, namespace, id_len, id,
+/* An entry of meta.contract is namespace_len, namespace, id_len, id,
  * major, minor and flags, in one VALUE response: 4 bytes of header and a
  * bytes value. */
 #define APISERVICE_CONTRACT_ENTRY__(ns_, id_, major_, minor_, flags_, n_)        \

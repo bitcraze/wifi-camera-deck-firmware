@@ -7,9 +7,9 @@ functions that a path refers to.
 This document decides the implementation of the files in
 [src/apiservice/](../../src/apiservice/). Make sure code and document are in sync.
 
-Each contract (Schema Module) that the deck implements is declared next to
-its paths with `APISERVICE_CONTRACT`, and listed to the client by
-`meta.schema_module_count` and `meta.schema_module`, see
+Each [contract](common/apiservice.md#contracts) that the deck implements is
+declared next to its paths with `APISERVICE_CONTRACT`, and listed to the
+client by `meta.contract_count` and `meta.contract`, see
 [Contract entries](#contract-entries).
 
 The deck sends `NOTIFY` messages, see [Notification design](#notification-design).
@@ -154,8 +154,8 @@ The units of [src/apiservice/](../../src/apiservice/):
 | `apiservice_protocol` | Header only. The operation codes and error codes of the [API Service protocol](common/apiservice.md), which is their source of truth. |
 | `apiservice_value` | The value type codes, `apiservice_value_t` and [value encoding and decoding](#value-encoding-and-decoding). |
 | `apiservice_entry` | Header only. The signatures of the get, set and command functions (`apiservice_get_fn_t`, `apiservice_set_fn_t` and `apiservice_cmd_fn_t`), `APISERVICE_CMD_NONE`, `apiservice_state_entry_t`, `apiservice_cmd_entry_t` and `apiservice_contract_entry_t`, see [State entries](#state-entries), [Command entries](#command-entries) and [Contract entries](#contract-entries). The registration macros, the registry and the handlers all use the entries, so they have a header of their own. |
-| `apiservice_registry` | The registry: `apiservice_init_registry()`, `apiservice_find_state_entry()` and `apiservice_find_cmd_entry()`, and for the notification flags `apiservice_state_entry_count()`, `apiservice_state_entry_at()` and `apiservice_state_entry_index()`, which map between a state entry and its index in the state entry table, and for `meta.schema_module` `apiservice_contract_entry_count()` and `apiservice_contract_entry_at()`. The header is shared by the files of the component and the host tests. |
-| `apiservice_meta` | The `meta.schema_module_count` state and the `meta.schema_module` command, which list the contract entry table, see [The `meta` entries](#the-meta-entries). The header is shared with the host tests. |
+| `apiservice_registry` | The registry: `apiservice_init_registry()`, `apiservice_find_state_entry()` and `apiservice_find_cmd_entry()`, and for the notification flags `apiservice_state_entry_count()`, `apiservice_state_entry_at()` and `apiservice_state_entry_index()`, which map between a state entry and its index in the state entry table, and for `meta.contract` `apiservice_contract_entry_count()` and `apiservice_contract_entry_at()`. The header is shared by the files of the component and the host tests. |
+| `apiservice_meta` | The `meta.contract_count` state and the `meta.contract` command, which list the contract entry table, see [The `meta` entries](#the-meta-entries). The header is shared with the host tests. |
 | `apiservice_notify` | The [notification](#notification-design) flags: `apiservice_notify_set()`, which `apiservice_notify()` in `apiservice.c` calls, and the functions the API Service task uses to take a flag and build the `NOTIFY` message: `apiservice_notify_reset()`, `apiservice_notify_take()`, `apiservice_notify_restore()` and `apiservice_notify_build()`, and the counters `apiservice_notify_get_ignored()` and `apiservice_notify_get_dropped()`. The header is shared by `apiservice.c` and the host tests. The unit does not include `apiservice.h` and calls nothing in `apiservice`. |
 | `apiservice_error` | The [error detail](#error-detail) of the current request: `apiservice_error_detail_vset()`, which `apiservice_error_detail()` in `apiservice.c` calls, and the functions the handlers use to clear, read and cut it. It does not include `apiservice.h`. |
 
@@ -279,7 +279,7 @@ flowchart LR
     OWN -.->|"APISERVICE_CONTRACT"| TABLE
 
     CS -.->|"get_fn, set_fn<br/>(APISERVICE_STATE_FN)<br/>cmd_fn (APISERVICE_CMD)"| OWN
-    CS -.->|"get_fn, cmd_fn<br/>(meta.schema_module_count,<br/>meta.schema_module)"| META
+    CS -.->|"get_fn, cmd_fn<br/>(meta.contract_count,<br/>meta.contract)"| META
     NOTIFY -.->|"get_fn<br/>(for the NOTIFY value)"| OWN
     CS -.->|"get_fn, set_fn (APISERVICE_VAR, APISERVICE_RANGE):<br/>reads and writes the variable through ctx"| OWN
 ```
@@ -1112,9 +1112,9 @@ written out in the struct:
 `meta.*` paths are registered like any other path, backed by functions, in
 `apiservice_meta.c`. They list the [contract entry table](#contract-entries):
 
-- `meta.schema_module_count` is a read-only state of type `U8`, registered
+- `meta.contract_count` is a read-only state of type `U8`, registered
   with `APISERVICE_STATE_FN`. It returns the number of contract entries.
-- `meta.schema_module` is a command with a `U8` argument, the index, and a
+- `meta.contract` is a command with a `U8` argument, the index, and a
   `BYTES` result, registered with `APISERVICE_CMD`. It returns the entry at
   the index in the format of the protocol: `namespace_len`, `namespace`,
   `contract_id_len`, `contract_id`, `major`, `minor`, `flags`. An index out
@@ -1122,7 +1122,7 @@ written out in the struct:
   `index out of range`. The entry is built in a static buffer, since the
   handler copies the bytes after the function returns.
 
-The Crazyflie firmware reads `meta.schema_module_count`, then every entry, as
+The Crazyflie firmware reads `meta.contract_count`, then every entry, as
 its probe of the API Service after binding it.
 
 ### Command entries
@@ -1626,7 +1626,7 @@ command entry table.
 
 ### Contract entries
 
-A contract (Schema Module in the [API Service protocol](common/apiservice.md#schema-modules))
+A contract, as defined in the [API Service protocol](common/apiservice.md#contracts),
 is declared once, in the file of its paths, with `APISERVICE_CONTRACT`:
 
 ```c
@@ -1656,7 +1656,7 @@ The contract entry table is built like the [command entry table](#command-entry-
 | Section of one object | `.apiservice_contract.<namespace>/<contract ID>` |
 | Linker symbols | `g_apiservice_contract_start`, `g_apiservice_contract_end` |
 | Lookup | `apiservice_contract_entry_count()`, `apiservice_contract_entry_at()` |
-| Used by | `meta.schema_module_count`, `meta.schema_module` |
+| Used by | `meta.contract_count`, `meta.contract` |
 
 ```c
 typedef struct {

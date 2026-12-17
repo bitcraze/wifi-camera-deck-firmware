@@ -354,10 +354,10 @@ static void test_console_event_work_is_bounded(void)
 
 static const uint8_t k_apiservice_request[] = {
     APISERVICE_OP_GET, 0x2a, 0x13,
-    'm','e','t','a','.','s','c','h','e','m','a','_','m','o','d','u','l','e','s',
+    'm','e','t','a','.','c','o','n','t','r','a','c','t','_','c','o','u','n','t',
 };
 static const uint8_t k_apiservice_response[] = {
-    APISERVICE_OP_VALUE, 0x2a, APISERVICE_VALUE_TYPE_BYTES, 0x01, 0x00,
+    APISERVICE_OP_VALUE, 0x2a, APISERVICE_VALUE_TYPE_U8, 0x01, 0x00,
 };
 
 static void send_apiservice_request(uartlink_initiator_fixture_t *fixture,

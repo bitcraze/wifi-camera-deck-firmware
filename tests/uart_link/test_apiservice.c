@@ -47,11 +47,11 @@ static void test_protocol_constants_match_wire_values(void) {
     TEST_ASSERT_EQ_INT(1u, APISERVICE_RX_CREDIT);
 }
 
-static void test_get_schema_module_count_returns_u8_value(void) {
+static void test_get_contract_count_returns_u8_value(void) {
     const uint8_t request[] = {
-        APISERVICE_OP_GET, 0x2a, 0x18,
-        'm', 'e', 't', 'a', '.', 's', 'c', 'h', 'e', 'm', 'a',
-        '_', 'm', 'o', 'd', 'u', 'l', 'e', '_', 'c', 'o', 'u', 'n', 't',
+        APISERVICE_OP_GET, 0x2a, 0x13,
+        'm', 'e', 't', 'a', '.', 'c', 'o', 'n', 't', 'r', 'a', 'c', 't',
+        '_', 'c', 'o', 'u', 'n', 't',
     };
     const uint8_t expected[] = {
         APISERVICE_OP_VALUE, 0x2a, APISERVICE_VALUE_TYPE_U8, 0x01,
@@ -83,7 +83,7 @@ static void test_get_upper_case_path_is_valid_path_syntax(void) {
     assert_apiservice_response(request, sizeof(request), expected, sizeof(expected));
 }
 
-static void test_set_path_returns_unknown_path_error_without_apiservice_schema(void) {
+static void test_set_path_returns_unknown_path_error_without_apiservice_contract(void) {
     const uint8_t request[] = {
         APISERVICE_OP_SET, 0x12, 0x09, 'a', 'p', 'p', '.', 's', 't', 'a', 't', 'e',
         0x01, 0x01, 0x01,
@@ -253,7 +253,7 @@ static void test_no_table_answers_unknown_path(void) {
     const uint8_t one = 1u;
     uint8_t request[64];
 
-    expect_get_error(0x01, "meta.schema_module_count",
+    expect_get_error(0x01, "meta.contract_count",
                      APISERVICE_ERROR_UNKNOWN_PATH);
     expect_get_error(0x02, "test.u8_rw", APISERVICE_ERROR_UNKNOWN_PATH);
     expect_set_error(0x03, "test.u8_rw", APISERVICE_VALUE_TYPE_U8, &one, 1u,
@@ -499,7 +499,7 @@ static void test_set_read_only_path_is_not_supported(void) {
     expect_set_error(0x58, "test.u8_r", APISERVICE_VALUE_TYPE_U16,
                      (const uint8_t[]){ 99, 0 }, 2u,
                      APISERVICE_ERROR_OPERATION_NOT_SUPPORTED);
-    expect_set_error(0x59, "meta.schema_module_count", APISERVICE_VALUE_TYPE_U8,
+    expect_set_error(0x59, "meta.contract_count", APISERVICE_VALUE_TYPE_U8,
                      (const uint8_t[]){ 0 }, 1u,
                      APISERVICE_ERROR_OPERATION_NOT_SUPPORTED);
 }
@@ -1812,9 +1812,9 @@ static void test_error_detail_with_invalid_utf8_is_empty(void) {
     apiservice_error_detail_end();
 }
 
-/* meta.schema_module lists the contract entry table by index: namespace,
+/* meta.contract lists the contract entry table by index: namespace,
  * ID, version and flags. */
-static void test_meta_schema_module_lists_the_contracts(void) {
+static void test_meta_contract_lists_the_contracts(void) {
     uint8_t request[64];
     uint8_t index = 0u;
     static const uint8_t debug_entry[] = {
@@ -1832,7 +1832,7 @@ static void test_meta_schema_module_lists_the_contracts(void) {
 
     memcpy(&expected[4], debug_entry, sizeof(debug_entry));
     assert_apiservice_response(
-        request, make_cmd_arg(request, 0x61, "meta.schema_module",
+        request, make_cmd_arg(request, 0x61, "meta.contract",
                               APISERVICE_VALUE_TYPE_U8, &index, 1u),
         expected, (uint16_t)(4u + sizeof(debug_entry)));
 
@@ -1841,17 +1841,17 @@ static void test_meta_schema_module_lists_the_contracts(void) {
     expected[3] = sizeof(test_entry);
     memcpy(&expected[4], test_entry, sizeof(test_entry));
     assert_apiservice_response(
-        request, make_cmd_arg(request, 0x62, "meta.schema_module",
+        request, make_cmd_arg(request, 0x62, "meta.contract",
                               APISERVICE_VALUE_TYPE_U8, &index, 1u),
         expected, (uint16_t)(4u + sizeof(test_entry)));
 
     /* Past the end, and with the wrong argument type. */
     index = 2u;
     expect_error_detail(request,
-                        make_cmd_arg(request, 0x63, "meta.schema_module",
+                        make_cmd_arg(request, 0x63, "meta.contract",
                                      APISERVICE_VALUE_TYPE_U8, &index, 1u),
                         APISERVICE_ERROR_INVALID_VALUE, "index out of range");
-    expect_error_detail(request, make_cmd(request, 0x64, "meta.schema_module"),
+    expect_error_detail(request, make_cmd(request, 0x64, "meta.contract"),
                         APISERVICE_ERROR_UNSUPPORTED_VALUE_TYPE,
                         "expected u8, got none");
 }
@@ -1864,10 +1864,10 @@ static void test_meta_without_contracts(void) {
     apiservice_init_registry(apiservice_test_table, apiservice_test_table_count,
                              apiservice_test_cmd_table,
                              apiservice_test_cmd_table_count, NULL, 5u);
-    expect_get_value(0x65, "meta.schema_module_count", APISERVICE_VALUE_TYPE_U8,
+    expect_get_value(0x65, "meta.contract_count", APISERVICE_VALUE_TYPE_U8,
                      &zero, 1u);
     expect_error_detail(request,
-                        make_cmd_arg(request, 0x66, "meta.schema_module",
+                        make_cmd_arg(request, 0x66, "meta.contract",
                                      APISERVICE_VALUE_TYPE_U8, &zero, 1u),
                         APISERVICE_ERROR_INVALID_VALUE, "index out of range");
     apiservice_test_use_table();
@@ -1879,12 +1879,12 @@ int main(void) {
 
     apiservice_test_use_table();
     test_protocol_constants_match_wire_values();
-    test_get_schema_module_count_returns_u8_value();
-    test_meta_schema_module_lists_the_contracts();
+    test_get_contract_count_returns_u8_value();
+    test_meta_contract_lists_the_contracts();
     test_meta_without_contracts();
     test_get_unknown_path_returns_unknown_path_error();
     test_get_upper_case_path_is_valid_path_syntax();
-    test_set_path_returns_unknown_path_error_without_apiservice_schema();
+    test_set_path_returns_unknown_path_error_without_apiservice_contract();
     test_unknown_it_operation_returns_unknown_operation_error();
     test_malformed_path_with_request_id_returns_malformed_error();
     test_too_short_message_has_no_response();

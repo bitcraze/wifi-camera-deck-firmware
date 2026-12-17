@@ -27,11 +27,11 @@ UART bytes
 - [UART binding](common/uart-binding.md): UART preconditions, byte envelope,
   packet encoding, CRC, parsing, and resynchronization.
 - [API Service](common/apiservice.md): reusable machine-readable
-  configuration, status, commands, metadata, and schema module contract.
+  configuration, status, commands, metadata, and contracts.
 - [Console Service](common/console-service.md): reusable human-readable
   development console/log stream contract.
 
-Future Camera Deck-specific schema modules and routed services, such as CPX,
+Future Camera Deck-specific contracts and routed services, such as CPX,
 CRTP, or another protocol over the Common Link, should get their own documents
 at this level unless they are reusable across products.
 

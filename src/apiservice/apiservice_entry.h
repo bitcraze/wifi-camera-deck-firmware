@@ -46,9 +46,8 @@ typedef struct {
     apiservice_cmd_fn_t cmd_fn;
 } apiservice_cmd_entry_t;
 
-/* The contract (Schema Module) that the paths under the namespace ns
- * implement: the paths whose first segment is ns. meta.schema_module lists
- * it. */
+/* The contract that the paths under the namespace ns implement: the paths
+ * whose first segment is ns. meta.contract lists it. */
 typedef struct {
     const char *ns;
     size_t ns_len;

@@ -55,7 +55,7 @@ static bool is_segment_body(uint8_t ch)
  *
  * The encoding is one length byte followed by that many path bytes. The
  * path must be one or more dot-separated segments, each starting with
- * [A-Za-z0-9] and continuing with [A-Za-z0-9_] (e.g. "meta.schema_module_count").
+ * [A-Za-z0-9] and continuing with [A-Za-z0-9_] (e.g. "meta.contract_count").
  *
  * @param message     Buffer holding the encoded message.
  * @param message_len Total length of message in bytes.

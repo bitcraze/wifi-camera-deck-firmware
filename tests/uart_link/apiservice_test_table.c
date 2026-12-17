@@ -226,8 +226,8 @@ uint8_t apiservice_test_cmd_u8_r(const apiservice_value_t *arg,
 const apiservice_state_entry_t apiservice_test_table[] = {
     ENTRY("debug.dbg_var", APISERVICE_VALUE_TYPE_U8,
           apiservice_get_var_u8, apiservice_set_var_u8, &dbg_var),
-    ENTRY("meta.schema_module_count", APISERVICE_VALUE_TYPE_U8,
-          apiservice_get_meta_schema_module_count, NULL, NULL),
+    ENTRY("meta.contract_count", APISERVICE_VALUE_TYPE_U8,
+          apiservice_get_meta_contract_count, NULL, NULL),
     ENTRY("test.bool_rw", APISERVICE_VALUE_TYPE_BOOL,
           apiservice_get_var_bool, apiservice_set_var_bool,
           &apiservice_test_bool_rw),
@@ -279,8 +279,8 @@ const size_t apiservice_test_table_count =
 /* Sorted by path, like the table that the linker builds. test.u8_r is also
  * in the state entry table. */
 const apiservice_cmd_entry_t apiservice_test_cmd_table[] = {
-    CMD_ENTRY("meta.schema_module", APISERVICE_VALUE_TYPE_U8,
-              APISERVICE_VALUE_TYPE_BYTES, apiservice_cmd_meta_schema_module),
+    CMD_ENTRY("meta.contract", APISERVICE_VALUE_TYPE_U8,
+              APISERVICE_VALUE_TYPE_BYTES, apiservice_cmd_meta_contract),
     CMD_ENTRY("test.cmd_echo", APISERVICE_VALUE_TYPE_BYTES,
               APISERVICE_VALUE_TYPE_BYTES, apiservice_test_cmd_echo),
     CMD_ENTRY("test.cmd_none", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE,

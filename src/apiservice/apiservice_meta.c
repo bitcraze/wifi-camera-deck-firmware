@@ -7,8 +7,8 @@
 
 #include <string.h>
 
-uint8_t apiservice_get_meta_schema_module_count(const void *ctx,
-                                                apiservice_value_t *out)
+uint8_t apiservice_get_meta_contract_count(const void *ctx,
+                                           apiservice_value_t *out)
 {
     (void)ctx;
     /* More than 255 contracts cannot be listed. No device comes close. */
@@ -17,8 +17,8 @@ uint8_t apiservice_get_meta_schema_module_count(const void *ctx,
     return 0;
 }
 
-uint8_t apiservice_cmd_meta_schema_module(const apiservice_value_t *arg,
-                                          apiservice_value_t *out)
+uint8_t apiservice_cmd_meta_contract(const apiservice_value_t *arg,
+                                     apiservice_value_t *out)
 {
     /* Static: the handler copies the bytes after this function returns.
      * APISERVICE_CONTRACT checks that an entry fits. */
@@ -48,7 +48,7 @@ uint8_t apiservice_cmd_meta_schema_module(const apiservice_value_t *arg,
     return 0;
 }
 
-APISERVICE_STATE_FN("meta.schema_module_count", APISERVICE_VALUE_TYPE_U8,
-                    apiservice_get_meta_schema_module_count, NULL);
-APISERVICE_CMD("meta.schema_module", APISERVICE_VALUE_TYPE_U8,
-               APISERVICE_VALUE_TYPE_BYTES, apiservice_cmd_meta_schema_module);
+APISERVICE_STATE_FN("meta.contract_count", APISERVICE_VALUE_TYPE_U8,
+                    apiservice_get_meta_contract_count, NULL);
+APISERVICE_CMD("meta.contract", APISERVICE_VALUE_TYPE_U8,
+               APISERVICE_VALUE_TYPE_BYTES, apiservice_cmd_meta_contract);

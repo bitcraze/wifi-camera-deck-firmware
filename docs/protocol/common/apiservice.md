@@ -20,10 +20,10 @@ handle for the Active session. Numeric handle assignment is Target
 implementation-dependent; Initiators discover and bind it through the Service
 Descriptor for each Link session.
 
-The proposed v1 wire contract described in this draft is `bitcraze.api`
+The proposed v1 Service Contract described in this draft is `bitcraze.api`
 version `1.0`. Stable Service Contracts use `major >= 1`. Version `0.0` is a
 pre-contract implementation marker used during bring-up. A peer must not treat
-`0.0` as compatible with the stable `bitcraze.api` 1.0 contract.
+`0.0` as compatible with the stable `bitcraze.api` 1.0 Service Contract.
 
 ## Current bring-up subset
 
@@ -62,19 +62,12 @@ Paths:
 
 - Only full paths are supported. A request must name the complete path to a
   single variable or command.
-- `meta.schema_module_count` and `meta.schema_module` are provided, see
-  [Schema Modules](#schema-modules). An Initiator reads them to probe the API
-  Service.
+- `meta.contract_count` and `meta.contract` are provided, see
+  [Contracts](#contracts). An Initiator reads them to probe the API Service.
 - No table of contents is put on the wire; paths cannot be enumerated or
   discovered through the API Service.
 - There are no opaque handles to paths; paths are always identified by their
   ASCII path string.
-
-`meta.schema_module_count` and `meta.schema_module` replaced
-`meta.schema_modules` in `0.0` without a version change, together with the
-error code `access_denied`. A `0.0` Target from before that change answers
-`GET meta.schema_module_count` with `ERROR unknown_path`, and an Initiator
-treats it as incompatible.
 
 This document preserves the intended stable `bitcraze.api` 1.0 direction;
 features not implemented by a `0.0` peer are future/stable-contract behavior,
@@ -103,10 +96,10 @@ The API Service does not own:
 
 The API Service Data Model is the named set of configuration, command targets,
 status values, and observable state exposed through the API
-Service. Product-specific namespaces and paths are defined by Schema Modules,
-not by the generic `bitcraze.api` Service Contract.
+Service. Product-specific namespaces and paths are defined by
+[contracts](#contracts), not by the generic `bitcraze.api` Service Contract.
 
-Each path has a schema-defined role. V1 keeps command targets separate from
+Each path has a contract-defined role. V1 keeps command targets separate from
 readable or writable state paths:
 
 ```text
@@ -150,49 +143,54 @@ carries a path string or a handle.
 ## API Service Metadata
 
 API Service Metadata lives under `meta.*`. It is not part of the API Service
-Data Model and belongs to no Schema Module.
+Data Model and belongs to no contract.
 
 V1 metadata includes:
 
 ```text
-meta.schema_module_count   GET  u8
-meta.schema_module         CMD  u8 index -> bytes
+meta.contract_count   GET  u8
+meta.contract         CMD  u8 index -> bytes
 ```
 
 API Service protocol compatibility is determined from the `bitcraze.api`
 Service Contract version returned by its Service Descriptor.
 Application-specific API Service Data Model compatibility is determined from
-the Schema Modules that the Target lists with these paths.
+the contracts that the Target lists with these paths.
 
-`meta.schema_module_count` is mandatory and is the probe of the API Service:
-it returns the number of Schema Modules that the Target implements. A Target
-with no Schema Module returns `0`; this still proves API Service metadata
-availability.
+`meta.contract_count` is mandatory and is the probe of the API Service: it
+returns the number of contracts that the Target implements. A Target with no
+contract returns `0`; this still proves API Service metadata availability.
 
-`meta.schema_module` is mandatory and returns the Schema Module at an index,
-from `0` to `meta.schema_module_count - 1`. An index out of range answers
-`ERROR invalid_value`. Each Schema Module is read with its own request, so
-that any number of them can be listed, whatever the maximum message size of
-the Link.
+`meta.contract` is mandatory and returns the contract at an index, from `0`
+to `meta.contract_count - 1`. An index out of range answers
+`ERROR invalid_value`. Each contract is read with its own request, so that
+any number of them can be listed, whatever the maximum message size of the
+Link.
 
-## Schema Modules
+## Contracts
 
-A Schema Module is a versioned contract for one API Service Data Model
-namespace, the first segment of a path. This allows devices to share reusable
-namespace contracts without sharing one monolithic device schema. A path
-belongs to the Schema Module whose namespace is its first segment. A path
-whose first segment is the namespace of no Schema Module belongs to none.
+A contract is a versioned definition of the paths in one API Service Data
+Model namespace, the first segment of a path, and of what they mean. This
+allows devices to share reusable namespace contracts without sharing one
+monolithic device contract. A path belongs to the contract whose namespace is
+its first segment. A path whose first segment is the namespace of no contract
+belongs to none.
+
+A contract is not a Service Contract. A Service Contract, such as
+`bitcraze.api`, covers a whole link service and is listed in the Service
+Catalog. In this document, "contract" alone means the contract of a
+namespace.
 
 Rules:
 
-- `id` identifies the reusable schema contract.
-- `major` changes for incompatible schema changes.
+- `id` identifies the reusable contract.
+- `major` changes for incompatible contract changes.
 - `minor` changes for backwards-compatible additions.
-- Firmware version is separate from schema module identity.
+- Firmware version is separate from contract identity.
 - Full path-by-path introspection is not part of `0.0`.
-- A Target implements at most one Schema Module per namespace.
+- A Target implements at most one contract per namespace.
 
-`meta.schema_module` returns one entry as a `bytes` value:
+`meta.contract` returns one entry as a `bytes` value:
 
 ```text
 entry:
@@ -224,21 +222,21 @@ bits 1-7  reserved: 0 when sent, ignored when read
 ```
 
 **Trusted-write.** An Initiator that routes requests accepts a `SET` or a
-`CMD` on a path of a trusted-write Schema Module only from a trusted link, a
+`CMD` on a path of a trusted-write contract only from a trusted link, a
 link that cannot be reached over the air without authentication, and answers
 the others itself with `ERROR access_denied`. `GET` is never refused. A Target
 that only takes requests from such an Initiator, over a wired link, trusts
 every request it gets and does not check the flag. Which links are trusted is
-decided by the Initiator. The flag covers the whole namespace: a Schema Module
+decided by the Initiator. The flag covers the whole namespace: a contract
 whose changes must stay open over any link is not trusted-write.
 
-**Version rule.** A Schema Module serves a request for `id@major.minor` when
+**Version rule.** A contract serves a request for `id@major.minor` when
 it has the same `id` and the same `major`, and:
 
 - for `major >= 1`, a `minor` at least the one requested;
 - for `major = 0`, exactly the `minor` requested.
 
-A minor change of a `major >= 1` Schema Module only adds: new paths, enum
+A minor change of a `major >= 1` contract only adds: new paths, enum
 values that clients already accept, optional behaviour. Anything else
 changes `major`. `major = 0` is in development: any change may break it.
 
@@ -277,8 +275,8 @@ NOTIFY    unsolicited path/value change
 ```
 
 `NOTIFY` is TI-only in v1 because the Target owns and exposes the API Service Data
-Model. If a future contract needs Initiator-originated observable state, that
-contract must define it explicitly.
+Model. If a future Service Contract needs Initiator-originated observable
+state, that Service Contract must define it explicitly.
 
 V1 message-kind allocation:
 
@@ -311,7 +309,7 @@ CMD     carries zero or one argument value TLV
 ```
 
 If a v1 command needs multiple inputs, prefer setting command-related
-configuration paths before invoking the command. A schema may alternatively
+configuration paths before invoking the command. A contract may alternatively
 define a command-specific `bytes` argument payload. V1 does not define implicit
 multi-argument commands by concatenating value TLVs.
 
@@ -334,11 +332,11 @@ GET:
 +------+------------+----------+--------+
 ```
 
-Example, reading `meta.schema_module_count` with Request ID `0x07`:
+Example, reading `meta.contract_count` with Request ID `0x07`:
 
 ```text
-01    07          18        6d 65 74 61 2e 73 63 ... 6e 74
-GET   request_id  path_len  "meta.schema_module_count" (24 bytes)
+01    07          13        6d 65 74 61 2e 63 6f ... 6e 74
+GET   request_id  path_len  "meta.contract_count" (19 bytes)
 ```
 
 ### SET
@@ -406,12 +404,12 @@ VALUE:
 +------+------------+------+-----+------+
 ```
 
-Example, answering the `GET` example above from a Target with no Schema
-Modules:
+Example, answering the `GET` example above from a Target with no
+contracts:
 
 ```text
-81     07          21     01   00
-VALUE  request_id  bytes  len  count = 0
+81     07          10    01   00
+VALUE  request_id  u8    len  count = 0
 ```
 
 ### ERROR
@@ -473,7 +471,7 @@ state first, or gives up; it does not retry the request unchanged.
 
 `access_denied` means the request is well formed and the path supports the
 operation, but the link it came from may not make it, see trusted-write in
-[Schema Modules](#schema-modules). The same request from the same link gets
+[Contracts](#contracts). The same request from the same link gets
 the same answer. It is produced by an Initiator that routes requests, for the
 requests of its own clients; a Target behind it never needs to produce it.
 
@@ -514,8 +512,8 @@ on the same API Service binding. Responses may arrive out of order.
 
 Each request produces exactly one terminal response: `OK`, `VALUE`, or `ERROR`.
 `NOTIFY` is never required to complete request/response correlation. Any
-asynchronous application meaning of a successful command belongs to the command
-schema and later state observations through `GET` or `NOTIFY`.
+asynchronous application meaning of a successful command belongs to the contract
+of the command and later state observations through `GET` or `NOTIFY`.
 
 A peer must send a request only when it has provisioned opposite-direction
 API Service receive capacity for the corresponding terminal response. The
@@ -540,9 +538,9 @@ console/log output belongs to the [Console Service](console-service.md).
 ## Value encoding
 
 API Service v1 uses a small bespoke TLV encoding for values. Values are
-generically parseable without consulting the path schema, while path schemas
-still define which value types are valid for each path, accepted ranges,
-writability, and path-specific meaning.
+generically parseable without consulting the contract of the path, while
+contracts still define which value types are valid for each path, accepted
+ranges, writability, and path-specific meaning.
 
 Each value is encoded as:
 
