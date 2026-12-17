@@ -36,6 +36,7 @@ typedef enum {
 /* The status codes of the SDK that the module tells apart, WLAN_FW_* in
  * qcc74x_macsw/include/export/qcc74x_fw_api.h. */
 #define WIFI_CONN_CODE_AUTHENTICATION_FAILURE 2u
+#define WIFI_CONN_CODE_DEAUTH_BY_AP_WHEN_NOT_CONNECTION 6u
 #define WIFI_CONN_CODE_DEAUTH_BY_AP_WHEN_CONNECTION 7u
 #define WIFI_CONN_CODE_4WAY_HANDSHAKE_PSK_TIMEOUT 8u
 #define WIFI_CONN_CODE_SCAN_NO_BSSID_AND_CHANNEL 12u
@@ -43,6 +44,10 @@ typedef enum {
 /* A leave by the WiFi stack while joined: asked for by the deck, or not. */
 #define WIFI_CONN_CODE_DISCONNECT_BY_USER_WITH_DEAUTH 19u
 #define WIFI_CONN_CODE_DISCONNECT_BY_USER_NO_DEAUTH 20u
+
+/* How long after the disconnect by the AP its answer to a WPA3 password is
+ * waited for, in milliseconds: about 1 ms was seen. */
+#define WIFI_CONN_REJECTED_WAIT_MS 50u
 
 /* Station keep-alive period, in seconds */
 #define WIFI_CONN_KEEPALIVE_S 5u
@@ -329,6 +334,17 @@ bool wifi_conn_get_ap_active(void);
  * @param status_code The SDK status code of a disconnect, else 0.
  */
 void wifi_conn_handle_event(uint32_t code, uint16_t status_code);
+
+/**
+ * @brief The AP answered that the WPA3 password is wrong: the disconnect that
+ * goes with it is a failed authentication, also with the status code
+ * WIFI_CONN_CODE_DEAUTH_BY_AP_WHEN_NOT_CONNECTION, which a disconnect for
+ * another reason gives too.
+ *
+ * Called in an SDK task, shortly before or after the disconnect, see
+ * wifi_auth_hook.c.
+ */
+void wifi_conn_password_rejected(void);
 
 /**
  * @brief Check whether the AP joined is still heard, and update the link and

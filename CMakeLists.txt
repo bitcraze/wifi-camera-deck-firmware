@@ -53,6 +53,9 @@ sdk_add_include_directories(${CAMERA_DECK_VERSION_DIR})
 sdk_add_link_options(-Wl,--wrap=rxu_mgt_ind_get_rssi
                      -Wl,--wrap=wifi_mgmr_scan_beacon_save)
 
+# src/wifi/wifi_auth_hook.c sees the answer of an AP to a WPA3 password.
+sdk_add_link_options(-Wl,--wrap=sme_external_auth_mgmt_rx)
+
 sdk_set_main_file(src/main.c)
 
 project(camera_deck_firmware)

@@ -103,6 +103,19 @@ BaseType_t xSemaphoreGive(SemaphoreHandle_t semaphore)
     return pdTRUE;
 }
 
+/* The answer of the AP arrives while the deck waits for it. */
+static bool s_fake_reject_in_delay;
+static int s_fake_delay_calls;
+
+void vTaskDelay(TickType_t ticks)
+{
+    (void)ticks;
+    s_fake_delay_calls++;
+    if (s_fake_reject_in_delay) {
+        wifi_conn_password_rejected();
+    }
+}
+
 TickType_t xTaskGetTickCount(void)
 {
     return s_fake_tick;
@@ -266,6 +279,8 @@ int wifi_mgmr_get_country_code(char *country_code)
 static void fake_reset(void)
 {
     s_fake_locks_held = 0;
+    s_fake_reject_in_delay = false;
+    s_fake_delay_calls = 0;
     s_fake_sta_connect_result = 0;
     s_fake_sta_connect_calls = 0;
     memset(&s_fake_sta_connect_params, 0, sizeof(s_fake_sta_connect_params));
@@ -1429,6 +1444,71 @@ static void test_runtime_failed_join_notifies_reason_first(void)
     CHECK(notified(1, "wifi.state"));
 }
 
+/* The AP rejects a WPA3 password: the SDK gives its disconnect before or
+ * after the answer. */
+static void test_runtime_wrong_wpa3_password(void)
+{
+    setup_runtime_connecting();
+    wifi_conn_password_rejected();
+    wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, WIFI_CONN_CODE_DEAUTH_BY_AP_WHEN_NOT_CONNECTION);
+    CHECK(conn_state() == WIFI_CONN_STATE_FAILED);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_AUTH);
+    CHECK(s_fake_delay_calls == 0);
+
+    setup_runtime_connecting();
+    s_fake_reject_in_delay = true;
+    wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, WIFI_CONN_CODE_DEAUTH_BY_AP_WHEN_NOT_CONNECTION);
+    CHECK(s_fake_delay_calls == 1);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_AUTH);
+    /* The reason stays while the deck tries again. */
+    CHECK(s_fake_notify_calls == 2);
+    wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, WIFI_CONN_CODE_DEAUTH_BY_AP_WHEN_NOT_CONNECTION);
+    CHECK(s_fake_notify_calls == 2);
+}
+
+/* The network is not found in some of the joins after a wrong password. */
+static void test_runtime_wrong_password_is_kept_while_retrying(void)
+{
+    setup_runtime_connecting();
+    wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, WIFI_CONN_CODE_DEAUTH_BY_AP_WHEN_CONNECTION);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_AUTH);
+    s_fake_notify_calls = 0;
+    wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, WIFI_CONN_CODE_SCAN_NO_BSSID_AND_CHANNEL);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_AUTH);
+    CHECK(s_fake_notify_calls == 0);
+
+    /* A new join starts over. */
+    CHECK(wifi_conn_connect(NULL) == 0);
+    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTING, 0);
+    wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, WIFI_CONN_CODE_SCAN_NO_BSSID_AND_CHANNEL);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_NOT_FOUND);
+    /* Another failure than not found is told. */
+    wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, WIFI_CONN_CODE_AUTHENTICATION_FAILURE);
+    wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, 1);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_OTHER);
+}
+
+static void test_runtime_disconnect_by_the_ap_is_not_a_wrong_password(void)
+{
+    setup_runtime_connecting();
+    wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, WIFI_CONN_CODE_DEAUTH_BY_AP_WHEN_NOT_CONNECTION);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_OTHER);
+
+    /* An answer counts for its own join only, also when a new one is asked for. */
+    setup_runtime_connecting();
+    wifi_conn_password_rejected();
+    CHECK(wifi_conn_connect(NULL) == 0);
+    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTING, 0);
+    wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, WIFI_CONN_CODE_DEAUTH_BY_AP_WHEN_NOT_CONNECTION);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_OTHER);
+    setup_runtime_connecting();
+    wifi_conn_password_rejected();
+    wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, WIFI_CONN_CODE_AUTHENTICATION_FAILURE);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_AUTH);
+    wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, WIFI_CONN_CODE_DEAUTH_BY_AP_WHEN_NOT_CONNECTION);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_OTHER);
+}
+
 static void test_runtime_ap_flow(void)
 {
     uint8_t mode = 0xff;
@@ -1693,6 +1773,9 @@ int main(void)
     test_runtime_disconnect_before_ready();
     test_runtime_disconnect_rejected_by_sdk();
     test_runtime_failed_join_notifies_reason_first();
+    test_runtime_wrong_wpa3_password();
+    test_runtime_wrong_password_is_kept_while_retrying();
+    test_runtime_disconnect_by_the_ap_is_not_a_wrong_password();
     test_runtime_ap_flow();
     test_runtime_open_ap();
     test_runtime_ap_start_rejected_by_sdk();

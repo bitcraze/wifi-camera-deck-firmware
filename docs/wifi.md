@@ -173,9 +173,35 @@ codes of `qcc74x_fw_api.h`):
 | `fail_reason` | Station: status codes |
 |---|---|
 | 1 not_found | 12 `SCAN_NO_BSSID_AND_CHANNEL` |
-| 2 auth | 2, 7 `DEAUTH_BY_AP_WHEN_CONNECTION`, 8 and 17 |
+| 2 auth | 2, 7 `DEAUTH_BY_AP_WHEN_CONNECTION`, 8 and 17, and 6 when the AP rejected a WPA3 password |
 | 4 other | Any other code |
 | 5 lost | Any code after the join completed, and a [silent AP](#silent-ap) |
+
+Seen on hardware with an ESP32-S3 AP:
+
+| Join | Status codes | `fail_reason` |
+|---|---|---|
+| Wrong password, WPA or WPA2 | 7, after 4 to 24 s | auth |
+| Wrong password, WPA3 or WPA2/WPA3 | 2 or 6, after 1 s | auth |
+| Right password, the AP disconnects the deck during a WPA3 join | 6 | other |
+| Right password, the AP has no room for the deck | 1 (WPA2), 6 (WPA3) | other |
+| Right password, the AP disappears during the join | 24 or 11, then 12 | other, then not_found |
+| No password for a secured network, or a password for an open one | 12 | not_found |
+
+- With WPA2 the AP does not say that the password is wrong: it gives up the
+  handshake. The same happens when the link is too bad for the handshake.
+- With WPA3 the AP does say it, in the answer to the last authentication frame
+  of the deck (status 15, challenge failed). It also disconnects the deck, and
+  the status code of the SDK is 2 or 6 by which comes first.
+  `src/wifi/wifi_auth_hook.c` reads the answer, so that both give auth, and a
+  6 without this answer does not.
+- The SDK leaves out the APs with another kind of security than the deck is
+  set up for, so they are not found.
+- After a failed authentication, wpa_supplicant leaves the network out of the
+  next joins for 10, 20, 30 s and more, and the SDK reports them as not found
+  (12). Seen on hardware with WPA2 and WPA3. So while the deck tries again,
+  12 does not replace auth: `fail_reason` stays 2 until a join succeeds or
+  `wifi.connect`.
 
 A network that is lost is joined again at once, so `fail_reason` goes on from
 5 to 1 (not_found) when the AP is not found.
@@ -284,6 +310,10 @@ So on a marginal connection the state may go to failed for a few seconds.
   `CMakeLists.txt`), and these call the originals. Check this after an SDK
   update: if it no longer works, a scan gives a `channel_width` of 0 for
   every AP.
+- `src/wifi/wifi_auth_hook.c`: reads the answer of the AP to a WPA3 password,
+  on its way to `sme_external_auth_mgmt_rx()` of wpa_supplicant, which the
+  linker replaces in the same way. Check this after an SDK update: if it no
+  longer works, a wrong WPA3 password sometimes gives the `fail_reason` other.
 - `src/wifi/wifi_channel.c`: the width and the centre frequency of a channel,
   host tested by `tests/wifi/test_wifi_channel.c`.
 - `src/wifi/wifi_country.c`: the country codes and their channels, host

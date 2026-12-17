@@ -30,6 +30,9 @@ static SemaphoreHandle_t s_conn_lock;
 static StaticSemaphore_t s_conn_lock_storage;
 static wifi_conn_t       s_conn;
 
+/* The AP answered that the WPA3 password is wrong, in the running join. */
+static volatile bool s_password_rejected;
+
 static uint8_t set_state(wifi_conn_t *conn, uint8_t state)
 {
     if (conn->state == state) {
@@ -249,7 +252,14 @@ uint8_t wifi_conn_on_disconnect(wifi_conn_t *conn, uint16_t status_code)
     if (requested) {
         return 0;
     }
-    changed = fail(conn, wifi_conn_fail_reason_of(status_code, conn->joined));
+    uint8_t reason = wifi_conn_fail_reason_of(status_code, conn->joined);
+    /* After a failed authentication wpa_supplicant leaves the network out of
+     * the next joins for 10 s and more, which the SDK reports as not found. */
+    if (reason == WIFI_CONN_FAIL_NOT_FOUND && conn->state == WIFI_CONN_STATE_FAILED &&
+        conn->fail_reason == WIFI_CONN_FAIL_AUTH) {
+        reason = WIFI_CONN_FAIL_AUTH;
+    }
+    changed = fail(conn, reason);
     set_joined(conn, false);
     return changed;
 }
@@ -718,6 +728,7 @@ int32_t wifi_conn_connect(const char **why)
         network_set_link_down();
         stop_link(was_mode);
     }
+    s_password_rejected = false;
 
     /* The country is applied while no link runs */
     if (settings.running_mode == WIFI_MODE_AP) {
@@ -876,10 +887,35 @@ static void report_disconnect(uint16_t status_code, uint8_t state, uint8_t chang
     }
 }
 
+void wifi_conn_password_rejected(void)
+{
+    s_password_rejected = true;
+}
+
+/* The status code of a disconnect, with a wrong WPA3 password told from the
+ * other disconnects by the AP during a join. */
+static uint16_t resolve_status_code(uint16_t status_code)
+{
+    if (status_code == WIFI_CONN_CODE_DEAUTH_BY_AP_WHEN_NOT_CONNECTION) {
+        if (!s_password_rejected) {
+            vTaskDelay(pdMS_TO_TICKS(WIFI_CONN_REJECTED_WAIT_MS));
+        }
+        if (s_password_rejected) {
+            status_code = WIFI_CONN_CODE_AUTHENTICATION_FAILURE;
+        }
+    }
+    s_password_rejected = false;
+    return status_code;
+}
+
 void wifi_conn_handle_event(uint32_t code, uint16_t status_code)
 {
     uint8_t changed = 0;
     uint8_t ssid[WIFI_CONN_SSID_MAX_LEN];
+
+    if (code == CODE_WIFI_ON_DISCONNECT) {
+        status_code = resolve_status_code(status_code);
+    }
 
     /* Serialized with the start and the stop, so that the network follows
      * the link in order. */
