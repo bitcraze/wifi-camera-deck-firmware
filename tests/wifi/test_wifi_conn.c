@@ -75,6 +75,10 @@ static int s_fake_set_country_result;
 static int s_fake_set_country_calls;
 static char s_fake_country_at_start[3];
 static struct netif s_fake_netifs[WIFI_MODE_COUNT];
+static TickType_t s_fake_tick;
+static int32_t s_fake_silence_result;
+static uint32_t s_fake_silent_ms;
+static int s_fake_probe_calls;
 
 SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *storage)
 {
@@ -101,7 +105,7 @@ BaseType_t xSemaphoreGive(SemaphoreHandle_t semaphore)
 
 TickType_t xTaskGetTickCount(void)
 {
-    return 0;
+    return s_fake_tick;
 }
 
 /* The SDK and the network module are called with the network lock held, but
@@ -226,6 +230,19 @@ struct netif *wifi_get_netif(uint8_t mode)
     return &s_fake_netifs[mode];
 }
 
+int32_t wifi_get_ap_silence(uint32_t *silent_ms)
+{
+    *silent_ms = s_fake_silent_ms;
+    return s_fake_silence_result;
+}
+
+/* Takes the lwIP lock, so not called with the connection lock held. */
+void wifi_send_probe(void)
+{
+    CHECK(s_fake_locks_held == 1);
+    s_fake_probe_calls++;
+}
+
 /* The SDK stores the code it is given, NUL-terminated in 3 bytes. */
 int wifi_mgmr_set_country_code(char *country_code)
 {
@@ -284,6 +301,10 @@ static void fake_reset(void)
     s_fake_set_country_result = 0;
     s_fake_set_country_calls = 0;
     memset(s_fake_country_at_start, 0, sizeof(s_fake_country_at_start));
+    s_fake_tick = 0;
+    s_fake_silence_result = 0;
+    s_fake_silent_ms = 0;
+    s_fake_probe_calls = 0;
 }
 
 static bool notified(int index, const char *path)
@@ -388,6 +409,7 @@ static void test_values_are_the_protocol_values(void)
     CHECK(WIFI_CONN_FAIL_AUTH == 2);
     CHECK(WIFI_CONN_FAIL_AP_START == 3);
     CHECK(WIFI_CONN_FAIL_OTHER == 4);
+    CHECK(WIFI_CONN_FAIL_LOST == 5);
 }
 
 static void test_reset_gives_the_defaults(void)
@@ -564,22 +586,25 @@ static void test_fail_reason_of(void)
 {
     CHECK(wifi_conn_fail_reason_of(12, false) == WIFI_CONN_FAIL_NOT_FOUND);
     CHECK(wifi_conn_fail_reason_of(7, false) == WIFI_CONN_FAIL_AUTH);
-    CHECK(wifi_conn_fail_reason_of(7, true) == WIFI_CONN_FAIL_OTHER);
+    CHECK(wifi_conn_fail_reason_of(7, true) == WIFI_CONN_FAIL_LOST);
     CHECK(wifi_conn_fail_reason_of(2, false) == WIFI_CONN_FAIL_AUTH);
-    CHECK(wifi_conn_fail_reason_of(8, true) == WIFI_CONN_FAIL_AUTH);
+    CHECK(wifi_conn_fail_reason_of(8, false) == WIFI_CONN_FAIL_AUTH);
+    CHECK(wifi_conn_fail_reason_of(8, true) == WIFI_CONN_FAIL_LOST);
     CHECK(wifi_conn_fail_reason_of(17, false) == WIFI_CONN_FAIL_AUTH);
-    CHECK(wifi_conn_fail_reason_of(16, true) == WIFI_CONN_FAIL_OTHER);
+    CHECK(wifi_conn_fail_reason_of(16, true) == WIFI_CONN_FAIL_LOST);
+    CHECK(wifi_conn_fail_reason_of(19, true) == WIFI_CONN_FAIL_LOST);
     CHECK(wifi_conn_fail_reason_of(0, false) == WIFI_CONN_FAIL_OTHER);
+    CHECK(wifi_conn_fail_reason_of(16, false) == WIFI_CONN_FAIL_OTHER);
 }
 
-static void test_deauth_after_connected_is_other(void)
+static void test_deauth_after_connected_is_lost(void)
 {
     init_with_network();
     wifi_conn_begin(&s_conn);
     wifi_conn_on_connected(&s_conn);
     wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_DEAUTH_BY_AP_WHEN_CONNECTION);
     CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
-    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_OTHER);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_LOST);
 }
 
 static void test_user_disconnect_is_not_a_failure(void)
@@ -620,7 +645,7 @@ static void test_stack_disconnect_is_a_failure(void)
     wifi_conn_on_connected(&s_conn);
     wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_DISCONNECT_BY_USER_WITH_DEAUTH);
     CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
-    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_OTHER);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_LOST);
 }
 
 static void test_leave_is_forgotten_when_a_join_starts(void)
@@ -633,7 +658,121 @@ static void test_leave_is_forgotten_when_a_join_starts(void)
     wifi_conn_on_connected(&s_conn);
     wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_DISCONNECT_BY_USER_WITH_DEAUTH);
     CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
-    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_OTHER);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_LOST);
+}
+
+/* Joined, and the first check done at now_ms with the AP heard. */
+static void init_watched(uint32_t now_ms)
+{
+    bool probe = true;
+
+    init_with_network();
+    wifi_conn_begin(&s_conn);
+    wifi_conn_on_connected(&s_conn);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, 0, now_ms, &probe) == 0);
+    CHECK(!probe);
+}
+
+static void test_silent_ap_is_probed_then_lost(void)
+{
+    bool probe = true;
+
+    init_watched(1000);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, WIFI_CONN_PROBE_MS - 1, 10000, &probe) == 0);
+    CHECK(!probe);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, WIFI_CONN_PROBE_MS, 10001, &probe) == 0);
+    CHECK(probe);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, WIFI_CONN_LOST_MS - 1, 11000, &probe) == 0);
+    CHECK(probe);
+    CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTED);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, WIFI_CONN_LOST_MS, 11001, &probe) == STATE_AND_REASON);
+    CHECK(!probe);
+    CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_LOST);
+    /* Still silent: nothing more, until the SDK gives up as well. */
+    CHECK(wifi_conn_on_ap_silence(&s_conn, WIFI_CONN_LOST_MS + 500, 11501, &probe) == 0);
+    CHECK(!probe);
+    CHECK(wifi_conn_on_disconnect(&s_conn, 16) == 0);
+    CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_LOST);
+}
+
+static void test_silence_before_the_join_does_not_count(void)
+{
+    bool probe;
+
+    /* Across a wrap of the clock */
+    init_with_network();
+    wifi_conn_begin(&s_conn);
+    wifi_conn_on_connected(&s_conn);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, 900000, UINT32_MAX - 99, &probe) == 0);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, 900000, WIFI_CONN_LOST_MS - 101, &probe) == 0);
+    CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTED);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, 900000, WIFI_CONN_LOST_MS - 100, &probe) == STATE_AND_REASON);
+}
+
+static void test_ap_heard_again_is_connected_after_a_while(void)
+{
+    bool probe;
+
+    init_watched(0);
+    wifi_conn_on_ap_silence(&s_conn, WIFI_CONN_LOST_MS, 10000, &probe);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, WIFI_CONN_HEARD_MS, 10500, &probe) == 0);
+    CHECK(!probe);
+    /* Heard, then silent: the wait starts over. */
+    CHECK(wifi_conn_on_ap_silence(&s_conn, 100, 11000, &probe) == 0);
+    CHECK(probe);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, WIFI_CONN_HEARD_MS, 12500, &probe) == 0);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, 100, 13000, &probe) == 0);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, 100, 13000 + WIFI_CONN_RECOVERED_MS - 1, &probe) == 0);
+    CHECK(probe);
+    CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, 100, 13000 + WIFI_CONN_RECOVERED_MS, &probe) == STATE_AND_REASON);
+    CHECK(!probe);
+    CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTED);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_NONE);
+
+    /* And lost again. */
+    CHECK(wifi_conn_on_ap_silence(&s_conn, 100, 16000, &probe) == 0);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, WIFI_CONN_LOST_MS, 20000, &probe) == STATE_AND_REASON);
+}
+
+/* An AP that restarted is heard again, but has forgotten the deck: the SDK
+ * leaves during the wait, and the link never shows as connected. */
+static void test_restarted_ap_stays_failed_until_the_rejoin(void)
+{
+    bool probe;
+
+    init_watched(0);
+    wifi_conn_on_ap_silence(&s_conn, WIFI_CONN_LOST_MS, 10000, &probe);
+    wifi_conn_on_ap_silence(&s_conn, 100, 11000, &probe);
+    CHECK(wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_DISCONNECT_BY_USER_WITH_DEAUTH) == 0);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, 100, 20000, &probe) == 0);
+    CHECK(!probe);
+    CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
+    CHECK(wifi_conn_on_connecting(&s_conn) == 0);
+    CHECK(wifi_conn_on_connected(&s_conn) == STATE_AND_REASON);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, 10000, 30000, &probe) == 0);
+    CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTED);
+}
+
+static void test_silence_is_ignored_when_not_joined(void)
+{
+    bool probe = true;
+
+    init_with_network();
+    CHECK(wifi_conn_on_ap_silence(&s_conn, 60000, 0, &probe) == 0);
+    wifi_conn_begin(&s_conn);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, 60000, 0, &probe) == 0);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, 60000, 60000, &probe) == 0);
+    CHECK(!probe);
+    CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTING);
+
+    init_ap();
+    wifi_conn_on_ap_started(&s_conn);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, 60000, 0, &probe) == 0);
+    CHECK(wifi_conn_on_ap_silence(&s_conn, 60000, 60000, &probe) == 0);
+    CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTED);
 }
 
 static void test_begin_resets_fail_reason(void)
@@ -1074,7 +1213,7 @@ static void test_runtime_station_lost(void)
     s_fake_notify_calls = 0;
     wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, 16);
     CHECK(conn_state() == WIFI_CONN_STATE_FAILED);
-    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_OTHER);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_LOST);
     CHECK(s_fake_link_down_calls == 1);
     CHECK(s_fake_notify_calls == 2);
     CHECK(notified(0, "wifi.fail_reason"));
@@ -1089,6 +1228,82 @@ static void test_runtime_station_lost(void)
     CHECK(s_fake_locks_held == 0);
 }
 
+static void test_runtime_silent_ap(void)
+{
+    setup_runtime_connecting();
+    s_fake_silent_ms = 60000;
+    wifi_conn_check_ap();
+    CHECK(conn_state() == WIFI_CONN_STATE_CONNECTING);
+    s_fake_silent_ms = 100;
+    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
+    wifi_conn_check_ap();
+    CHECK(conn_state() == WIFI_CONN_STATE_CONNECTED);
+    CHECK(s_fake_probe_calls == 0);
+    s_fake_notify_calls = 0;
+
+    s_fake_tick = 10000;
+    s_fake_silent_ms = WIFI_CONN_PROBE_MS;
+    wifi_conn_check_ap();
+    CHECK(s_fake_probe_calls == 1);
+    CHECK(s_fake_notify_calls == 0);
+    CHECK(s_fake_link_down_calls == 0);
+
+    s_fake_silent_ms = WIFI_CONN_LOST_MS;
+    wifi_conn_check_ap();
+    CHECK(conn_state() == WIFI_CONN_STATE_FAILED);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_LOST);
+    CHECK(s_fake_link_down_calls == 1);
+    CHECK(s_fake_notify_calls == 2);
+    CHECK(notified(0, "wifi.fail_reason"));
+    CHECK(notified(1, "wifi.state"));
+
+    /* The SDK keeps the link, and the AP comes back. */
+    s_fake_silent_ms = 100;
+    wifi_conn_check_ap();
+    CHECK(s_fake_probe_calls == 2);
+    CHECK(s_fake_link_up_calls == 1);
+    s_fake_tick += WIFI_CONN_RECOVERED_MS;
+    wifi_conn_check_ap();
+    CHECK(conn_state() == WIFI_CONN_STATE_CONNECTED);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_NONE);
+    CHECK(s_fake_link_up_calls == 2);
+    CHECK(s_fake_link_up_netif == &s_fake_netifs[WIFI_MODE_STATION]);
+    CHECK(s_fake_link_down_calls == 1);
+    CHECK(s_fake_locks_held == 0);
+}
+
+static void test_runtime_silence_not_known(void)
+{
+    setup_runtime_connecting();
+    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
+    wifi_conn_check_ap();
+    /* The SDK has no AP any more: its disconnect event is on the way. */
+    s_fake_tick = 10000;
+    s_fake_silent_ms = 60000;
+    s_fake_silence_result = -ENOTCONN;
+    wifi_conn_check_ap();
+    CHECK(conn_state() == WIFI_CONN_STATE_CONNECTED);
+    CHECK(s_fake_probe_calls == 0);
+    CHECK(s_fake_locks_held == 0);
+}
+
+static void test_runtime_disconnect_after_silence(void)
+{
+    setup_runtime_connecting();
+    wifi_conn_handle_event(CODE_WIFI_ON_CONNECTED, 0);
+    wifi_conn_check_ap();
+    s_fake_tick = 10000;
+    s_fake_silent_ms = WIFI_CONN_LOST_MS;
+    wifi_conn_check_ap();
+    CHECK(conn_state() == WIFI_CONN_STATE_FAILED);
+    CHECK(wifi_conn_disconnect() == 0);
+    CHECK(conn_state() == WIFI_CONN_STATE_IDLE);
+    s_fake_silent_ms = 0;
+    wifi_conn_check_ap();
+    CHECK(conn_state() == WIFI_CONN_STATE_IDLE);
+    CHECK(s_fake_link_up_calls == 1);
+}
+
 static void test_runtime_station_left_by_the_stack(void)
 {
     setup_runtime_connecting();
@@ -1096,7 +1311,7 @@ static void test_runtime_station_left_by_the_stack(void)
     s_fake_notify_calls = 0;
     wifi_conn_handle_event(CODE_WIFI_ON_DISCONNECT, WIFI_CONN_CODE_DISCONNECT_BY_USER_WITH_DEAUTH);
     CHECK(conn_state() == WIFI_CONN_STATE_FAILED);
-    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_OTHER);
+    CHECK(conn_fail_reason() == WIFI_CONN_FAIL_LOST);
     CHECK(s_fake_link_down_calls == 1);
     CHECK(s_fake_notify_calls == 2);
 
@@ -1431,11 +1646,16 @@ int main(void)
     test_ap_not_found();
     test_wrong_password();
     test_fail_reason_of();
-    test_deauth_after_connected_is_other();
+    test_deauth_after_connected_is_lost();
     test_user_disconnect_is_not_a_failure();
     test_leave_during_a_join_is_not_a_failure();
     test_stack_disconnect_is_a_failure();
     test_leave_is_forgotten_when_a_join_starts();
+    test_silent_ap_is_probed_then_lost();
+    test_silence_before_the_join_does_not_count();
+    test_ap_heard_again_is_connected_after_a_while();
+    test_restarted_ap_stays_failed_until_the_rejoin();
+    test_silence_is_ignored_when_not_joined();
     test_begin_resets_fail_reason();
     test_retries_stay_failed();
     test_join_after_failure_clears_it();
@@ -1462,6 +1682,9 @@ int main(void)
     test_runtime_connect_refused_by_network();
     test_runtime_station_flow();
     test_runtime_station_lost();
+    test_runtime_silent_ap();
+    test_runtime_silence_not_known();
+    test_runtime_disconnect_after_silence();
     test_runtime_station_left_by_the_stack();
     test_runtime_connect_while_active_leaves_first();
     test_runtime_connect_rejected_by_sdk();

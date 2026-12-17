@@ -64,6 +64,15 @@ static uint8_t fail(wifi_conn_t *conn, uint8_t reason)
     return set_fail_reason(conn, reason) | set_state(conn, WIFI_CONN_STATE_FAILED);
 }
 
+/* Each join starts a new watch for a silent AP. */
+static void set_joined(wifi_conn_t *conn, bool joined)
+{
+    conn->joined = joined;
+    conn->watched = false;
+    conn->silent = false;
+    conn->heard = false;
+}
+
 void wifi_conn_reset(wifi_conn_t *conn)
 {
     memset(conn, 0, sizeof(*conn));
@@ -157,7 +166,7 @@ int32_t wifi_conn_begin(wifi_conn_t *conn)
         return -ENOENT;
     }
     conn->active = true;
-    conn->joined = false;
+    set_joined(conn, false);
     conn->running_mode = conn->mode;
     conn->running_channel = conn->ap_channel;
     if (conn->running_mode != WIFI_MODE_AP) {
@@ -172,7 +181,7 @@ int32_t wifi_conn_begin(wifi_conn_t *conn)
 uint8_t wifi_conn_end(wifi_conn_t *conn)
 {
     conn->active = false;
-    conn->joined = false;
+    set_joined(conn, false);
     return set_ap_clients(conn, 0) | set_state(conn, WIFI_CONN_STATE_IDLE);
 }
 
@@ -207,7 +216,7 @@ uint8_t wifi_conn_on_connecting(wifi_conn_t *conn)
     if (!station_event(conn, &changed)) {
         return changed;
     }
-    conn->joined = false;
+    set_joined(conn, false);
     /* Failed means trying to reconnect: the SDK joins again on its own
      * while the link is active, so a rejoin keeps it. */
     if (conn->state == WIFI_CONN_STATE_FAILED) {
@@ -223,7 +232,7 @@ uint8_t wifi_conn_on_connected(wifi_conn_t *conn)
     if (!station_event(conn, &changed)) {
         return changed;
     }
-    conn->joined = true;
+    set_joined(conn, true);
     /* A join after a failure clears it. */
     return set_fail_reason(conn, WIFI_CONN_FAIL_NONE) | set_state(conn, WIFI_CONN_STATE_CONNECTED);
 }
@@ -241,8 +250,51 @@ uint8_t wifi_conn_on_disconnect(wifi_conn_t *conn, uint16_t status_code)
         return 0;
     }
     changed = fail(conn, wifi_conn_fail_reason_of(status_code, conn->joined));
-    conn->joined = false;
+    set_joined(conn, false);
     return changed;
+}
+
+uint8_t wifi_conn_on_ap_silence(wifi_conn_t *conn, uint32_t silent_ms, uint32_t now_ms, bool *probe)
+{
+    *probe = false;
+    if (!conn->active || !conn->joined || conn->running_mode != WIFI_MODE_STATION) {
+        return 0;
+    }
+    if (!conn->watched) {
+        conn->watched = true;
+        conn->watched_since_ms = now_ms;
+    }
+    if (!conn->silent) {
+        const uint32_t watched_ms = now_ms - conn->watched_since_ms;
+        if (silent_ms > watched_ms) {
+            silent_ms = watched_ms;
+        }
+        if (silent_ms < WIFI_CONN_LOST_MS) {
+            *probe = silent_ms >= WIFI_CONN_PROBE_MS;
+            return 0;
+        }
+        conn->silent = true;
+        conn->heard = false;
+        return fail(conn, WIFI_CONN_FAIL_LOST);
+    }
+    if (silent_ms >= WIFI_CONN_HEARD_MS) {
+        conn->heard = false;
+        return 0;
+    }
+    if (!conn->heard) {
+        conn->heard = true;
+        conn->heard_since_ms = now_ms;
+    }
+    if (now_ms - conn->heard_since_ms < WIFI_CONN_RECOVERED_MS) {
+        /* An AP that restarted is heard too, but has forgotten the deck. The
+         * answer to the probe makes the SDK leave before the link is shown
+         * as connected. */
+        *probe = true;
+        return 0;
+    }
+    /* Watch from now on, as after a join. */
+    set_joined(conn, true);
+    return set_fail_reason(conn, WIFI_CONN_FAIL_NONE) | set_state(conn, WIFI_CONN_STATE_CONNECTED);
 }
 
 void wifi_conn_expect_sta_leave(wifi_conn_t *conn)
@@ -322,12 +374,14 @@ uint8_t wifi_conn_on_ap_station_left(wifi_conn_t *conn)
 
 wifi_conn_fail_reason_t wifi_conn_fail_reason_of(uint16_t status_code, bool joined)
 {
+    if (joined) {
+        return WIFI_CONN_FAIL_LOST;
+    }
     switch (status_code) {
     case WIFI_CONN_CODE_SCAN_NO_BSSID_AND_CHANNEL:
         return WIFI_CONN_FAIL_NOT_FOUND;
     case WIFI_CONN_CODE_DEAUTH_BY_AP_WHEN_CONNECTION:
-        /* Sent by the AP for a wrong password, before the join completes. */
-        return joined ? WIFI_CONN_FAIL_OTHER : WIFI_CONN_FAIL_AUTH;
+        /* Sent by the AP for a wrong password. */
     case WIFI_CONN_CODE_AUTHENTICATION_FAILURE:
     case WIFI_CONN_CODE_4WAY_HANDSHAKE_PSK_TIMEOUT:
     case WIFI_CONN_CODE_NETWORK_SECURITY_NOMATCH:
@@ -796,6 +850,17 @@ bool wifi_conn_get_ap_active(void)
     return active;
 }
 
+/* The network follows the link. Called with s_network_lock held, not the
+ * connection lock. */
+static void update_network(uint8_t mode, uint8_t old_state, uint8_t state)
+{
+    if (state == WIFI_CONN_STATE_CONNECTED && old_state != WIFI_CONN_STATE_CONNECTED) {
+        network_set_link_up(wifi_get_netif(mode));
+    } else if (state != WIFI_CONN_STATE_CONNECTED && old_state == WIFI_CONN_STATE_CONNECTED) {
+        network_set_link_down();
+    }
+}
+
 static void report_disconnect(uint16_t status_code, uint8_t state, uint8_t changed, bool was_joined,
                               const uint8_t *ssid, uint8_t ssid_len)
 {
@@ -853,17 +918,14 @@ void wifi_conn_handle_event(uint32_t code, uint16_t status_code)
     const uint8_t mode = s_conn.running_mode;
     xSemaphoreGive(s_conn_lock);
 
-    /* The network follows the link. */
     if (state == WIFI_CONN_STATE_CONNECTED && old_state != WIFI_CONN_STATE_CONNECTED) {
         if (mode == WIFI_MODE_AP) {
             CONSOLE_INFO(WIFI, "Access point started");
         } else {
             CONSOLE_INFO(WIFI, "Connected to \"%.*s\"", (int)ssid_len, (const char *)ssid);
         }
-        network_set_link_up(wifi_get_netif(mode));
-    } else if (state != WIFI_CONN_STATE_CONNECTED && old_state == WIFI_CONN_STATE_CONNECTED) {
-        network_set_link_down();
     }
+    update_network(mode, old_state, state);
     xSemaphoreGive(s_network_lock);
 
     if (code == CODE_WIFI_ON_DISCONNECT) {
@@ -871,6 +933,40 @@ void wifi_conn_handle_event(uint32_t code, uint16_t status_code)
     } else if (code == CODE_WIFI_ON_AP_STOPPED && state == WIFI_CONN_STATE_FAILED &&
                (changed & WIFI_CONN_CHANGED_STATE) != 0) {
         CONSOLE_ERROR(WIFI, "The access point stopped");
+    }
+    notify_changes(changed);
+}
+
+void wifi_conn_check_ap(void)
+{
+    uint32_t silent_ms;
+    bool probe = false;
+    uint8_t changed = 0;
+
+    /* Serialized as in wifi_conn_handle_event(). */
+    xSemaphoreTake(s_network_lock, portMAX_DELAY);
+    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
+    const uint8_t old_state = s_conn.state;
+    if (s_conn.joined && wifi_get_ap_silence(&silent_ms) == 0) {
+        changed = wifi_conn_on_ap_silence(&s_conn, silent_ms,
+                                          (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS), &probe);
+    }
+    const uint8_t state = s_conn.state;
+    xSemaphoreGive(s_conn_lock);
+
+    update_network(WIFI_MODE_STATION, old_state, state);
+    if (probe) {
+        wifi_send_probe();
+    }
+    xSemaphoreGive(s_network_lock);
+
+    if (changed & WIFI_CONN_CHANGED_STATE) {
+        if (state == WIFI_CONN_STATE_CONNECTED) {
+            CONSOLE_INFO(WIFI, "Access point heard again");
+        } else {
+            CONSOLE_WARN(WIFI, "Network lost, nothing heard from the access point for %u s",
+                         (unsigned)(WIFI_CONN_LOST_MS / 1000u));
+        }
     }
     notify_changes(changed);
 }

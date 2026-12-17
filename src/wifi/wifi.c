@@ -6,6 +6,7 @@
 #include <lwip/tcpip.h>
 #include <lwip/netif.h>
 #include "export/qcc74x_fw_api.h"
+#include "export/export_macsw.h"
 #include "wifi_mgmr_ext.h"
 #include "wifi_mgmr.h"
 #include "qcc74x_irq.h"
@@ -138,11 +139,19 @@ static bool post_event(uint8_t kind, uint32_t code, uint16_t status_code)
 
 static void wifi_event_task(void *arg)
 {
+    const TickType_t period = pdMS_TO_TICKS(WIFI_CONN_CHECK_PERIOD_MS);
+    TickType_t last_check = xTaskGetTickCount();
     wifi_event_t event;
 
     (void)arg;
     for (;;) {
-        if (xQueueReceive(s_event_queue, &event, portMAX_DELAY) != pdTRUE) {
+        TickType_t elapsed = xTaskGetTickCount() - last_check;
+        if (elapsed >= period) {
+            last_check += elapsed;
+            wifi_conn_check_ap();
+            elapsed = 0;
+        }
+        if (xQueueReceive(s_event_queue, &event, period - elapsed) != pdTRUE) {
             continue;
         }
         switch (event.kind) {
@@ -196,6 +205,53 @@ int32_t wifi_get_scan_result(size_t index, uint8_t *buf, size_t size, size_t *le
 struct netif *wifi_get_netif(uint8_t mode)
 {
     return (struct netif *)fhost_to_net_if(mode == WIFI_MODE_AP ? MGMR_VIF_AP : MGMR_VIF_STA);
+}
+
+int32_t wifi_get_ap_silence(uint32_t *silent_ms)
+{
+    void *vif = fhost_to_mac_vif(MGMR_VIF_STA);
+    const uint8_t ap = vif != NULL ? mac_vif_get_sta_ap_id(vif) : INVALID_STA_IDX;
+
+    if (ap == INVALID_STA_IDX) {
+        return -ENOTCONN;
+    }
+    /* In microseconds, wraps after 71 minutes. The frame time is read first,
+     * so that it is not after the current time. */
+    const uint32_t last_active_us = sta_idx_get_last_active(ap);
+    *silent_ms = (inline_hal_machw_time() - last_active_us) / 1000u;
+    return 0;
+}
+
+/* A null data frame to the AP: frame control (type data, subtype null, to the
+ * distribution system), duration, then addresses 1 to 3: the AP, the deck and
+ * the AP. */
+#define NULL_FRAME_LEN 24u
+#define NULL_FRAME_FC0 0x48u
+#define NULL_FRAME_FC1_TO_DS 0x01u
+
+void wifi_send_probe(void)
+{
+    void *vif = fhost_to_mac_vif(MGMR_VIF_STA);
+    struct netif *netif = wifi_get_netif(WIFI_MODE_STATION);
+    struct mac_addr bssid;
+    uint16_t aid;
+    int8_t rssi;
+
+    if (vif == NULL || netif == NULL || mac_vif_get_sta_ap_id(vif) == INVALID_STA_IDX) {
+        return;
+    }
+    mac_vif_get_sta_status(vif, &bssid, &aid, &rssi);
+
+    /* The same frame as the keep-alive of the SDK. An AP that restarted, and
+     * forgot the deck, answers it with a deauthentication. An ESP32 AP did not
+     * answer an ARP request or a UDP datagram, and any frame that the AP
+     * acknowledges keeps the SDK from checking the AP itself, which it does
+     * with a null frame after 100 missed beacons. */
+    uint8_t frame[NULL_FRAME_LEN] = {NULL_FRAME_FC0, NULL_FRAME_FC1_TO_DS};
+    memcpy(&frame[4], &bssid, sizeof(bssid));
+    memcpy(&frame[10], netif->hwaddr, sizeof(bssid));
+    memcpy(&frame[16], &bssid, sizeof(bssid));
+    (void)fhost_send_80211_frame(MGMR_VIF_STA, frame, sizeof(frame), 0, NULL, NULL);
 }
 
 /* Whether a station is connected */

@@ -121,8 +121,8 @@ stateDiagram-v2
     state "Link active" as ACTIVE {
         CONNECTING --> CONNECTED: ON_CONNECTED, ON_AP_STARTED
         CONNECTING --> FAILED: ON_DISCONNECT, ON_AP_STOPPED, AP start refused
-        CONNECTED --> FAILED: ON_DISCONNECT, ON_AP_STOPPED
-        FAILED --> CONNECTED: ON_CONNECTED (station)
+        CONNECTED --> FAILED: ON_DISCONNECT, ON_AP_STOPPED, AP silent
+        FAILED --> CONNECTED: ON_CONNECTED, AP heard again (station)
     }
 
     ACTIVE --> CONNECTING: wifi.connect (apply the settings again)
@@ -132,6 +132,8 @@ stateDiagram-v2
 - Station: failed means that the last join failed and that the deck keeps
   trying. A rejoin (`ON_CONNECTING`) leaves the state at failed, until the
   join succeeds (`ON_CONNECTED`). A new failure updates `wifi.fail_reason`.
+- A station also goes to failed when its AP is silent, before the SDK reports
+  it, see [Silent AP](#silent-ap).
 - The first `ON_DISCONNECT` after the deck leaves a network, on
   `wifi.disconnect` or on a `wifi.connect` that restarts the link, does not
   change the state, whatever its status code. It is forgotten when the next
@@ -166,8 +168,12 @@ codes of `qcc74x_fw_api.h`):
 | `fail_reason` | Station: status codes |
 |---|---|
 | 1 not_found | 12 `SCAN_NO_BSSID_AND_CHANNEL` |
-| 2 auth | 7 `DEAUTH_BY_AP_WHEN_CONNECTION` before the join completed, 2, 8 and 17 |
-| 4 other | Any other code, also 7 after the join completed and 19 or 20 |
+| 2 auth | 2, 7 `DEAUTH_BY_AP_WHEN_CONNECTION`, 8 and 17 |
+| 4 other | Any other code |
+| 5 lost | Any code after the join completed, and a [silent AP](#silent-ap) |
+
+A network that is lost is joined again at once, so `fail_reason` goes on from
+5 to 1 (not_found) when the AP is not found.
 
 In AP mode: 3 (ap_start) when the SDK refuses the start or the AP stops
 before it has started, 4 (other) when it stops later.
@@ -196,22 +202,58 @@ restarts it has forgotten the deck, and nothing tells the deck at once:
 - The AP's goodbye when it stopped did not reach the deck on hardware, with
   an ESP32-C5 AP in WPA2 (on an open AP it did, and the deck rejoined at
   once).
-- An AP that is back within the beacon loss time, about 10 s, keeps the
-  link looking alive: the deck still sees its beacons.
+- An AP that is back within 3 s keeps the link looking alive: the deck still
+  sees its beacons. After a longer silence the deck reports the network as
+  lost, see [Silent AP](#silent-ap), but the SDK only gives up the link after
+  about 10 s.
 
 The deck finds out at its next frame to the AP: the restarted AP answers it
 with an unprotected deauthentication, the WiFi stack checks the link with
 an SA Query (802.11w), which the AP cannot answer, and leaves after about
-1 s with the status code 19. The deck then fails with `fail_reason` 4 and
+1 s with the status code 19. The deck then fails with `fail_reason` 5 and
 joins again.
 
 So that an idle deck sends frames, the station keep-alive of the SDK is set
-to 5 s (`wifi_mgmr_sta_keepalive_time_set()`). On hardware, after a 2 s
+to 5 s (`wifi_mgmr_sta_keepalive_time_set()`). The SDK sends it, a null
+data frame, when it handles a beacon of the AP. Without beacons, the deck's
+own null frames of [Silent AP](#silent-ap) take its place. The frame matters:
+on hardware, an ESP32-S3 AP in WPA2 answered null frames with a
+deauthentication, and ignored ARP requests and UDP datagrams. And any frame
+of the deck that the AP acknowledges resets the count of missed beacons of
+the SDK, which then does not check the AP with its own null frame after 100
+of them. On hardware, after a 2 s
 restart of the AP, the deck failed 3 to 4 s after the AP was back and was
 connected again with its address 3 s later. Without the keep-alive, it
 still showed connected after 40 s with no link, and found out when its
-DHCP lease ran out. An AP that is down for longer than the beacon loss time
-is lost after about 10 s, with or without PMF.
+DHCP lease ran out.
+
+## Silent AP
+
+The SDK reports an AP that is gone, for example switched off or out of range,
+only after more than 100 missed beacons, about 10 s, a limit that is fixed in
+its MAC library. The deck reports it earlier, from the time of the last frame
+that the MAC received from the AP, or that the AP acknowledged
+(`sta_idx_get_last_active()`). It checks this time every 500 ms while a
+network is joined:
+
+| Silent for | Effect |
+|---|---|
+| 2 s | The deck sends a null data frame at each check, the frame of the keep-alive of the SDK: an AP that is there acknowledges it, also when its beacons are not received |
+| 3 s | `wifi.state` goes to failed with `wifi.fail_reason` 5 (lost), and the network goes down: `network.ipv4.state` 0, no address |
+
+The deck does not leave the network in the SDK, so what follows is up to
+what happens to the AP:
+
+- It stays silent: the SDK gives up after about 10 s and joins again. The
+  state stays failed until the join succeeds.
+- It is heard again before that: after 2 s in which it is not silent for 1 s
+  or more, the state goes back to connected and the network comes up again,
+  with a new DHCP request in auto mode.
+- It restarted: it is heard again, but has forgotten the deck. The deck sends
+  null frames during the 2 s, so that the WiFi stack finds out, leaves and
+  joins again, see [Short AP restarts](#short-ap-restarts).
+
+So on a marginal connection the state may go to failed for a few seconds.
 
 ## Implementation
 
@@ -229,9 +271,9 @@ is lost after about 10 s, with or without PMF.
   `wifi_event_handler()` in the timer task with the scheduler suspended, so
   the handler reads the status code and queues the event, without blocking,
   to the WiFi event task (`wifi_evt`), where it may take the locks. The task
-  also collects the scan results. It sleeps on the queue between events, at
-  a priority below the SDK's WiFi task, so that the work stays out of the
-  timer task, which runs above all other tasks.
+  also collects the scan results, and checks every 500 ms that the AP joined
+  is heard. It runs at a priority below the SDK's WiFi task, so that the work
+  stays out of the timer task, which runs above all other tasks.
 - `src/wifi/wifi_api.c`: the paths.
 
 A station is started without the SDK's DHCP client (`use_dhcp` 0), and an AP

@@ -30,6 +30,7 @@ typedef enum {
     WIFI_CONN_FAIL_AUTH = 2,
     WIFI_CONN_FAIL_AP_START = 3,
     WIFI_CONN_FAIL_OTHER = 4,
+    WIFI_CONN_FAIL_LOST = 5,
 } wifi_conn_fail_reason_t;
 
 /* The status codes of the SDK that the module tells apart, WLAN_FW_* in
@@ -45,6 +46,13 @@ typedef enum {
 
 /* Station keep-alive period, in seconds */
 #define WIFI_CONN_KEEPALIVE_S 5u
+
+/* The watch for a silent AP, see wifi_conn_on_ap_silence(). In milliseconds. */
+#define WIFI_CONN_CHECK_PERIOD_MS 500u /* between two checks */
+#define WIFI_CONN_PROBE_MS 2000u       /* silent for this long: ask for an answer */
+#define WIFI_CONN_LOST_MS 3000u        /* silent for this long: the network is lost */
+#define WIFI_CONN_HEARD_MS 1000u       /* lost, and silent for less than this: heard again */
+#define WIFI_CONN_RECOVERED_MS 2000u   /* heard again for this long: the network is back */
 
 /* What an event changed: a mask of these, for the paths to notify. */
 #define WIFI_CONN_CHANGED_STATE 0x01u
@@ -70,6 +78,12 @@ typedef struct {
     bool sta_leave_requested;    // station left by the deck, its disconnect not in yet
     bool active;              // a link was asked for and not stopped
     bool joined;              // station: the running attempt got CONNECTED
+    /* The watch for a silent AP, while joined */
+    bool watched;             // checked since the join, watched_since_ms is set
+    bool silent;              // the AP went silent: lost, until it is back
+    bool heard;               // silent, but heard again since heard_since_ms
+    uint32_t watched_since_ms;
+    uint32_t heard_since_ms;
 } wifi_conn_t;
 
 /**
@@ -167,6 +181,24 @@ uint8_t wifi_conn_on_connected(wifi_conn_t *conn);
  * @param status_code The SDK status code of the disconnect.
  */
 uint8_t wifi_conn_on_disconnect(wifi_conn_t *conn, uint16_t status_code);
+
+/**
+ * @brief A check of the AP joined, every WIFI_CONN_CHECK_PERIOD_MS.
+ *
+ * The SDK reports a lost AP only after about 10 s without beacons. This
+ * reports it after WIFI_CONN_LOST_MS without any frame: the state goes to
+ * failed, with the reason lost. The SDK keeps the link meanwhile: the state
+ * goes back to connected if the AP is heard again for WIFI_CONN_RECOVERED_MS
+ * before the SDK gives up. Ignored while no network is joined.
+ *
+ * @param silent_ms Time since the last frame from the AP. The time before the
+ *                  join does not count.
+ * @param now_ms    The current time in milliseconds, may wrap.
+ * @param probe     Out: whether to send the AP a frame. An AP that is there
+ *                  acknowledges it, and one that restarted meanwhile, and
+ *                  forgot the deck, refuses it.
+ */
+uint8_t wifi_conn_on_ap_silence(wifi_conn_t *conn, uint32_t silent_ms, uint32_t now_ms, bool *probe);
 
 /**
  * @brief The deck leaves the station link: the next disconnect is not a
@@ -297,3 +329,12 @@ bool wifi_conn_get_ap_active(void);
  * @param status_code The SDK status code of a disconnect, else 0.
  */
 void wifi_conn_handle_event(uint32_t code, uint16_t status_code);
+
+/**
+ * @brief Check whether the AP joined is still heard, and update the link and
+ * the network if not, or if it is back, see wifi_conn_on_ap_silence(). Does
+ * nothing while no network is joined.
+ *
+ * Called in the WiFi event task every WIFI_CONN_CHECK_PERIOD_MS.
+ */
+void wifi_conn_check_ap(void);

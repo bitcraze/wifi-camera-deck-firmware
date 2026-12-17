@@ -75,7 +75,7 @@ The first matching row applies:
 
 | System state | Red/green |
 |---|---|
-| Error, one of:<br>- WiFi is in state failed (3). In station mode the deck keeps trying, and it ends when the deck joins again. An AP that could not start is not retried.<br>- No camera sensor was found at startup, for example the camera is not connected. Lasts until restart.<br>- The stream failed: the UDP socket could not be created or bound, or receiving the client registration failed. Lasts until restart. | Red, on |
+| Error, one of:<br>- WiFi is in state failed (3). In station mode the deck keeps trying, and it ends when the deck is connected again. An AP that could not start is not retried.<br>- No camera sensor was found at startup, for example the camera is not connected. Lasts until restart.<br>- The stream failed: the UDP socket could not be created or bound, or receiving the client registration failed. Lasts until restart. | Red, on |
 | Streaming to a client | Green, on |
 | Ready to stream: the camera is capturing, the deck has an IP address and waits for a client | Green, blinking (500 ms on, 500 ms off) |
 | Not ready, for example the camera is not capturing yet or the deck has no IP address | Green, short flash every two seconds (100 ms on, 1900 ms off) |
