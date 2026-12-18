@@ -1,4 +1,4 @@
-/* The paths of the bitcraze.wifi contract, 0.1, at the namespace wifi. The
+/* The paths of the bitcraze.wifi contract, 1.0, at the namespace wifi. The
  * settings are staged: a SET stores a value and checks it alone, and
  * wifi.connect applies them, with the settings of bitcraze.network. */
 
@@ -14,7 +14,7 @@
 
 /* Trusted-write: the Crazyflie serves SET and CMD under wifi over USB only,
  * so that a radio client cannot move the deck to another network. */
-APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 0, 1, APISERVICE_TRUSTED_WRITE);
+APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 1, 0, APISERVICE_TRUSTED_WRITE);
 
 static uint8_t cmd_scan(const apiservice_value_t *arg, apiservice_value_t *out)
 {

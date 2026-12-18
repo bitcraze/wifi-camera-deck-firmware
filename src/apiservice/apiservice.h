@@ -13,7 +13,7 @@
 
 #define APISERVICE_CONTRACT_ID "bitcraze.api"
 #define APISERVICE_CONTRACT_ID_LEN (sizeof(APISERVICE_CONTRACT_ID) - 1u)
-#define APISERVICE_VERSION_MAJOR 0u
+#define APISERVICE_VERSION_MAJOR 1u
 #define APISERVICE_VERSION_MINOR 0u
 #define APISERVICE_RX_CREDIT 1u
 
@@ -67,7 +67,7 @@
 /* Declare that the paths under the namespace ns_ implement the contract id_,
  * version major_.minor_. One per contract, at file scope in the file of its
  * paths, e.g.
- *   APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 0, 1, APISERVICE_TRUSTED_WRITE);
+ *   APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 1, 0, APISERVICE_TRUSTED_WRITE);
  * ns_ is one path segment and id_ a contract ID ("bitcraze.wifi"). flags_ is
  * 0 or APISERVICE_TRUSTED_WRITE. A path under no contract is open over any
  * link. */

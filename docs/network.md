@@ -1,6 +1,6 @@
 # Network
 
-The deck implements the `bitcraze.network` contract, version 0.1, at the
+The deck implements the `bitcraze.network` contract, version 1.0, at the
 namespace `network` of its endpoint `deck:bcCam`, through the
 [API Service](protocol/common/apiservice.md). The contract is documented with
 the other API Service contracts in the crazyflie-firmware repository. It

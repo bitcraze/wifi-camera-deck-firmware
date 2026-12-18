@@ -24,7 +24,7 @@ tasks and interrupts are started.
 ## Service Catalog
 
 The Camera Deck owns an immutable catalog for the firmware lifetime. It
-currently contains `bitcraze.api` 0.0 and `bitcraze.console` 1.0. The
+currently contains `bitcraze.api` 1.0 and `bitcraze.console` 1.0. The
 Target implementation currently allocates handles 1 and 2 respectively, but
 these values are opaque and must not be treated as profile-known bindings.
 
@@ -83,8 +83,8 @@ Target that no longer knows it.
 
 ## API Service protocol boundary
 
-The [API Service document](common/apiservice.md) is Draft and outside
-this link-readiness change. This profile does not define an API Service specific MTU, fragmentation, or
-chunking scheme. The Link never fragments; if a service later needs a logical
+This profile does not define an API Service specific MTU, fragmentation, or
+chunking scheme: an [API Service](common/apiservice.md) message fits in one
+frame. The Link never fragments; if a service later needs a logical
 payload larger than 85 bytes, its Service Contract must define the required
 fragmentation, chunking, and reassembly.

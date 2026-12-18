@@ -12,19 +12,10 @@ declared next to its paths with `APISERVICE_CONTRACT`, and listed to the
 client by `meta.contract_count` and `meta.contract`, see
 [Contract entries](#contract-entries).
 
-The deck sends `NOTIFY` messages, see [Notification design](#notification-design).
-`NOTIFY` is not part of version `0.0` of the
-[API Service protocol](common/apiservice.md), which otherwise
-describes what the deck implements. Everything else in this document is
-version `0.0`. The protocol does not say what a `0.0` client does with a
-`NOTIFY`. The Crazyflie firmware classifies every message with a kind of
-`0xc0` or above as unsolicited and drops it after it has taken it from its
-receive slot (`syslink2_apiservice.c`), so a `NOTIFY` does not disturb
-its requests.
-
-The deck handles `CMD`, see [CMD handler](#cmd-handler) and
-[Command entries](#command-entries). `CMD` is added to version `0.0`; the version
-is not changed.
+The deck implements version `1.0` of the
+[API Service protocol](common/apiservice.md). It sends `NOTIFY` messages, see
+[Notification design](#notification-design), and handles `CMD`, see
+[CMD handler](#cmd-handler) and [Command entries](#command-entries).
 
 ## Definitions
 
@@ -785,7 +776,7 @@ The value type codes are plain constants in
 [apiservice_value.h](../../src/apiservice/apiservice_value.h), one per type in
 [Value encoding](common/apiservice.md#value-encoding).
 
-#### Value types in version 0.0
+#### Value types in version 1.0
 
 | Value type | On the wire |
 | --- | --- |
@@ -1630,11 +1621,11 @@ A contract, as defined in the [API Service protocol](common/apiservice.md#contra
 is declared once, in the file of its paths, with `APISERVICE_CONTRACT`:
 
 ```c
-APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 0, 1, APISERVICE_TRUSTED_WRITE);
+APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 1, 0, APISERVICE_TRUSTED_WRITE);
 ```
 
 It says that the paths whose first segment is the namespace (`wifi.*`)
-implement the contract `bitcraze.wifi`, version 0.1, and gives its flags. Path
+implement the contract `bitcraze.wifi`, version 1.0, and gives its flags. Path
 entries do not name their contract: a path belongs to the contract whose
 namespace is its first segment, the same rule the Crazyflie applies. A path
 under no contract (`debug.*`) is open over any link.
@@ -2077,7 +2068,7 @@ Example:
 contracts:
   - namespace: "group"
     id: "bitcraze.group"
-    version: "0.1"
+    version: "1.0"
     trusted_write: false
 
 get:
@@ -2176,11 +2167,11 @@ same path, call `apiservice_notify(path)` so that the client gets a
 ### APISERVICE_CONTRACT - Declaring a contract
 
 ```c
-APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 0, 1, APISERVICE_TRUSTED_WRITE);
+APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 1, 0, APISERVICE_TRUSTED_WRITE);
 ```
 
 Declares that the paths under the namespace `wifi` implement the contract
-`bitcraze.wifi`, version 0.1. Use it once per contract, at file scope, in the
+`bitcraze.wifi`, version 1.0. Use it once per contract, at file scope, in the
 file that registers the paths of the namespace. The contract's documentation
 gives the ID, the version and whether it is trusted-write:
 
@@ -2352,7 +2343,7 @@ APISERVICE_STATE_FN("led.ap_blink_period_ms", APISERVICE_VALUE_TYPE_U16,
 ```
 
 `network_get_ready()` and `led_set_blink()` are existing functions in the
-firmware. The two paths are examples and are not registered in version `0.0`.
+firmware. The two paths are examples and are not registered by the firmware.
 
 #### Guidelines for implementing get and set functions
 

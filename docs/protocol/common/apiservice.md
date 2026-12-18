@@ -1,8 +1,6 @@
 # API Service
 
-> **Status: Draft.** This protocol is outside the UART Link readiness change.
-> Its service-specific MTU, fragmentation, and chunking rules are intentionally
-> not designed by that change.
+> **Status: Stable, version 1.0.**
 
 The API Service is the machine-readable service used for device or
 application configuration, commands, status reads, responses, and unsolicited
@@ -20,58 +18,24 @@ handle for the Active session. Numeric handle assignment is Target
 implementation-dependent; Initiators discover and bind it through the Service
 Descriptor for each Link session.
 
-The proposed v1 Service Contract described in this draft is `bitcraze.api`
-version `1.0`. Stable Service Contracts use `major >= 1`. Version `0.0` is a
-pre-contract implementation marker used during bring-up. A peer must not treat
-`0.0` as compatible with the stable `bitcraze.api` 1.0 Service Contract.
+This document defines the `bitcraze.api` Service Contract, version `1.0`.
+Stable Service Contracts use `major >= 1`.
 
-## Current bring-up subset
+## Version 1.0
 
-The current Camera Deck firmware advertises `bitcraze.api` as version `0.0`
-while it implements only a bring-up subset of this document. In particular, a
-`0.0` implementation is not required to provide all stable v1 behavior such as
-the complete stable error taxonomy, notifications, or full path/value
-validation. Strings are an exception: `0.0` validates them in full, as UTF-8
-without NUL bytes.
+In version `1.0`:
 
-Scope of `bitcraze.api` version `0.0`:
-
-IT request operations:
-
-```text
-GET      read a path
-SET      update a writable path
-CMD      invoke a command path
-```
-
-TI response kinds:
-
-```text
-OK        operation completed without a returned value
-VALUE     operation completed with a returned value
-ERROR     operation failed
-```
-
-TI unsolicited message kinds:
-
-```text
-NOTIFY    unsolicited path/value change
-```
-
-Paths:
-
-- Only full paths are supported. A request must name the complete path to a
-  single variable or command.
-- `meta.contract_count` and `meta.contract` are provided, see
+- A request names a path by its full ASCII path string: the complete path to
+  a single variable or command. There are no opaque handles to paths.
+- No table of contents is put on the wire: paths cannot be enumerated or
+  discovered through the API Service. `meta.contract_count` and
+  `meta.contract` list the contracts of the Target, see
   [Contracts](#contracts). An Initiator reads them to probe the API Service.
-- No table of contents is put on the wire; paths cannot be enumerated or
-  discovered through the API Service.
-- There are no opaque handles to paths; paths are always identified by their
-  ASCII path string.
+- A message fits in one frame of the Link: there is no fragmentation and no
+  chunking.
 
-This document preserves the intended stable `bitcraze.api` 1.0 direction;
-features not implemented by a `0.0` peer are future/stable-contract behavior,
-not guarantees of the pre-contract implementation.
+The Camera Deck firmware advertises `bitcraze.api` version `1.0` and
+implements all of this document.
 
 ## Scope
 
@@ -131,14 +95,9 @@ Rules:
 - Valid path syntax is `segment("." segment)*`.
 - A segment matches `[A-Za-z0-9][A-Za-z0-9_]*`.
 
-A request may also identify a path by an
-opaque handle retrieved from a table of contents, instead of by its ASCII path
-string. The path field itself encodes the path type, that is, whether it
-carries a path string or a handle.
-
-> **TBD:** How the path field encodes the path type is not decided. One
-> suggestion is to use `path_len = 0`, which is invalid for a path string, to
-> mark a handle.
+`path_len = 0` is reserved: a later version may use it to name a path by an
+opaque handle from a table of contents. A `1.0` Target answers a path field
+with `path_len = 0` with `ERROR malformed_message`.
 
 ## API Service Metadata
 
@@ -187,7 +146,7 @@ Rules:
 - `major` changes for incompatible contract changes.
 - `minor` changes for backwards-compatible additions.
 - Firmware version is separate from contract identity.
-- Full path-by-path introspection is not part of `0.0`.
+- Full path-by-path introspection is not part of `1.0`.
 - A Target implements at most one contract per namespace.
 
 `meta.contract` returns one entry as a `bytes` value:
