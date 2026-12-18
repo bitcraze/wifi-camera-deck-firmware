@@ -35,7 +35,7 @@
 #define JPEG_AREA_SIZE        (2 * 1024 * 1024)
 /* A middle value: frame size follows the scene, and on a busy scene at 1280x720 the WiFi already
  * limits the frame rate at this quality. */
-#define DEFAULT_JPEG_QUALITY  40
+#define DEFAULT_JPEG_QUALITY  50
 #define JPEG_QUALITY_MIN      1
 #define JPEG_QUALITY_MAX      100
 

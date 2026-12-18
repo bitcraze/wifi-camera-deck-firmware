@@ -183,7 +183,7 @@ just clean
 ### Getting a smooth video stream
 
 The camera deck sends its video over WiFi. At the default settings one
-deck sends about 7 Mbit/s, which is a lot for a 2.4 GHz WiFi network to
+deck sends about 10 Mbit/s, which is a lot for a 2.4 GHz WiFi network to
 carry for one small device. Everything else on the same WiFi channel
 shares that capacity with the deck: other camera decks, laptops, phones,
 and even neighbouring networks. When the channel is busy, the deck has to

@@ -50,7 +50,7 @@ No path of this contract sends `NOTIFY`.
 | `mirror` | GET SET | `bool` | false | Mirror the picture left to right |
 | `flip` | GET SET | `bool` | false | Flip the picture top to bottom |
 | `color` | GET SET | `bool` | true | Color picture. False gives a gray picture. |
-| `jpeg_quality` | GET SET | `u8` 1 to 100 | 40 | JPEG quality of the stream. Higher gives a better picture and larger frames. |
+| `jpeg_quality` | GET SET | `u8` 1 to 100 | 50 | JPEG quality of the stream. Higher gives a better picture and larger frames. |
 
 ### Frame rate
 
