@@ -110,7 +110,8 @@ int32_t wifi_conn_store_ssid(wifi_conn_t *conn, const uint8_t *ssid, size_t ssid
  * @param password_len 0 for an open network, or WIFI_CONN_PASSWORD_MIN_LEN to
  *                    WIFI_CONN_PASSWORD_MAX_LEN.
  *
- * @return 0, or -EINVAL for any other length, or a NUL in the passphrase.
+ * @return 0, or -EINVAL for any other length, or a character outside
+ *         printable ASCII (0x20 to 0x7e) in the passphrase.
  */
 int32_t wifi_conn_store_password(wifi_conn_t *conn, const char *password, size_t password_len);
 

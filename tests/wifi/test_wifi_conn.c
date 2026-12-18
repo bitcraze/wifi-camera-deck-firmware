@@ -494,6 +494,18 @@ static void test_password_with_nul_is_refused(void)
     CHECK(wifi_conn_store_password(&s_conn, "pass\0word", 9) == -EINVAL);
 }
 
+static void test_password_is_printable_ascii(void)
+{
+    wifi_conn_reset(&s_conn);
+    CHECK(wifi_conn_store_password(&s_conn, " !~secret", 9) == 0);
+    CHECK(wifi_conn_store_password(&s_conn, "pass\tword", 9) == -EINVAL);
+    CHECK(wifi_conn_store_password(&s_conn, "pass\x7fword", 9) == -EINVAL);
+    /* "lösenord" in UTF-8 */
+    CHECK(wifi_conn_store_password(&s_conn, "l\xc3\xb6senord", 9) == -EINVAL);
+    CHECK(s_conn.password_len == 9);
+    CHECK(memcmp(s_conn.password, " !~secret", 9) == 0);
+}
+
 static void test_mode(void)
 {
     wifi_conn_reset(&s_conn);
@@ -1736,6 +1748,7 @@ int main(void)
     test_ssid_is_bytes();
     test_password_length();
     test_password_with_nul_is_refused();
+    test_password_is_printable_ascii();
     test_mode();
     test_ap_channel();
     test_country();

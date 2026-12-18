@@ -123,8 +123,8 @@ static uint8_t set_password(void *ctx, const apiservice_value_t *in)
 {
     (void)ctx;
     if (wifi_set_password((const char *)in->data, in->len) != 0) {
-        apiservice_error_detail("password must be empty or %d to %d bytes", WIFI_CONN_PASSWORD_MIN_LEN,
-                                WIFI_CONN_PASSWORD_MAX_LEN);
+        apiservice_error_detail("password must be empty or %d to %d printable ASCII characters",
+                                WIFI_CONN_PASSWORD_MIN_LEN, WIFI_CONN_PASSWORD_MAX_LEN);
         return APISERVICE_ERROR_INVALID_VALUE;
     }
     return 0;

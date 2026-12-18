@@ -36,7 +36,8 @@ int32_t wifi_set_ssid(const uint8_t *ssid, size_t len);
 /* The stored SSID. size is at least 32. */
 int32_t wifi_get_ssid(uint8_t *ssid, size_t size, size_t *len);
 /* Stores the passphrase, not NUL-terminated: len 0 for an open network, or
- * 8 to 63. -EINVAL otherwise. It is kept in RAM only and never read back. */
+ * 8 to 63 printable ASCII characters. -EINVAL otherwise. It is kept in RAM
+ * only and never read back. */
 int32_t wifi_set_password(const char *password, size_t len);
 /* Stores the mode, a wifi_mode_t. -EINVAL otherwise. */
 int32_t wifi_set_mode(uint8_t mode);

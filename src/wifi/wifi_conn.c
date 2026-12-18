@@ -100,11 +100,24 @@ int32_t wifi_conn_store_ssid(wifi_conn_t *conn, const uint8_t *ssid, size_t ssid
     return 0;
 }
 
+/* A WPA passphrase is printable ASCII, 0x20 to 0x7e. */
+static bool password_is_printable_ascii(const char *password, size_t password_len)
+{
+    for (size_t i = 0; i < password_len; i++) {
+        const unsigned char c = (unsigned char)password[i];
+        if (c < 0x20u || c > 0x7eu) {
+            return false;
+        }
+    }
+    return true;
+}
+
 int32_t wifi_conn_store_password(wifi_conn_t *conn, const char *password, size_t password_len)
 {
     if (password_len != 0 &&
         (password == NULL || password_len < WIFI_CONN_PASSWORD_MIN_LEN ||
-         password_len > WIFI_CONN_PASSWORD_MAX_LEN || memchr(password, '\0', password_len) != NULL)) {
+         password_len > WIFI_CONN_PASSWORD_MAX_LEN ||
+         !password_is_printable_ascii(password, password_len))) {
         return -EINVAL;
     }
     memset(conn->password, 0, sizeof(conn->password));

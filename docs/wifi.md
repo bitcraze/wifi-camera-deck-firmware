@@ -68,7 +68,9 @@ against its own copy of the list, `src/wifi/wifi_country.c`.
   on the AP, after AP outages of 5 to 90 s, and when the AP appeared after
   the join had started.
 - The station keep-alive is 5 s, see [Short AP restarts](#short-ap-restarts).
-- `wifi.rssi` is the signal of the last beacon of the AP joined.
+- `wifi.rssi` is the signal of the last beacon of the AP joined. It is 0, no
+  value, in AP mode, when the deck is not joined, and when the SDK gives no
+  value.
 - `wifi.channel_width` and `wifi.center_freq` are those of the channel that
   the SDK uses for the link (`fhost_get_vif_status()`). The SDK joins a
   40 MHz network with 40 MHz, its default (`ht40_enable`). It may change the
