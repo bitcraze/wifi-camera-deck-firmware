@@ -1,3 +1,13 @@
+/*
+ * Copyright (c) 2024 Qualcomm Technologies, Inc. All rights reserved.
+ * Copyright (c) 2026 Bitcraze AB
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * Derived from examples/peripherals/mjpeg/mjpeg_cam_normal/jpeg_head.h
+ * in the QCC74x SDK (QCCSDK-QCC74x). License text:
+ * LICENSES/BSD-3-Clause-Qualcomm.txt
+ */
+
 #pragma once
 
 #include "stdint.h"

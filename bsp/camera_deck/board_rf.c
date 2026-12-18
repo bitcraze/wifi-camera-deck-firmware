@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2024 Qualcomm Technologies, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * Copied from bsp/board/qcc74xdk/board_rf.c
+ * in the QCC74x SDK (QCCSDK-QCC74x). License text:
+ * LICENSES/BSD-3-Clause-Qualcomm.txt
+ */
+
 #include <stdint.h>
 #include <stdarg.h>
 #include <errno.h>

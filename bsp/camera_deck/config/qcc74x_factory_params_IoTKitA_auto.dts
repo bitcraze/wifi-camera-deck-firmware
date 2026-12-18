@@ -67,3 +67,11 @@
         };
     };
 };
+
+// Copyright (c) 2024 Qualcomm Technologies, Inc. All rights reserved.
+// Copyright (c) 2026 Bitcraze AB
+// SPDX-License-Identifier: BSD-3-Clause
+//
+// Derived from bsp/board/qcc74xdk/config/qcc74x_factory_params_IoTKitA_auto.dts
+// in the QCC74x SDK (QCCSDK-QCC74x). License text:
+// LICENSES/BSD-3-Clause-Qualcomm.txt

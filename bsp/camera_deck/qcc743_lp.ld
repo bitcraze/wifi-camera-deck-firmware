@@ -1,3 +1,13 @@
+/*
+ * Copyright (c) 2024 Qualcomm Technologies, Inc. All rights reserved.
+ * Copyright (c) 2026 Bitcraze AB
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * Derived from bsp/board/qcc74xdk/qcc743_lp_ncp.ld
+ * in the QCC74x SDK (QCCSDK-QCC74x). License text:
+ * LICENSES/BSD-3-Clause-Qualcomm.txt
+ */
+
 /* configure the CPU type */
 OUTPUT_ARCH( "riscv" )
 

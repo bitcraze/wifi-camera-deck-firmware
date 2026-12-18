@@ -189,4 +189,12 @@ are patches in `patches/qccsdk/`, see its [README](patches/qccsdk/README.md).
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
 
+Some files are copied or derived from other projects and keep their own license, given in a header at the top of each file:
+
+- Board support files, linker scripts, flash configuration and the JPEG header code, from the QCC74x SDK (QCCSDK-QCC74x): BSD-3-Clause, see [LICENSES/BSD-3-Clause-Qualcomm.txt](LICENSES/BSD-3-Clause-Qualcomm.txt).
+- `config/FreeRTOSConfig.h`, from FreeRTOS: MIT.
+- `config/mbedtls_sample_config.h`, from Mbed TLS: Apache-2.0.
+
+The patches in `patches/qccsdk/` quote lines of QCC74x SDK files, which are under the SDK's BSD-3-Clause license.
+
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this project by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

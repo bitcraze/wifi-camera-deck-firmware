@@ -1,3 +1,13 @@
+/*
+ * Copyright (c) 2024 Qualcomm Technologies, Inc. All rights reserved.
+ * Copyright (c) 2026 Bitcraze AB
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * Derived from components/wireless/wifi6/qcc74x_fhost/include/wifi_mgmr_ext.h
+ * in the QCC74x SDK (QCCSDK-QCC74x). License text:
+ * LICENSES/BSD-3-Clause-Qualcomm.txt
+ */
+
 #pragma once
 
 /* The part of the SDK's wifi_mgmr_ext.h that wifi_scan.c and wifi_conn.c

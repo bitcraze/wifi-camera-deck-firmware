@@ -1,3 +1,13 @@
+/*
+ * Copyright (c) 2024 Qualcomm Technologies, Inc. All rights reserved.
+ * Copyright (c) 2026 Bitcraze AB
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * Derived from bsp/board/qcc74xdk/board.c
+ * in the QCC74x SDK (QCCSDK-QCC74x). License text:
+ * LICENSES/BSD-3-Clause-Qualcomm.txt
+ */
+
 #include "qcc74x_uart.h"
 #include "qcc74x_gpio.h"
 #include "qcc74x_clock.h"

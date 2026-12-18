@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2024 Qualcomm Technologies, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * Copied from bsp/board/qcc74xdk/fw_header.c
+ * in the QCC74x SDK (QCCSDK-QCC74x). License text:
+ * LICENSES/BSD-3-Clause-Qualcomm.txt
+ */
+
 #include "fw_header.h"
 
 __attribute__((section(".fw_header"))) struct bootheader_t fw_header = {
