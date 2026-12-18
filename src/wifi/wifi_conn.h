@@ -207,8 +207,10 @@ uint8_t wifi_conn_on_ap_silence(wifi_conn_t *conn, uint32_t silent_ms, uint32_t 
 
 /**
  * @brief The deck leaves the station link: the next disconnect is not a
- * failure. Until the next join starts, at CONNECTING: a leave that gives no
- * disconnect is then forgotten.
+ * failure. Until the next join starts, at CONNECTING, or is done, at
+ * CONNECTED: a leave that gives no disconnect is then forgotten. A leave
+ * gives none when the SDK is between two of its own joins, and the SDK did
+ * not post CONNECTING in tests on hardware.
  */
 void wifi_conn_expect_sta_leave(wifi_conn_t *conn);
 

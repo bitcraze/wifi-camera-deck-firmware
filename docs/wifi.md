@@ -101,7 +101,7 @@ of the SDK:
 | `CODE_WIFI_ON_CONNECTED` | 4 | station | connected |
 | `CODE_WIFI_ON_DISCONNECT` | 5 | station | failed, with a status code, see [Fail reasons](#fail-reasons) |
 | `CODE_WIFI_ON_GOT_IP` | 7 | station | Passed to the network module |
-| `CODE_WIFI_ON_CONNECTING` | 8 | station | connecting; a rejoin after a failure stays failed |
+| `CODE_WIFI_ON_CONNECTING` | 8 | station | connecting; a rejoin after a failure stays failed. Not seen on hardware |
 | `CODE_WIFI_ON_SCAN_DONE` | 9 | | A scan started by `wifi.scan` is done |
 | `CODE_WIFI_ON_AP_STARTED` | 11 | AP | connected |
 | `CODE_WIFI_ON_AP_STOPPED` | 12 | AP | failed, unless the deck stopped the AP itself |
@@ -142,7 +142,11 @@ stateDiagram-v2
 - The first `ON_DISCONNECT` after the deck leaves a network, on
   `wifi.disconnect` or on a `wifi.connect` that restarts the link, does not
   change the state, whatever its status code. It is forgotten when the next
-  join starts (`ON_CONNECTING`).
+  join starts (`ON_CONNECTING`) or is done (`ON_CONNECTED`): a leave while
+  the SDK is between two of its own joins, after a loss, gives no
+  `ON_DISCONNECT`, and the SDK did not post `ON_CONNECTING` in tests on
+  hardware. If the next join fails instead, its first failure is taken for
+  the leave, and the state shows failed at the next try.
 - Any other `ON_DISCONNECT` is a failure, including the status codes 19 and
   20 (`WLAN_FW_DISCONNECT_BY_USER_*`): the WiFi stack gives them to every
   disconnect it makes while joined, also the ones the deck did not ask for,

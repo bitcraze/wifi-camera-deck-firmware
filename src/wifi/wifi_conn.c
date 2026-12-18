@@ -214,7 +214,9 @@ uint8_t wifi_conn_on_connecting(wifi_conn_t *conn)
 {
     uint8_t changed;
 
-    /* A join starts after the leave: its disconnect, if any, is in. */
+    /* A join starts after the leave: its disconnect, if any, is in. The SDK
+     * did not post this event in tests on hardware, see
+     * wifi_conn_on_connected(). */
     conn->sta_leave_requested = false;
     if (!station_event(conn, &changed)) {
         return changed;
@@ -232,6 +234,10 @@ uint8_t wifi_conn_on_connected(wifi_conn_t *conn)
 {
     uint8_t changed;
 
+    /* A join is done, so the disconnect of a leave before it is in, or none
+     * comes: a leave while the SDK is between two of its own joins gives
+     * none. Otherwise the next loss would be taken for that leave. */
+    conn->sta_leave_requested = false;
     if (!station_event(conn, &changed)) {
         return changed;
     }

@@ -676,6 +676,24 @@ static void test_leave_is_forgotten_when_a_join_starts(void)
     CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_LOST);
 }
 
+static void test_leave_is_forgotten_when_a_join_is_done(void)
+{
+    /* A leave while the SDK is between two of its own joins gives no
+     * disconnect, and the SDK posts no CONNECTING: the join that is done
+     * clears it, so that the next loss is reported. */
+    init_with_network();
+    wifi_conn_begin(&s_conn);
+    wifi_conn_on_connected(&s_conn);
+    wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_DISCONNECT_BY_USER_WITH_DEAUTH);
+    wifi_conn_expect_sta_leave(&s_conn);
+    wifi_conn_begin(&s_conn);
+    CHECK(wifi_conn_on_connected(&s_conn) == WIFI_CONN_CHANGED_STATE);
+    CHECK(s_conn.state == WIFI_CONN_STATE_CONNECTED);
+    CHECK(wifi_conn_on_disconnect(&s_conn, WIFI_CONN_CODE_DISCONNECT_BY_USER_WITH_DEAUTH) != 0);
+    CHECK(s_conn.state == WIFI_CONN_STATE_FAILED);
+    CHECK(s_conn.fail_reason == WIFI_CONN_FAIL_LOST);
+}
+
 /* Joined, and the first check done at now_ms with the AP heard. */
 static void init_watched(uint32_t now_ms)
 {
@@ -1731,6 +1749,7 @@ int main(void)
     test_leave_during_a_join_is_not_a_failure();
     test_stack_disconnect_is_a_failure();
     test_leave_is_forgotten_when_a_join_starts();
+    test_leave_is_forgotten_when_a_join_is_done();
     test_silent_ap_is_probed_then_lost();
     test_silence_before_the_join_does_not_count();
     test_ap_heard_again_is_connected_after_a_while();
