@@ -432,6 +432,7 @@ static int handle_management(uartlink_initiator_fixture_t *fixture,
         clear_session(fixture);
         clear_pending(fixture);
         fixture->faulted = false;
+        fixture->boot_notices++;
         return UARTLINK_OK;
 
     default:

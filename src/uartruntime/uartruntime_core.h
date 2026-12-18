@@ -66,6 +66,13 @@ int32_t uartruntime_core_init_with_console(uartruntime_core_t *runtime,
                                            const uartruntime_io_t *io,
                                            consoleservice_spool_t *console_spool);
 
+/*
+ * Tells the Crazyflie that the deck has (re)started, so that it establishes a
+ * new Link session. Call once at boot, after the transport is ready. The notice
+ * waits in the Link Management queue while the transport is busy.
+ */
+int32_t uartruntime_core_send_boot_notice(uartruntime_core_t *runtime);
+
 /* Called from the dedicated UART RX task with an ordered byte span. */
 void uartruntime_core_receive(uartruntime_core_t *runtime,
                               const uint8_t *bytes,

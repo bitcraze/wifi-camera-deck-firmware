@@ -1,4 +1,5 @@
 #include "test_support.h"
+#include "golden_vectors.h"
 #include "apiservice_mock.h"
 #include "runtime_sim.h"
 #include "apiservice.h"
@@ -758,8 +759,54 @@ static void test_apiservice_notify_larger_than_the_payload_is_dropped(void)
     TEST_ASSERT_TRUE(!runtime.apiservice_notify_pending);
 }
 
+static void test_boot_notice_is_sent_once_the_transport_accepts_it(void)
+{
+    uartruntime_core_t runtime;
+    fake_transport_t transport = { .try_busy = true };
+    const uartruntime_io_t io = fake_io(&transport);
+
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+                       uartruntime_core_send_boot_notice(&runtime));
+    TEST_ASSERT_EQ_INT(0u, transport.count);
+
+    transport.try_busy = false;
+    uartruntime_core_process(&runtime);
+    TEST_ASSERT_EQ_INT(1u, transport.count);
+    TEST_ASSERT_EQ_INT(uartlink_golden_boot_notice_frame_len,
+                       transport.lengths[0]);
+    TEST_ASSERT_TRUE(memcmp(uartlink_golden_boot_notice_frame,
+                            transport.packets[0],
+                            transport.lengths[0]) == 0);
+    TEST_ASSERT_EQ_INT(UARTLINK_LINK_INACTIVE,
+                       uartruntime_core_get_state(&runtime));
+}
+
+static void test_boot_notice_ends_the_initiator_session(void)
+{
+    uartruntime_core_t runtime;
+    fake_transport_t transport = {0};
+    const uartruntime_io_t io = fake_io(&transport);
+    uartlink_initiator_fixture_t fixture;
+
+    TEST_ASSERT_EQ_INT(UARTLINK_OK, uartruntime_core_init(&runtime, &io));
+    TEST_ASSERT_TRUE(establish_and_discover_apiservice(
+                         &fixture, &runtime, &transport) != 0u);
+    TEST_ASSERT_TRUE(fixture.active);
+
+    TEST_ASSERT_EQ_INT(UARTLINK_OK,
+                       uartruntime_core_send_boot_notice(&runtime));
+    deliver_all(&fixture, &transport);
+    TEST_ASSERT_EQ_INT(1u, fixture.boot_notices);
+    TEST_ASSERT_TRUE(!fixture.active);
+    TEST_ASSERT_EQ_INT(UARTLINK_LINK_INACTIVE,
+                       uartruntime_core_get_state(&runtime));
+}
+
 int main(void)
 {
+    test_boot_notice_is_sent_once_the_transport_accepts_it();
+    test_boot_notice_ends_the_initiator_session();
     test_console_waits_for_credit_and_retries_busy_queue();
     test_console_overwrite_while_queue_is_busy_preserves_new_bytes();
     test_console_session_reset_resends_only_unaccepted_data();

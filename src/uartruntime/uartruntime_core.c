@@ -412,6 +412,18 @@ int32_t uartruntime_core_init(uartruntime_core_t *runtime,
     return uartruntime_core_init_with_console(runtime, io, NULL);
 }
 
+int32_t uartruntime_core_send_boot_notice(uartruntime_core_t *runtime)
+{
+    if (runtime == NULL) {
+        return UARTLINK_ERR_BAD_ARGUMENT;
+    }
+    const int32_t result = uartlink_send_boot_notice(&runtime->endpoint);
+    if (result == UARTLINK_OK) {
+        runtime_process_events(runtime);
+    }
+    return result;
+}
+
 void uartruntime_core_receive(uartruntime_core_t *runtime,
                               const uint8_t *bytes,
                               uint16_t length)

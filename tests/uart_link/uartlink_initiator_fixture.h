@@ -49,6 +49,7 @@ typedef struct uartlink_initiator_fixture_t {
     uint8_t rx_service;
     uint16_t rx_payload_len;
     uint8_t rx_payload[UARTLINK_NORMAL_MAX_PAYLOAD];
+    uint32_t boot_notices;
 } uartlink_initiator_fixture_t;
 
 void uartlink_initiator_fixture_init(uartlink_initiator_fixture_t *fixture);

@@ -76,6 +76,11 @@ credit and per-session runtime state without changing the catalog. A Target
 `BOOT_NOTICE` is accepted in Inactive or Active and returns the peers to
 Inactive. Link Fault still requires external recovery.
 
+The Target sends `BOOT_NOTICE` once each time it starts. An Initiator that
+still holds a session from before a Target restart, for example after a deck
+watchdog reset, then establishes a new session instead of waiting on a
+Target that no longer knows it.
+
 ## API Service protocol boundary
 
 The [API Service document](common/apiservice.md) is Draft and outside

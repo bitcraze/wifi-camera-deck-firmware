@@ -24,7 +24,7 @@ cc $COMMON_FLAGS tests/uart_link/test_uart_link_sim.c tests/uart_link/uartlink_i
 cc $COMMON_FLAGS $APISERVICE_FLAGS tests/uart_link/test_apiservice.c $APISERVICE_SOURCES $APISERVICE_LINK_FLAGS -o /tmp/apiservice_test
 cc $COMMON_FLAGS $APISERVICE_FLAGS tests/uart_link/test_apiservice_var.c $APISERVICE_SOURCES $APISERVICE_LINK_FLAGS -o /tmp/apiservice_var_test
 cc $COMMON_FLAGS tests/uart_link/test_uarttransport_rx_ring.c src/uartruntime/uarttransport_rx_ring.c -o /tmp/uarttransport_rx_ring_test
-cc $COMMON_FLAGS tests/uart_link/test_uartruntime_core.c tests/uart_link/runtime_sim.c tests/uart_link/uartlink_initiator_fixture.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c src/uartlink/uartlink.c src/uartruntime/uartruntime_core.c $APISERVICE_MOCK_SOURCES src/consoleservice/consoleservice.c -o /tmp/uartruntime_core_test
+cc $COMMON_FLAGS tests/uart_link/test_uartruntime_core.c tests/uart_link/golden_vectors.c tests/uart_link/runtime_sim.c tests/uart_link/uartlink_initiator_fixture.c src/uartlink/uartlink_crc.c src/uartlink/uartlink_frame.c src/uartlink/uartlink.c src/uartruntime/uartruntime_core.c $APISERVICE_MOCK_SOURCES src/consoleservice/consoleservice.c -o /tmp/uartruntime_core_test
 # The only test that uses the entry table of the linker.
 cc $COMMON_FLAGS $APISERVICE_FLAGS tests/uart_link/test_apiservice_macros.c $APISERVICE_SOURCES $APISERVICE_LINK_FLAGS -o /tmp/apiservice_macros_test
 # The camera paths of camera_api.c, from its registration lines, with the

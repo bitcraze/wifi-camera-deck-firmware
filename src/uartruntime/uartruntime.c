@@ -265,6 +265,18 @@ int32_t uartruntime_init(void)
         return transport_result;
     }
 
+    /* The Crazyflie keeps its session when only the deck restarts. Tell it
+     * that the deck has booted, so that it connects again. */
+    runtime_lock_wait();
+    const int32_t notice_result =
+        uartruntime_core_send_boot_notice(&s_runtime_core);
+    runtime_report_state_change();
+    runtime_unlock();
+    if (notice_result != UARTLINK_OK) {
+        CONSOLE_ERROR(UART, "Failed to send the boot notice");
+        return notice_result;
+    }
+
     if (xTaskCreate(runtime_console_task,
                     "uart_console",
                     UART_CONSOLE_TASK_STACK_WORDS,

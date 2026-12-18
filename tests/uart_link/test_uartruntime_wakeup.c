@@ -178,7 +178,10 @@ int main(void)
     qcc74x_console_write((const uint8_t *)"boot", 4u);
     TEST_ASSERT_EQ_INT(0u, s_task_notifications);
     TEST_ASSERT_EQ_INT(0u, s_isr_notifications);
+    uartlink_initiator_fixture_init(&s_peer);
     TEST_ASSERT_EQ_INT(0, uartruntime_init());
+    /* A deck that restarts tells the Crazyflie, which connects again. */
+    TEST_ASSERT_EQ_INT(1u, s_peer.boot_notices);
     TEST_ASSERT_EQ_INT(1u, s_task_notifications);
     run_console_until_blocked();
     TEST_ASSERT_EQ_INT(4u,
@@ -186,7 +189,6 @@ int main(void)
 
     uint8_t frame[UARTLINK_FRAME_MAX_ENCODED_SIZE];
     size_t length;
-    uartlink_initiator_fixture_init(&s_peer);
     TEST_ASSERT_EQ_INT(UARTLINK_OK, uartlink_initiator_fixture_make_establish(
         &s_peer, frame, sizeof(frame), &length));
     receive_frame(frame, length);
