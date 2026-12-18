@@ -1,7 +1,7 @@
 # bcCam.camera contract
 
-> **Status: Draft, version 0.3.** Paths and values may still change. See
-> [API Service contracts][contracts] for the conventions and the version rule.
+> **Status: Stable, version 1.0.** See [API Service contracts][contracts] for
+> the conventions and the version rule.
 
 `bcCam.camera` holds the settings of the picture and the video stream of the
 Crazyflie® WiFi Camera Deck, and the frame counters of the stream. The WiFi
@@ -11,7 +11,7 @@ link and the network have their own contracts, see [WiFi](wifi.md) and
 | | |
 |---|---|
 | Contract ID | `bcCam.camera` |
-| Version | 0.3 |
+| Version | 1.0 |
 | Trusted-write | No: `SET` works over any link |
 
 The deck mounts the contract at the namespace `camera` of its endpoint
@@ -218,9 +218,9 @@ and `flip` off. `mirror` and `flip` do not move them.
 
 ## Message size
 
-An endpoint that implements `bcCam.camera` 0.1 at a namespace of n bytes
-needs a `max_request` of at least 48 + n bytes, and a `max_response` of at
-least 22 bytes:
+An endpoint that implements this version of `bcCam.camera` at a namespace of
+n bytes needs a `max_request` of at least 48 + n bytes, and a `max_response`
+of at least 22 bytes:
 
 - The longest request is `SET auto_exposure_zone_weights`, with 16 bytes of
   data: 5 + (n + 27) + 16 = 48 + n bytes.
