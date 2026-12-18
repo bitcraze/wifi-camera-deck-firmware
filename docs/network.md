@@ -1,11 +1,13 @@
 # Network
 
-The deck implements the [`bitcraze.network`][contract] contract, version 0.1,
-at the namespace `network` of its endpoint `deck:bcCam`. The contract defines
-the hostname, the IPv4 settings and modes, and the IPv4 state. The link that
-carries the network is the [WiFi](wifi.md): `wifi.connect` applies the
-settings of both contracts and brings the link up, and the network follows
-the link up and down.
+The deck implements the `bitcraze.network` contract, version 0.1, at the
+namespace `network` of its endpoint `deck:bcCam`, through the
+[API Service](protocol/common/apiservice.md). The contract is documented with
+the other API Service contracts in the crazyflie-firmware repository. It
+defines the hostname, the IPv4 settings and modes, and the IPv4 state. The
+link that carries the network is the [WiFi](wifi.md): `wifi.connect` applies
+the settings of both contracts and brings the link up, and the network
+follows the link up and down.
 
 This page covers what the contract leaves to the device, and how the firmware
 implements it.
@@ -14,8 +16,6 @@ The deck declares the contract in `meta` with the trusted-write flag
 (`APISERVICE_CONTRACT` in `src/network/network_api.c`), like `bitcraze.wifi`:
 `SET` and `CMD` under `network` are served only over a trusted link (USB),
 since `wifi.connect` applies these settings. `GET` works over any link.
-
-[contract]: https://github.com/bitcraze/crazyflie-firmware/blob/master/docs/functional-areas/apiservice-contracts/network.md
 
 The endpoint's `max_request` is 85 bytes, above the 84 bytes the contract
 needs for `SET network.hostname` with 63 bytes.

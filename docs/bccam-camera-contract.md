@@ -1,6 +1,7 @@
 # bcCam.camera contract
 
-> **Status: Stable, version 1.0.** See [API Service contracts][contracts] for
+> **Status: Stable, version 1.0.** See
+> [Contracts](protocol/common/apiservice.md#contracts) in the API Service for
 > the conventions and the version rule.
 
 `bcCam.camera` holds the settings of the picture and the video stream of the
@@ -17,8 +18,6 @@ link and the network have their own contracts, see [WiFi](wifi.md) and
 The deck mounts the contract at the namespace `camera` of its endpoint
 `deck:bcCam` (`APISERVICE_CONTRACT` in `src/camera/camera_api.c`). The paths
 below are relative to that namespace: `framing` is the path `camera.framing`.
-
-[contracts]: https://github.com/bitcraze/crazyflie-firmware/blob/master/docs/functional-areas/apiservice-contracts/index.md
 
 ## Settings apply at once
 

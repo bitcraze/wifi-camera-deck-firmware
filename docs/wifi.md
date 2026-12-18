@@ -1,11 +1,12 @@
 # WiFi
 
-The deck implements the [`bitcraze.wifi`][contract] contract, version 0.1, at
-the namespace `wifi` of its endpoint `deck:bcCam`, through the
-[API Service](protocol/common/apiservice.md). The contract defines the paths,
-the states and the flows: the deck joins a network as a station, or runs an
-access point (AP) that other devices join. The address of the deck on the
-network belongs to [`bitcraze.network`](network.md).
+The deck implements the `bitcraze.wifi` contract, version 0.1, at the
+namespace `wifi` of its endpoint `deck:bcCam`, through the
+[API Service](protocol/common/apiservice.md). The contract is documented with
+the other API Service contracts in the crazyflie-firmware repository. It
+defines the paths, the states and the flows: the deck joins a network as a
+station, or runs an access point (AP) that other devices join. The address of
+the deck on the network belongs to [`bitcraze.network`](network.md).
 
 This page covers what the contract leaves to the device, and how the firmware
 implements it.
@@ -14,8 +15,6 @@ The deck declares the contract in `meta` with the trusted-write flag
 (`APISERVICE_CONTRACT` in `src/wifi/wifi_api.c`): the Crazyflie serves `SET`
 and `CMD` under `wifi` only over a trusted link (USB), and refuses them over
 the radio with `access_denied`. `GET` works over any link.
-
-[contract]: https://github.com/bitcraze/crazyflie-firmware/blob/master/docs/functional-areas/apiservice-contracts/wifi.md
 
 ## Settings
 
@@ -227,9 +226,8 @@ before it has started, 4 (other) when it stops later.
   both use the 2.4 GHz band: on hardware, with the radio on channel 57
   (2457 MHz) and the network on WiFi channel 8, a scan found 0 or 1 APs over
   the radio, and 3 to 5 over USB.
-- `cf.wifi.scan()` in crazyflie-lib-python runs the flow;
-  [`examples/apiservice/wifi_scan.py`](https://github.com/bitcraze/crazyflie-lib-python/tree/master/examples/apiservice/wifi_scan.py)
-  prints the APs.
+- `cf.wifi.scan()` in crazyflie-lib-python runs the flow; its example
+  `examples/apiservice/wifi_scan.py` prints the APs.
 - Scan is only available while WiFi is idle. In AP mode, a scan
   would take the radio of the channel, and infrastructure mode it risks
   stalling the deck due to queue build-up.
