@@ -5,19 +5,17 @@ on:
   push:
     branches:
       - main
-      - master
+
+permissions:
+  contents: read
+
+# A new commit on a pull request cancels the run of the previous one. Runs on
+# main are all kept.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
-    name: Build firmware
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v5
-
-      - name: Install just
-        uses: taiki-e/install-action@just
-
-      - name: Build firmware
-        run: just ci
+    name: Build
+    uses: ./.github/workflows/build.yml

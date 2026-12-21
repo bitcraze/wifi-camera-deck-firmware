@@ -164,6 +164,39 @@ cfloader flash build/build_out/camera_deck_firmware_qcc743.bin deck-bcCam:qcc-fw
 
 Replace the URI with the address of your Crazyflie.
 
+## Releasing
+
+Versions follow [semantic versioning](https://semver.org/), without a `v`
+prefix: `1.0.0`, or `1.0.0-rc.1` for a pre-release. To release, tag the
+commit and push the tag:
+
+```bash
+git tag -a 1.0.0 -m "Release 1.0.0"
+git push origin 1.0.0
+```
+
+Pushing the tag runs the Release workflow, which runs the checks, builds the
+firmware at the tag and creates a draft GitHub release with:
+
+- `wifi-camera-deck.bin`, the firmware to flash
+- `wifi-camera-deck.elf`, to debug a crash
+- `apiservice-toc.yaml`, the API Service paths and commands
+
+The firmware reports the tag as its version; the workflow fails if it does
+not. A tag with a `-` makes a pre-release. Check the draft on the Releases
+page, then publish it.
+
+The Crazyflie release (crazyflie-release) downloads `wifi-camera-deck.bin`
+from the published release of the version it lists, so do not rename it.
+
+To redo a release before it is published, delete the draft and the tag, then
+tag again:
+
+```bash
+gh release delete 1.0.0 --cleanup-tag
+git tag -d 1.0.0
+```
+
 ## QCC74x SDK
 
 The firmware builds on the upstream QCC74x SDK from CodeLinaro

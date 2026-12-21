@@ -1,0 +1,78 @@
+# Runs the repository checks, builds the firmware and uploads the files that
+# a release publishes. Called by the CI and Release workflows.
+
+name: Build
+
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        description: >-
+          The tag being released, which must be the ref that triggered the
+          caller. Empty for a CI build.
+        type: string
+        default: ''
+    outputs:
+      version:
+        description: The version built into the firmware (git describe --tags --always --dirty).
+        value: ${{ jobs.build.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test and build firmware
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          # The firmware version comes from git describe --tags, which needs
+          # the history and the tags.
+          fetch-depth: 0
+
+      # A release often tags the commit of its last release candidate, for
+      # example 1.0.0 on the commit of 1.0.0-rc.2. git describe could then
+      # name either tag, so the other tags of the commit are removed from this
+      # checkout. Nothing is pushed.
+      - name: Keep only the release tag on the commit
+        if: inputs.release_tag != ''
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          git tag --points-at HEAD | grep -vxF "$TAG" | xargs -r git tag -d
+
+      - name: Install just
+        uses: taiki-e/install-action@just
+
+      - name: Run checks and build firmware
+        run: just ci
+
+      - name: Read the firmware version
+        id: version
+        run: |
+          version=$(sed -n 's/^#define CAMERA_DECK_VERSION "\(.*\)"$/\1/p' build/camera_deck_version/camera_deck_version.h)
+          if [ -z "$version" ]; then
+            echo "::error::No CAMERA_DECK_VERSION in build/camera_deck_version/camera_deck_version.h"
+            exit 1
+          fi
+          echo "Firmware version: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Collect the release files
+        run: |
+          mkdir dist
+          cp build/build_out/camera_deck_firmware_qcc743.bin dist/wifi-camera-deck.bin
+          cp build/build_out/camera_deck_firmware_qcc743.elf dist/wifi-camera-deck.elf
+          cp build/build_out/apiservice-toc.yaml dist/apiservice-toc.yaml
+
+      - name: Upload the release files
+        uses: actions/upload-artifact@v5
+        with:
+          name: wifi-camera-deck-firmware
+          path: dist/
+          if-no-files-found: error

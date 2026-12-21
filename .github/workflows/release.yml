@@ -1,26 +1,93 @@
+# Creates a draft GitHub release with the firmware when a version tag is
+# pushed:
+#
+#   git tag -a 1.0.0 -m "Release 1.0.0"
+#   git push origin 1.0.0
+#
+# Versions follow semantic versioning, without a 'v' prefix:
+# - MAJOR: breaking changes
+# - MINOR: new features, backwards compatible
+# - PATCH: bug fixes, backwards compatible
+# A tag with a -PRERELEASE suffix (for example 1.0.0-rc.1) makes a pre-release.
+#
+# The draft is published by hand. crazyflie-release downloads
+# wifi-camera-deck.bin from the release, so that file name must not change.
+
 name: Release
 
 on:
-  workflow_dispatch:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+-*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
 
 jobs:
-  build:
-    name: Build firmware artifact
+  check-tag:
+    name: Check the tag
     runs-on: ubuntu-latest
+    steps:
+      - name: Check that the tag is a semantic version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
+          if ! [[ "$TAG" =~ $semver ]]; then
+            echo "::error::Tag '$TAG' is not MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-PRERELEASE"
+            exit 1
+          fi
+
+  build:
+    name: Build
+    needs: check-tag
+    uses: ./.github/workflows/build.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+
+  release:
+    name: Create draft release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v5
+      - name: Check the firmware version
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          if [ "$VERSION" != "$TAG" ]; then
+            echo "::error::The firmware reports version '$VERSION', not '$TAG'"
+            exit 1
+          fi
 
-      - name: Install just
-        uses: taiki-e/install-action@just
-
-      - name: Build firmware
-        run: just build
-
-      - name: Upload firmware binary
-        uses: actions/upload-artifact@v5
+      - name: Download the release files
+        uses: actions/download-artifact@v6
         with:
-          name: camera-deck-firmware-qcc743-bin
-          path: build/build_out/camera_deck_firmware_qcc743.bin
-          if-no-files-found: error
+          name: wifi-camera-deck-firmware
+          path: dist
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          flags=(--draft)
+          if [[ "$TAG" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$TAG" \
+            --verify-tag \
+            --title "$TAG" \
+            --generate-notes \
+            "${flags[@]}" \
+            dist/wifi-camera-deck.bin \
+            dist/wifi-camera-deck.elf \
+            dist/apiservice-toc.yaml
