@@ -71,7 +71,7 @@ jobs:
           cp build/build_out/apiservice-toc.yaml dist/apiservice-toc.yaml
 
       - name: Upload the release files
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: wifi-camera-deck-firmware
           path: dist/
