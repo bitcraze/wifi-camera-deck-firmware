@@ -105,7 +105,7 @@ uint8_t establish_and_discover_apiservice_with_mtu(
     deliver_all(fixture, transport);
 
     const uartlink_service_descriptor_t *apiservice = &fixture->descriptors[0];
-    static const uint8_t contract[] = "bitcraze.api";
+    static const uint8_t contract[] = "api";
     TEST_ASSERT_BYTES_EQ(contract, apiservice->contract_id,
                          sizeof(contract) - 1u);
     TEST_ASSERT_TRUE(uartlink_initiator_fixture_bind_service(

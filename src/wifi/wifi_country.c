@@ -7,7 +7,7 @@ typedef struct {
     uint8_t channel_count;
 } wifi_country_t;
 
-/* The list of the bitcraze.wifi contract, in the order of the contract. The
+/* The list of the wifi contract, in the order of the contract. The
  * SDK holds the same codes and channel counts (country_list in
  * libqcc74x_fhost.a, read with wifi_mgmr_get_channel_nums()); the SDK accepts
  * any code and gives 11 channels to the ones it does not know, so the deck

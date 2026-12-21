@@ -1824,7 +1824,7 @@ static void test_meta_contract_lists_the_contracts(void) {
     };
     static const uint8_t test_entry[] = {
         4u, 't', 'e', 's', 't',
-        13u, 'b', 'i', 't', 'c', 'r', 'a', 'z', 'e', '.', 't', 'e', 's', 't',
+        4u, 't', 'e', 's', 't',
         0u, 1u, APISERVICE_TRUSTED_WRITE,
     };
     uint8_t expected[64] = { APISERVICE_OP_VALUE, 0x61,

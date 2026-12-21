@@ -1,4 +1,4 @@
-/* The paths of the bitcraze.network contract, 1.0, at the namespace network.
+/* The paths of the network contract, 1.0, at the namespace network.
  * The settings are staged: a SET stores a value and checks it alone, and
  * wifi.connect applies them all, see network_prepare(). */
 
@@ -12,9 +12,9 @@
 #include "network_config.h"
 #include "network_internal.h"
 
-/* Trusted-write, like bitcraze.wifi: wifi.connect applies these settings, so
+/* Trusted-write, like wifi: wifi.connect applies these settings, so
  * a radio client must not stage them for it. */
-APISERVICE_CONTRACT("network", "bitcraze.network", 1, 0, APISERVICE_TRUSTED_WRITE);
+APISERVICE_CONTRACT("network", "network", 1, 0, APISERVICE_TRUSTED_WRITE);
 
 /* The stored settings that are an IPv4 address */
 typedef enum {

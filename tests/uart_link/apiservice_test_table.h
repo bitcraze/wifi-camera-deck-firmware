@@ -90,7 +90,7 @@ extern const apiservice_state_entry_t apiservice_test_table[];
 extern const size_t apiservice_test_table_count;
 extern const apiservice_cmd_entry_t apiservice_test_cmd_table[];
 extern const size_t apiservice_test_cmd_table_count;
-/* Contracts: debug is test.debug 2.0, test is bitcraze.test 0.1,
+/* Contracts: debug is test.debug 2.0, test is test 0.1,
  * trusted-write. */
 extern const apiservice_contract_entry_t apiservice_test_contract_table[];
 extern const size_t apiservice_test_contract_table_count;

@@ -24,16 +24,16 @@ tasks and interrupts are started.
 ## Service Catalog
 
 The Camera Deck owns an immutable catalog for the firmware lifetime. It
-currently contains `bitcraze.api` 1.0 and `bitcraze.console` 1.0. The
+currently contains `api` 1.0 and `console` 1.0. The
 Target implementation currently allocates handles 1 and 2 respectively, but
 these values are opaque and must not be treated as profile-known bindings.
 
-Crazyflie must discover the current `bitcraze.api` handle from the Service
+Crazyflie must discover the current `api` handle from the Service
 Descriptor during every Link session before binding the API Service. The Camera Deck
 does not activate services and does not record which descriptors the Initiator
 queried.
 
-Crazyflie discovers `bitcraze.console` by its service identifier and a compatible
+Crazyflie discovers `console` by its service identifier and a compatible
 major version. Console output travels from the Camera Deck to the Crazyflie.
 It starts with zero credit: the deck must wait for permission to send a frame.
 Crazyflie grants credit for its one receive slot only when the downstream
@@ -68,7 +68,7 @@ retried when the dedicated TX task frees capacity.
 The Initiator chooses timeouts for establishment, catalog queries, compatible
 API Service binding, and initial API Service credit. Catalog enumeration may otherwise
 be partial, but this profile requires the descriptor query needed to discover
-and bind `bitcraze.api` in every Link session. A missing peer or an
+and bind `api` in every Link session. A missing peer or an
 establishment rejection is an Inactive-state startup failure, not a Link Fault.
 
 A valid `ESTABLISH` received while Active replaces the session and resets all

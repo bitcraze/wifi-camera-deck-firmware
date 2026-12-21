@@ -197,6 +197,9 @@ Descriptor rules:
 - `contract_id_length` is in `[1, 24]` and the ID is not NUL-terminated.
 - Contract IDs use `segment("." segment)*`, where a segment matches
   `[a-z0-9][a-z0-9_]*`.
+- By convention, a Contract ID of one segment, such as `api`, names a service
+  shared by Bitcraze products, and a service that belongs to one product has
+  the product's name as its first segment. The convention is not checked.
 - Duplicate Contract IDs are valid because a Contract ID identifies a payload
   contract, not a service instance. Peer binding policy is outside the Link
   contract.

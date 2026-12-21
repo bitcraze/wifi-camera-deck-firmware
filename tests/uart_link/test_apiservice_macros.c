@@ -54,7 +54,7 @@ APISERVICE_CMD("test.cmd_echo", APISERVICE_VALUE_TYPE_BYTES,
                APISERVICE_VALUE_TYPE_BYTES, apiservice_test_cmd_echo);
 
 /* The contracts of the hand-written contract entry table, in another order. */
-APISERVICE_CONTRACT("test", "bitcraze.test", 0, 1, APISERVICE_TRUSTED_WRITE);
+APISERVICE_CONTRACT("test", "test", 0, 1, APISERVICE_TRUSTED_WRITE);
 APISERVICE_CONTRACT("debug", "test.debug", 2, 0, 0);
 
 /* Access of string and bytes, checked on the entry only. These are not in
@@ -572,12 +572,11 @@ static void test_get_and_set_through_the_handler(void)
     /* The contract entry table of the linker, sorted by namespace. */
     assert_response(cmd_contract, sizeof(cmd_contract),
                     (const uint8_t[]){ APISERVICE_OP_VALUE, 0x05,
-                                       APISERVICE_VALUE_TYPE_BYTES, 22u,
+                                       APISERVICE_VALUE_TYPE_BYTES, 13u,
                                        4u, 't', 'e', 's', 't',
-                                       13u, 'b', 'i', 't', 'c', 'r', 'a', 'z',
-                                       'e', '.', 't', 'e', 's', 't',
+                                       4u, 't', 'e', 's', 't',
                                        0u, 1u, APISERVICE_TRUSTED_WRITE },
-                    26u);
+                    17u);
 }
 
 /* CMD through the handler, with the command entry table of the linker. */

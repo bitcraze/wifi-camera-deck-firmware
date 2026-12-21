@@ -1621,11 +1621,11 @@ A contract, as defined in the [API Service protocol](common/apiservice.md#contra
 is declared once, in the file of its paths, with `APISERVICE_CONTRACT`:
 
 ```c
-APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 1, 0, APISERVICE_TRUSTED_WRITE);
+APISERVICE_CONTRACT("wifi", "wifi", 1, 0, APISERVICE_TRUSTED_WRITE);
 ```
 
 It says that the paths whose first segment is the namespace (`wifi.*`)
-implement the contract `bitcraze.wifi`, version 1.0, and gives its flags. Path
+implement the contract `wifi`, version 1.0, and gives its flags. Path
 entries do not name their contract: a path belongs to the contract whose
 namespace is its first segment, the same rule the Crazyflie applies. A path
 under no contract (`debug.*`) is open over any link.
@@ -2067,7 +2067,7 @@ Example:
 ```yaml
 contracts:
   - namespace: "group"
-    id: "bitcraze.group"
+    id: "group"
     version: "1.0"
     trusted_write: false
 
@@ -2167,11 +2167,11 @@ same path, call `apiservice_notify(path)` so that the client gets a
 ### APISERVICE_CONTRACT - Declaring a contract
 
 ```c
-APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 1, 0, APISERVICE_TRUSTED_WRITE);
+APISERVICE_CONTRACT("wifi", "wifi", 1, 0, APISERVICE_TRUSTED_WRITE);
 ```
 
 Declares that the paths under the namespace `wifi` implement the contract
-`bitcraze.wifi`, version 1.0. Use it once per contract, at file scope, in the
+`wifi`, version 1.0. Use it once per contract, at file scope, in the
 file that registers the paths of the namespace. The contract's documentation
 gives the ID, the version and whether it is trusted-write:
 

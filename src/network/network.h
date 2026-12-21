@@ -1,6 +1,6 @@
 #pragma once
 
-/* The deck on an IP network: the settings of the bitcraze.network contract,
+/* The deck on an IP network: the settings of the network contract,
  * applied by the link when it comes up, and the IPv4 state. The link (the
  * wifi module) calls network_prepare() from its start command, then
  * network_set_link_up() and network_set_link_down() as the link comes and

@@ -1,6 +1,6 @@
 # Network
 
-The deck implements the `bitcraze.network` contract, version 1.0, at the
+The deck implements the `network` contract, version 1.0, at the
 namespace `network` of its endpoint `deck:bcCam`, through the
 [API Service](protocol/common/apiservice.md). The contract is documented with
 the other API Service contracts in the crazyflie-firmware repository. It
@@ -13,7 +13,7 @@ This page covers what the contract leaves to the device, and how the firmware
 implements it.
 
 The deck declares the contract in `meta` with the trusted-write flag
-(`APISERVICE_CONTRACT` in `src/network/network_api.c`), like `bitcraze.wifi`:
+(`APISERVICE_CONTRACT` in `src/network/network_api.c`), like `wifi`:
 `SET` and `CMD` under `network` are served only over a trusted link (USB),
 since `wifi.connect` applies these settings. `GET` works over any link.
 

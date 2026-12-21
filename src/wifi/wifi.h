@@ -1,6 +1,6 @@
 #pragma once
 
-/* The WiFi link of the deck, the bitcraze.wifi contract: a station that
+/* The WiFi link of the deck, the wifi contract: a station that
  * joins a network, or an access point (AP) that other devices join. The
  * address of the deck on the network belongs to the network module, which
  * the link brings up and down. */

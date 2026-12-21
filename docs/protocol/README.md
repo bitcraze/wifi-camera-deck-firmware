@@ -13,7 +13,7 @@ UART bytes
        -> Common Link
             service 0: Link Management Service
             opaque session handles from the pull-based Service Catalog:
-              -> bitcraze.api
+              -> api
               -> future routed/bulk service contracts
 ```
 

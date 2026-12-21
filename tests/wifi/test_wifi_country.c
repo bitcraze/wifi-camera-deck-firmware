@@ -19,7 +19,7 @@ static uint8_t channels(const char *code)
     return wifi_country_channel_count(code, strlen(code));
 }
 
-/* The list of the bitcraze.wifi contract, with the channels of each code. */
+/* The list of the wifi contract, with the channels of each code. */
 static void test_the_list_of_the_contract(void)
 {
     static const char *const s_13[] = {

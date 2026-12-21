@@ -13,12 +13,12 @@ Management makes the point-to-point Link active and safe; the API
 Service describes and manipulates device or application state.
 
 The API Service is described in the Service Catalog using the canonical
-Service Contract `bitcraze.api`. Its numeric service ID is an opaque local
+Service Contract `api`. Its numeric service ID is an opaque local
 handle for the Active session. Numeric handle assignment is Target
 implementation-dependent; Initiators discover and bind it through the Service
 Descriptor for each Link session.
 
-This document defines the `bitcraze.api` Service Contract, version `1.0`.
+This document defines the `api` Service Contract, version `1.0`.
 Stable Service Contracts use `major >= 1`.
 
 ## Version 1.0
@@ -34,7 +34,7 @@ In version `1.0`:
 - A message fits in one frame of the Link: there is no fragmentation and no
   chunking.
 
-The Camera Deck firmware advertises `bitcraze.api` version `1.0` and
+The Camera Deck firmware advertises `api` version `1.0` and
 implements all of this document.
 
 ## Scope
@@ -61,7 +61,7 @@ The API Service does not own:
 The API Service Data Model is the named set of configuration, command targets,
 status values, and observable state exposed through the API
 Service. Product-specific namespaces and paths are defined by
-[contracts](#contracts), not by the generic `bitcraze.api` Service Contract.
+[contracts](#contracts), not by the generic `api` Service Contract.
 
 Each path has a contract-defined role. V1 keeps command targets separate from
 readable or writable state paths:
@@ -111,7 +111,7 @@ meta.contract_count   GET  u8
 meta.contract         CMD  u8 index -> bytes
 ```
 
-API Service protocol compatibility is determined from the `bitcraze.api`
+API Service protocol compatibility is determined from the `api`
 Service Contract version returned by its Service Descriptor.
 Application-specific API Service Data Model compatibility is determined from
 the contracts that the Target lists with these paths.
@@ -136,7 +136,7 @@ its first segment. A path whose first segment is the namespace of no contract
 belongs to none.
 
 A contract is not a Service Contract. A Service Contract, such as
-`bitcraze.api`, covers a whole link service and is listed in the Service
+`api`, covers a whole link service and is listed in the Service
 Catalog. In this document, "contract" alone means the contract of a
 namespace.
 
@@ -148,6 +148,11 @@ Rules:
 - Firmware version is separate from contract identity.
 - Full path-by-path introspection is not part of `1.0`.
 - A Target implements at most one contract per namespace.
+
+By convention, an `id` of one segment, such as `wifi`, names a contract
+shared by Bitcraze products. A contract that belongs to one product has the
+product's name as its first segment, such as `bcCam.camera` for the WiFi
+Camera Deck. The convention is not checked: any valid `id` is accepted.
 
 `meta.contract` returns one entry as a `bytes` value:
 
@@ -165,7 +170,9 @@ entry:
 Entry field rules:
 
 - `namespace` uses one path segment: `[A-Za-z0-9][A-Za-z0-9_]*`.
-- `contract_id` uses Service Contract ID syntax: `segment("." segment)*`.
+- `contract_id` uses `segment("." segment)*`, where a segment matches
+  `[A-Za-z0-9][A-Za-z0-9_]*`. Unlike a Service Contract ID, it may hold
+  uppercase letters, as in `bcCam.camera`.
 - `namespace_len` and `contract_id_len` must be greater than `0`.
 - Strings are not NUL-terminated and must not contain embedded NUL bytes.
 - The entry is malformed if a string extends past the bytes value, or if
@@ -579,7 +586,7 @@ Protocol identifiers and API Service Data Model paths are ASCII-only separately.
 `bytes` exists for opaque non-text data.
 
 Floating-point value types are reserved but not defined in stable
-`bitcraze.api` 1.0.
+`api` 1.0.
 
 Malformed values include:
 

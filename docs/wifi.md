@@ -1,12 +1,12 @@
 # WiFi
 
-The deck implements the `bitcraze.wifi` contract, version 1.0, at the
+The deck implements the `wifi` contract, version 1.0, at the
 namespace `wifi` of its endpoint `deck:bcCam`, through the
 [API Service](protocol/common/apiservice.md). The contract is documented with
 the other API Service contracts in the crazyflie-firmware repository. It
 defines the paths, the states and the flows: the deck joins a network as a
 station, or runs an access point (AP) that other devices join. The address of
-the deck on the network belongs to [`bitcraze.network`](network.md).
+the deck on the network belongs to [`network`](network.md).
 
 This page covers what the contract leaves to the device, and how the firmware
 implements it.

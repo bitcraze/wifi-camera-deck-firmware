@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CONSOLESERVICE_CONTRACT_ID "bitcraze.console"
+#define CONSOLESERVICE_CONTRACT_ID "console"
 #define CONSOLESERVICE_CONTRACT_ID_LEN (sizeof(CONSOLESERVICE_CONTRACT_ID) - 1u)
 #define CONSOLESERVICE_VERSION_MAJOR 1u
 #define CONSOLESERVICE_VERSION_MINOR 0u

@@ -27,7 +27,7 @@ void receive_frame(uartruntime_core_t *runtime,
                    const uint8_t *frame,
                    size_t frame_len);
 
-/* Establish the Link, discover and bind bitcraze.api. Returns its handle. */
+/* Establish the Link, discover and bind api. Returns its handle. */
 uint8_t establish_and_discover_apiservice(uartlink_initiator_fixture_t *fixture,
                                        uartruntime_core_t *runtime,
                                        fake_transport_t *transport);

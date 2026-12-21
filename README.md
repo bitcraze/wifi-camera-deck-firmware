@@ -40,7 +40,7 @@ API storage and replays them each time the deck comes up, so the deck gets
 that Crazyflie's network. The deck keeps the settings in RAM only.
 
 See [WiFi](docs/wifi.md) and [Network](docs/network.md) for what the deck
-implements of the `bitcraze.wifi` and `bitcraze.network` contracts.
+implements of the `wifi` and `network` contracts.
 
 ## Camera settings
 
@@ -114,10 +114,10 @@ the Crazyflie uses to flash the deck while the QCC is held in bootloader mode. W
 the default selection, the firmware never touches it.
 
 There is no direct UART console output; all console output goes through the
-`bitcraze.console` service.
+`console` service.
 
 Stdout capture is always enabled. The deck buffers startup and runtime messages
-for the `bitcraze.console` service, even while the Crazyflie is
+for the `console` service, even while the Crazyflie is
 disconnected. New output replaces the oldest bytes if the buffer fills.
 Reconnecting sends the remaining buffered output; restarting the deck clears it.
 See [Console implementation](docs/console-implementation.md) for buffer sizes

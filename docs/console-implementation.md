@@ -7,7 +7,7 @@ Storage is limited: when it fills, new output replaces the oldest buffered bytes
 Restarting the deck clears the buffer. Reconnecting the Crazyflie does not.
 
 `consoleservice` manages this circular buffer, called the **spool** in the code.
-`uartruntime` sends its contents through the `bitcraze.console` service.
+`uartruntime` sends its contents through the `console` service.
 
 ## Normal operation
 

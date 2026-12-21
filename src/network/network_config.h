@@ -1,6 +1,6 @@
 #pragma once
 
-/* Network configuration: the settings of the bitcraze.network contract, the
+/* Network configuration: the settings of the network contract, the
  * rules for a hostname, and the checks that the link's start command makes
  * before it applies the settings. Free of SDK dependencies. Internal header
  * of the network module.

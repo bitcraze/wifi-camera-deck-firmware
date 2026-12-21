@@ -1,7 +1,7 @@
 #pragma once
 
 /* The country codes of the path wifi.country, and the channels each allows:
- * the list of the bitcraze.wifi contract, which is the list of the WiFi
+ * the list of the wifi contract, which is the list of the WiFi
  * manager of the SDK (country_list in libqcc74x_fhost.a). Internal header of
  * the wifi module. */
 

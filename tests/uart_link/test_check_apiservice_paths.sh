@@ -79,15 +79,15 @@ compile cmd_bad_syntax 'APISERVICE_CMD("camera..capture", APISERVICE_CMD_NONE, A
 compile cmd_duplicate_other_file 'APISERVICE_CMD("camera.capture", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE, cmd);'
 compile cmd_duplicate_same_file 'APISERVICE_CMD("camera.twice", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE, cmd);
 APISERVICE_CMD("camera.twice", APISERVICE_CMD_NONE, APISERVICE_CMD_NONE, cmd);'
-compile contracts 'APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 0, 1, APISERVICE_TRUSTED_WRITE);
+compile contracts 'APISERVICE_CONTRACT("wifi", "wifi", 0, 1, APISERVICE_TRUSTED_WRITE);
 APISERVICE_CONTRACT("Cam_2", "x", 1, 0, 0);'
-compile contract_other_file 'APISERVICE_CONTRACT("network", "bitcraze.network", 0, 1, APISERVICE_TRUSTED_WRITE);'
-compile contract_bad_ns 'APISERVICE_CONTRACT("wi.fi", "bitcraze.wifi", 0, 1, 0);'
-compile contract_bad_ns_char 'APISERVICE_CONTRACT("wi-fi", "bitcraze.wifi", 0, 1, 0);'
-compile contract_bad_id 'APISERVICE_CONTRACT("wifi", "bitcraze..wifi", 0, 1, 0);'
+compile contract_other_file 'APISERVICE_CONTRACT("network", "network", 0, 1, APISERVICE_TRUSTED_WRITE);'
+compile contract_bad_ns 'APISERVICE_CONTRACT("wi.fi", "wifi", 0, 1, 0);'
+compile contract_bad_ns_char 'APISERVICE_CONTRACT("wi-fi", "wifi", 0, 1, 0);'
+compile contract_bad_id 'APISERVICE_CONTRACT("wifi", "wi..fi", 0, 1, 0);'
 compile contract_duplicate_other_file 'APISERVICE_CONTRACT("wifi", "other.wifi", 0, 1, 0);'
-compile contract_duplicate_same_file 'APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 0, 1, 0);
-APISERVICE_CONTRACT("wifi", "bitcraze.wifi", 0, 2, 0);'
+compile contract_duplicate_same_file 'APISERVICE_CONTRACT("wifi", "wifi", 0, 1, 0);
+APISERVICE_CONTRACT("wifi", "wifi", 0, 2, 0);'
 compile duplicate_every_section 'APISERVICE_VAR("stream.twice", s_a, RW);
 APISERVICE_VAR("stream.twice", s_b, RW);
 APISERVICE_VAR("stream.also_twice", s_a, RW);
@@ -139,9 +139,9 @@ expect_fail "API Service command path 'camera.capture' is registered more than o
 expect_fail "API Service command path 'camera.twice' is registered more than once" \
     "$work/cmd_duplicate_same_file.o"
 
-expect_fail "API Service contract 'wi.fi/bitcraze.wifi' has a bad namespace or ID" "$work/contract_bad_ns.o"
-expect_fail "API Service contract 'wi-fi/bitcraze.wifi' has a bad namespace or ID" "$work/contract_bad_ns_char.o"
-expect_fail "API Service contract 'wifi/bitcraze..wifi' has a bad namespace or ID" "$work/contract_bad_id.o"
+expect_fail "API Service contract 'wi.fi/wifi' has a bad namespace or ID" "$work/contract_bad_ns.o"
+expect_fail "API Service contract 'wi-fi/wifi' has a bad namespace or ID" "$work/contract_bad_ns_char.o"
+expect_fail "API Service contract 'wifi/wi..fi' has a bad namespace or ID" "$work/contract_bad_id.o"
 expect_fail "API Service contract namespace 'wifi' is declared more than once" \
     "$work/contracts.o" "$work/contract_duplicate_other_file.o"
 expect_fail "API Service contract namespace 'wifi' is declared more than once" \
@@ -155,7 +155,7 @@ cmd_entry_size=$((cmd_entry_size + 4))
 expect_fail "API Service command path 'camera.capture' has a section of" "$work/valid.o"
 cmd_entry_size=$((cmd_entry_size - 4))
 contract_entry_size=$((contract_entry_size + 4))
-expect_fail "API Service contract 'wifi/bitcraze.wifi' has a section of" "$work/contracts.o"
+expect_fail "API Service contract 'wifi/wifi' has a section of" "$work/contracts.o"
 contract_entry_size=$((contract_entry_size - 4))
 
 # The firmware build passes a static library.

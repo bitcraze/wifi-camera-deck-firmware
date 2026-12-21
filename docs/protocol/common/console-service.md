@@ -5,7 +5,7 @@ The Console Service sends console output from a device (the Common Link
 the connection is unavailable or the receiver cannot accept more data. Buffer
 space is limited, so the service cannot guarantee complete output since startup.
 
-The service identifier is `bitcraze.console`, version 1.0. The Initiator must
+The service identifier is `console`, version 1.0. The Initiator must
 discover its numeric handle from the service catalog for each Link session.
 It must not assume a fixed handle.
 
