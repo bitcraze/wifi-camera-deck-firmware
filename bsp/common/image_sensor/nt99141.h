@@ -40,6 +40,9 @@ static struct image_sensor_command_s nt99141_init_list[] = {
      * exposure was set at a lower gain. At 0xFF it held over the whole gain and exposure range. */
     {0x3042, 0xFF},
 
+    /* Auto exposure target 32 for a higher frame rate in dim scenes, with the ranges moved along. */
+    {0x32BC, 0x20}, {0x32B8, 0x28}, {0x32B9, 0x18}, {0x32BD, 0x24}, {0x32BE, 0x1C},
+
     /* Colour matrix: the two colour rows at 3x their reset values, because
      * the picture is too pale at reset. */
     {0x3308, 0x07}, {0x3309, 0x7F}, {0x330A, 0x07}, {0x330B, 0x01},
