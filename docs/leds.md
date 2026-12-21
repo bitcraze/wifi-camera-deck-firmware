@@ -80,7 +80,7 @@ The first matching row applies:
 | Ready to stream: the camera is capturing, the deck has an IP address and waits for a client | Green, blinking (500 ms on, 500 ms off) |
 | Not ready, for example the camera is not capturing yet or the deck has no IP address | Green, short flash every two seconds (100 ms on, 1900 ms off) |
 
-Streaming starts when a client registers, see [UDP smoke test](../README.md#udp-smoke-test).
+Streaming starts when a client registers, see [Video stream](video-stream.md).
 The stream is sent over UDP, so the deck cannot tell when a client goes away:
 green stays on after the client has left. It goes back to a short flash only
 when the deck itself loses the network, and is on again when the network is

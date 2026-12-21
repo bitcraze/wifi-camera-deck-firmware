@@ -1,150 +1,45 @@
-# Camera Deck Firmware
+# WiFi Camera Deck firmware
 
-Firmware project for the Bitcraze WiFi Camera Deck.
+Firmware for the Bitcraze WiFi Camera Deck, a Crazyflie deck that streams
+video from its camera over WiFi. It runs on the deck's Qualcomm QCC743 WiFi
+chip.
 
-This repository contains camera deck application code and project tooling. It uses the Qualcomm/CodeLinaro QCC74x SDK, which is fetched into `deps/QCCSDK-QCC74x` and is ignored by git.
+The deck is made to be used with a Crazyflie. The Crazyflie configures the
+deck, flashes its firmware and relays its console; a computer on the same
+WiFi network receives the video.
 
-## Prerequisites
+## Using the deck
 
-Install the host tools used by the project:
+The deck is configured through the API Service of the Crazyflie, at the
+endpoint `deck:bcCam`. The Crazyflie keeps the settings in its API storage
+and sends them to the deck each time the deck starts. The deck stores
+nothing itself.
 
-- [`just`](https://github.com/casey/just)
-- [`uv`](https://docs.astral.sh/uv/)
-- `git`
-- [`cfcli`](https://github.com/bitcraze/cfcli)
+- `wifi` and `network`: the WiFi network to join, or the access point to
+  run, and the IPv4 settings. No network is built into the firmware: after
+  power on the radio is idle until the Crazyflie has sent the settings and
+  run `wifi.connect`. See [WiFi](docs/wifi.md) and [Network](docs/network.md).
+- `camera`: picture, frame rate and exposure. See the
+  [bcCam.camera contract](docs/bccam-camera-contract.md).
+- `console`: the console output of the deck, read through the Crazyflie. See
+  [Console implementation](docs/console-implementation.md).
 
-The QCC74x SDK toolchain is provided by the fetched SDK; it does not need to be installed globally.
+### Defaults
 
-## Quick start
+| Setting | Default |
+|---|---|
+| Hostname | `bccam-XXXXXX`, where `XXXXXX` is the end of the WiFi MAC address in lower-case hex, such as `bccam-1a2b3c` |
+| mDNS host name | `<hostname>.local`, such as `bccam-1a2b3c.local` |
+| mDNS service | `<hostname>._bccam._udp.local`: a `_bccam._udp` service on UDP port 5005 |
+| Video stream | UDP port 5005 |
+| JPEG quality | 50 |
+| Frame rate | As fast as the sensor allows |
+| Exposure | Automatic |
 
-```bash
-just
-just init-project
-```
+### Finding the deck on the network
 
-The default `just` target prints the available development commands.
-
-`just init-project`:
-
-1. fetches the upstream CodeLinaro QCCSDK ref configured in `config/qccsdk_version` into ignored `deps/QCCSDK-QCC74x`,
-2. applies camera deck SDK patches from `patches/qccsdk/`,
-3. installs Python tooling with `uv sync`.
-
-## WiFi network
-
-No WiFi network is built into the firmware. After power on the radio is idle
-and the deck is on no network. A client writes the settings through the API
-Service, over USB, then runs `wifi.connect`: the deck joins a network as a
-station, or runs its own access point. The Crazyflie keeps these steps in its
-API storage and replays them each time the deck comes up, so the deck gets
-that Crazyflie's network. The deck keeps the settings in RAM only.
-
-See [WiFi](docs/wifi.md) and [Network](docs/network.md) for what the deck
-implements of the `wifi` and `network` contracts.
-
-## Camera settings
-
-The camera settings are paths of the API Service, under `camera`. See the
-[bcCam.camera contract](docs/bccam-camera-contract.md) for all of them.
-
-## Building and flashing
-
-Build the firmware:
-
-```bash
-just build
-```
-
-The main output is:
-
-```text
-build/build_out/camera_deck_firmware_qcc743.bin
-```
-
-To flash, connect the camera deck to a Crazyflie that has been flashed with the latest firmware from master. Select the Crazyflie address in `cfcli`. Then, to flash the built binary:
-
-```bash
-just bootload
-```
-
-You should see a progress bar of the flashing.
-
-`just bootload` intentionally does **not** rebuild. If you changed source code, run `just build` first.
-
-### Flashing with cfloader
-
-If `cfcli` is not available, the deck can be flashed with `cfloader` from the [Crazyflie PC client](https://github.com/bitcraze/crazyflie-clients-python) instead:
-
-```bash
-cfloader flash build/build_out/camera_deck_firmware_qcc743.bin deck-bcCam:qcc-fw -w radio://0/80/2M/E7E7E7E7E7
-```
-
-Replace the URI with the address of your Crazyflie. This flashes via radio, which is slower than flashing via USB.
-
-## LEDs
-
-The red/green LED shows the WiFi link and the network, and the orange LED
-shows streaming.
-See [LEDs](docs/leds.md) for the patterns.
-
-## Trouble shooting
-
-The LEDs give you some indication of the status of the camera deck. However,
-this only takes you so far if you have issues. Here is the recommended trouble
-shooting process:
-
-1. Connect the Crazyflie to the client and read the console of the camera deck.
-1. When normal console output is insufficient, flash a debug build (`just
-   build-debug`) and read the console again, as it gives you more information.
-
-## Rev G UART connections
-
-The deck controller selects which connector UART carries Camera Deck control
-and console output, through UART_SEL (deck-ctrl PA0, QCC GPIO20). The firmware
-samples it once at boot, with the QCC pull-down enabled:
-
-| UART_SEL         | Connector UART   | QCC device | Deck TX | Deck RX |
-|------------------|------------------|------------|---------|---------|
-| LOW or undriven  | UART2 (default)  | `uart0`    | GPIO1   | GPIO0   |
-| HIGH             | UART1            | `uart1`    | GPIO21  | GPIO22  |
-
-The unselected connector UART stays passive: its pins are floating inputs and its
-QCC UART is not clocked. Connector UART1 is also the QCC ROM bootloader UART, which
-the Crazyflie uses to flash the deck while the QCC is held in bootloader mode. With
-the default selection, the firmware never touches it.
-
-There is no direct UART console output; all console output goes through the
-`console` service.
-
-Stdout capture is always enabled. The deck buffers startup and runtime messages
-for the `console` service, even while the Crazyflie is
-disconnected. New output replaces the oldest bytes if the buffer fills.
-Reconnecting sends the remaining buffered output; restarting the deck clears it.
-See [Console implementation](docs/console-implementation.md) for buffer sizes
-and the send sequence.
-
-## UDP smoke test
-
-After flashing, reset/run the board normally and let a client join it to a WiFi network, see [WiFi network](#wifi-network). The firmware listens for a UDP registration packet on port `5005`; after a client sends a packet to the board, the board streams JPEG frame fragments back to that client address and port.
-
-The packet format is currently defined in `src/mjpegstreamer.c`:
-
-```c
-typedef struct __attribute__((packed)) {
-    uint32_t frame_nmbr;
-    uint32_t packet_idx;
-    uint32_t packet_nmbr;
-    uint8_t  payload[1400];
-} camera_deck_packet_t;
-```
-
-Use the existing camera deck UDP client to register and receive frames.
-
-## Finding the deck on the network
-
-The deck answers mDNS queries as `bccam-XXXXXX.local`, where `XXXXXX` is the
-end of its WiFi MAC address, and announces its stream as a `_bccam._udp`
-service on port `5005`:
+The deck answers mDNS queries for its host name and announces its video
+stream as a `_bccam._udp` service:
 
 ```bash
 avahi-browse -rt _bccam._udp        # Linux, from avahi-utils
@@ -155,30 +50,26 @@ ping bccam-XXXXXX.local
 mDNS only reaches the local network segment, so the computer must be on the
 same WiFi network as the deck, not one routed to it.
 
-## SDK policy
+### Video stream
 
-- Use upstream CodeLinaro QCCSDK: <https://git.codelinaro.org/clo/qcc7xx/QCCSDK-QCC74x>
-- Pinned SDK ref: `config/qccsdk_version`
-- Use the project-local Camera Deck BSP in `bsp/camera_deck/` by default via QCCSDK `BOARD_DIR`.
-- Do not patch SDK devboard BSPs for Camera Deck hardware differences.
-- Keep OV3660 sensor register data in the project tree under `bsp/common/image_sensor/`.
-- Keep the remaining SDK patch limited to registering OV3660 in the SDK common image-sensor scanner until the scanner can be configured from application-side code.
-- Keep SDK changes as explicit patches in `patches/qccsdk/` when application-side code cannot avoid them.
+The deck sends the video as JPEG frames over UDP, to the client that last
+sent a packet to its port 5005. See [Video stream](docs/video-stream.md) for
+the registration and the packet format.
 
-## Useful commands
+### LEDs
 
-Run `just --list` to see the full command surface.
-
-Common commands:
-
-```bash
-just init-project
-just build
-just bootload
-just clean
-```
+The orange LED shows the WiFi link, the red/green LED the state of the
+system and of the stream: green on while streaming to a client, red on an
+error. See [LEDs](docs/leds.md) for all the patterns.
 
 ## Troubleshooting
+
+### Reading the console
+
+The LEDs give a first indication of the state of the deck. For more, connect
+the Crazyflie to a client and read the console of the deck. When the normal
+console output is not enough, flash a debug build (`just build-debug`): it
+prints more.
 
 ### Getting a smooth video stream
 
@@ -209,7 +100,7 @@ and still stalled when the channel was busy.
 1. **Stream from as few decks at a time as possible.** Each deck needs
    about 7 Mbit/s. Switch off decks that you do not watch: a deck keeps
    sending once a viewer has connected. Several decks may congest the
-   Wifi channel.
+   WiFi channel.
 1. **Keep the Crazyradio channel outside the WiFi channel.** The
    Crazyradio also uses the 2.4 GHz band. Its channel number is the
    frequency above 2400 MHz: channel 80 is 2480 MHz. A WiFi channel is
@@ -228,3 +119,68 @@ and still stalled when the channel was busy.
    to 11. If the router uses a 40 MHz wide channel on 2.4 GHz, it covers
    twice as many channels; set it to 20 MHz. The least disturbance from
    the radio is of course when the radio is off.
+
+## Building
+
+Install the host tools:
+
+- [`just`](https://github.com/casey/just)
+- [`uv`](https://docs.astral.sh/uv/)
+- `git`
+- [`cfcli`](https://github.com/bitcraze/cfcli), to flash the deck
+
+The toolchain comes with the QCC74x SDK, which the project fetches; it does
+not need to be installed. Set up the project once, then build:
+
+```bash
+just init-project
+just build
+```
+
+`just init-project` fetches the QCC74x SDK at the version in
+`config/qccsdk_version` into `deps/QCCSDK-QCC74x`, applies the patches in
+`patches/qccsdk/`, and installs the Python tooling with `uv sync`. Run `just`
+to list all the commands.
+
+The firmware is `build/build_out/camera_deck_firmware_qcc743.bin`.
+
+## Flashing
+
+Mount the deck on a Crazyflie that runs the latest firmware from master,
+select the Crazyflie in `cfcli`, then flash the built firmware:
+
+```bash
+just bootload
+```
+
+`just bootload` does not build: run `just build` first after a change.
+
+Without `cfcli`, `cfloader` from the Crazyflie PC client flashes the deck over
+the radio, which is slower than over USB:
+
+```bash
+cfloader flash build/build_out/camera_deck_firmware_qcc743.bin deck-bcCam:qcc-fw -w radio://0/80/2M/E7E7E7E7E7
+```
+
+Replace the URI with the address of your Crazyflie.
+
+## QCC74x SDK
+
+The firmware builds on the upstream QCC74x SDK from CodeLinaro
+(<https://git.codelinaro.org/clo/qcc7xx/QCCSDK-QCC74x>), at the version in
+`config/qccsdk_version`. The board support for the deck is in
+`bsp/camera_deck/`, used through the SDK's `BOARD_DIR`, and the sensor
+register tables in `bsp/common/image_sensor/`. The few changes the SDK needs
+are patches in `patches/qccsdk/`, see its [README](patches/qccsdk/README.md).
+
+## Documentation
+
+- [Application software architecture](docs/application-software-architecture.md)
+- [Coding standard](docs/coding-standard.md)
+- [Protocol](docs/protocol/README.md): the link and the API Service between
+  the Crazyflie and the deck
+- [WiFi](docs/wifi.md), [Network](docs/network.md),
+  [bcCam.camera contract](docs/bccam-camera-contract.md)
+- [Video stream](docs/video-stream.md), [LEDs](docs/leds.md),
+  [Console implementation](docs/console-implementation.md)
+
