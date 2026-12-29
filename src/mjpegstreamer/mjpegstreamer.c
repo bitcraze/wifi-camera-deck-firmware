@@ -273,8 +273,8 @@ static void mjpegstreamer_task(void *arg)
             pkt->frame_nmbr  = frame_number;
             pkt->packet_idx  = i;
             pkt->packet_nmbr = total_pkts;
-            memset(pkt->payload, 0, CAMERA_DECK_PACKET_PAYLOAD_SIZE);
             memcpy(pkt->payload, http_frame_buf + offset, copy_len);
+            memset(pkt->payload + copy_len, 0, CAMERA_DECK_PACKET_PAYLOAD_SIZE - copy_len);
 
             err = netconn_sendto(conn, outbuf, &client.addr, client.port);
 
