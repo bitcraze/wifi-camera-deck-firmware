@@ -67,12 +67,12 @@ No path of this contract sends `NOTIFY`.
 | `exposure` | GET SET | `u32` 0 to 800000 | set by auto exposure | Exposure time in microseconds. Rounded to whole rows of the sensor, at least one. |
 | `gain_analog` | GET SET | `u16` 17 to 256 | set by auto exposure | Analog gain in sixteenths: 16 is 1x, so 1.06x to 16x. Rounded to the nearest gain the sensor has. |
 | `gain_digital` | GET SET | `u8` 1, 2 or 4 | set by auto exposure | Digital gain, as a factor |
-| `auto_exposure_target` | GET SET | `u8` | 64 | Brightness that auto exposure steers to |
+| `auto_exposure_target` | GET SET | `u8` | 32 | Brightness that auto exposure steers to |
 | `auto_exposure_detect_range` | GET SET | `u8` 0 to 127 | 8 | Auto exposure starts to adjust when the brightness is further than this from `auto_exposure_target` |
 | `auto_exposure_converge_range` | GET SET | `u8` 0 to 127 | 4 | Auto exposure stops adjusting when the brightness is within this of `auto_exposure_target` |
 | `auto_exposure_speed` | GET SET | `u8` 0 to 15 | 8 | How fast auto exposure adjusts. Higher is faster. |
 | `auto_exposure_zone_weights` | GET SET | `bytes` 16 | all 1 | Weight of each zone of the picture in the measured brightness, see [Zone weights](#zone-weights) |
-| `auto_exposure_max_periods` | GET SET | `u8` 1 to 32 | 16 | Longest exposure that auto exposure uses, in flicker periods of `mains_frequency` |
+| `auto_exposure_max_periods` | GET SET | `u8` 1 to 32 | 8 | Longest exposure that auto exposure uses, in flicker periods of `mains_frequency` |
 | `auto_exposure_brightness` | GET | `u8` | - | Brightness that the sensor measures, on the scale of `auto_exposure_target` |
 | `anti_flicker` | GET SET | `bool` | true | Auto exposure only uses exposures of whole flicker periods of `mains_frequency` |
 | `mains_frequency` | GET SET | `u8` 50 or 60 | 50 | Mains frequency in Hz. It gives the flicker period: 10 ms at 50, 8.3 ms at 60. |
