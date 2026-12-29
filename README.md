@@ -75,8 +75,8 @@ prints more.
 ### Getting a smooth video stream
 
 The camera deck sends its video over WiFi. At the default settings one
-deck sends about 10 Mbit/s, which is a lot for a 2.4 GHz WiFi network to
-carry for one small device. Everything else on the same WiFi channel
+deck can send more than 10 Mbit/s, which is a lot for a 2.4 GHz WiFi network
+to carry for one small device. Everything else on the same WiFi channel
 shares that capacity with the deck: other camera decks, laptops, phones,
 and even neighbouring networks. When the channel is busy, the deck has to
 wait for its turn, video frames are dropped, and the stream becomes choppy
@@ -98,10 +98,9 @@ and still stalled when the channel was busy.
 1. **Move other devices to 5 GHz.** If your router has a 5 GHz network,
    connect laptops and phones to that one, so they leave the 2.4 GHz band to
    the decks.
-1. **Stream from as few decks at a time as possible.** Each deck needs
-   about 7 Mbit/s. Switch off decks that you do not watch: a deck keeps
-   sending once a viewer has connected. Several decks may congest the
-   WiFi channel.
+1. **Stream from as few decks at a time as possible.** Switch off decks that
+   you do not watch: a deck keeps sending once a viewer has connected.
+   Several decks may congest the WiFi channel.
 1. **Lower the frame rate, JPEG quality or resolution.** The deck then has
    less data to send. See [Slow WiFi](docs/camera-settings-guide.md#slow-wifi)
    in the camera settings guide.
