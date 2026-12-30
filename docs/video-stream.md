@@ -36,6 +36,8 @@ typedef struct __attribute__((packed)) {
 The payloads of a frame, in order of `packet_idx`, give the JPEG image. The
 last payload is padded with zeros after the end of the image.
 
+The datagrams have no UDP checksum.
+
 The frame number counts the frames the camera made since it started. Frames
 the deck skipped to catch up with the camera, or could not send, leave gaps
 in the frame numbers. A frame whose datagrams cannot all be sent is cut

@@ -24,6 +24,14 @@
  * cut off frames that a weak link is still sending. */
 #define PACKET_BUFFER_WAIT_MAX_MS 1000U
 
+/* The stream takes a packet buffer only while this much packet memory is free. Without it a stream
+ * that is faster than the WiFi takes all of it, and other traffic, such as ping replies, gets lost. */
+#define PACKET_MEMORY_RESERVE (8U * 1024U)
+
+/* Packets sent in a row at the raised priority. Then the stream sleeps for a moment, so that the UART
+ * link does not have to wait for a whole frame. */
+#define PACKET_BURST_MAX 16U
+
 typedef struct __attribute__((packed)) {
     uint32_t frame_nmbr;
     uint32_t packet_idx;
@@ -111,7 +119,8 @@ static void mjpegstreamer_task(void *arg)
     }
     printf("[UDP] Starting UDP server on port %d\r\n", MJPEGSTREAMER_UDP_PORT);
 
-    conn = netconn_new(NETCONN_UDP);
+    /* No UDP checksum: it costs a read of every packet, and WiFi already checks each one. */
+    conn = netconn_new(NETCONN_UDPNOCHKSUM);
     if (conn == NULL) {
         CONSOLE_ERROR(STREAM, "Not started, out of memory");
         s_state = MJPEGSTREAMER_STATE_FAILED;
@@ -232,7 +241,12 @@ static void mjpegstreamer_task(void *arg)
         /* Split frame into camera_deck_packet_t UDP datagrams */
         uint32_t total_pkts = (frame_len + CAMERA_DECK_PACKET_PAYLOAD_SIZE - 1U) / CAMERA_DECK_PACKET_PAYLOAD_SIZE;
         bool     send_ok    = true;
+        vTaskPrioritySet(NULL, TASK_PRIORITY_MJPEGSTREAMER_SENDING);
         for (uint32_t i = 0; i < total_pkts && send_ok; i++) {
+            if (i > 0U && i % PACKET_BURST_MAX == 0U) {
+                vTaskDelay(pdMS_TO_TICKS(1));
+            }
+
             uint32_t offset   = i * CAMERA_DECK_PACKET_PAYLOAD_SIZE;
             uint32_t copy_len = frame_len - offset;
             if (copy_len > CAMERA_DECK_PACKET_PAYLOAD_SIZE) {
@@ -247,11 +261,13 @@ static void mjpegstreamer_task(void *arg)
                 break;
             }
 
-            camera_deck_packet_t *pkt;
+            camera_deck_packet_t *pkt = NULL;
             bool successful_alloc = false;
             const uint64_t wait_start = qcc74x_mtimer_get_time_ms();
             while(1) {
-                pkt = (camera_deck_packet_t *)netbuf_alloc(outbuf, sizeof(camera_deck_packet_t));
+                if (lwip_stats.mem.avail - lwip_stats.mem.used >= PACKET_MEMORY_RESERVE) {
+                    pkt = (camera_deck_packet_t *)netbuf_alloc(outbuf, sizeof(camera_deck_packet_t));
+                }
                 max_mem_used = (lwip_stats.mem.used > max_mem_used) ? lwip_stats.mem.used : max_mem_used;
                 if (pkt != NULL) {
                     successful_alloc = true;
@@ -274,7 +290,9 @@ static void mjpegstreamer_task(void *arg)
             pkt->packet_idx  = i;
             pkt->packet_nmbr = total_pkts;
             memcpy(pkt->payload, http_frame_buf + offset, copy_len);
-            memset(pkt->payload + copy_len, 0, CAMERA_DECK_PACKET_PAYLOAD_SIZE - copy_len);
+            if (copy_len < CAMERA_DECK_PACKET_PAYLOAD_SIZE) {
+                memset(pkt->payload + copy_len, 0, CAMERA_DECK_PACKET_PAYLOAD_SIZE - copy_len);
+            }
 
             err = netconn_sendto(conn, outbuf, &client.addr, client.port);
 
@@ -286,6 +304,8 @@ static void mjpegstreamer_task(void *arg)
                 send_ok = false;
             }
         }
+
+        vTaskPrioritySet(NULL, TASK_PRIORITY_MJPEGSTREAMER);
 
         if (send_ok) {
             s_frames_sent++;

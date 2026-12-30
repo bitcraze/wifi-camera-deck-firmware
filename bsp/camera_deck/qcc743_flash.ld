@@ -118,8 +118,8 @@ SECTIONS
         *(.sclock_rlt_code.*)
         *(.sclock_rlt_const.*)
 
-        /* The code that runs for each packet of the video stream. From flash
-         * it is too slow to send every frame: it does not stay in the
+        /* Most of the code that runs for each packet of the video stream.
+         * From flash it limits the data rate: it does not stay in the
          * instruction cache, so it is read again for each packet. */
         /* Video stream */
         *(.text.mjpegstreamer_task)
