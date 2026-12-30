@@ -70,10 +70,10 @@ test-led:
     @tests/led/run_tests.sh
 
 # Build firmware and the API Service table of contents
-build: build-firmware build-toc
+build: build-firmware check-ram-code build-toc
 
 # Build a debug image (printf output reaches the console) and the API Service table of contents
-build-debug: build-firmware-debug build-toc
+build-debug: build-firmware-debug check-ram-code build-toc
 
 # Build debug firmware only
 build-firmware-debug: (_build-firmware "1")
@@ -89,6 +89,10 @@ _build-firmware debug: fetch-sdk patch-sdk check-sdk
         *) board_dir_path="$PWD/$board_dir_path" ;; \
     esac; \
     CAMERA_DECK_DEBUG={{debug}} PATH="$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin:$PATH" QCC74x_SDK_BASE="$PWD/{{sdk_dir}}" BOARD_DIR="$board_dir_path" make CHIP={{chip}} BOARD={{board}} BOARD_DIR="$board_dir_path"
+
+# Check that the functions the linker script puts in RAM are in RAM
+check-ram-code:
+    @scripts/check-ram-code.sh "$PWD/{{sdk_dir}}/toolchain/linux_x86_64/bin/riscv64-unknown-elf-nm" {{board_dir}}/{{board}}/{{chip}}_flash.ld build/build_out/camera_deck_firmware_{{chip}}.elf
 
 # Create the API Service table of contents from the built firmware ELF
 build-toc:
